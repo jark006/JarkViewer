@@ -156,11 +156,18 @@ FileFormat sniffFileFormat(std::span<const uint8_t> data) noexcept {
             return FileFormat::Video;
         if (asciiEquals(data, 8, "WAVE"))
             return FileFormat::Audio;
+        if (asciiEquals(data, 8, "ACON"))
+            return FileFormat::Ani;
         return FileFormat::Unknown; // 其余非图像 RIFF
     }
 
     if (startsWithBytes(data, { 0x00, 0x00, 0x01, 0x00 }))
         return FileFormat::Ico;
+
+    if (startsWithBytes(data, { 0x00, 0x00, 0x02, 0x00 }))
+        return FileFormat::Cur;
+    if (startsWith(data, "icns"))
+        return FileFormat::Icns;
 
     // —— zip 容器（iOS 实况照片）——
     if (startsWithBytes(data, { 'P', 'K', 0x03, 0x04 }) ||
@@ -341,6 +348,9 @@ FileFormat fileFormatFromExtension(std::wstring_view ext) noexcept {
         { L"gif", FileFormat::Gif },
         { L"jpg", FileFormat::Jpeg },
         { L"ico", FileFormat::Ico },
+        { L"cur", FileFormat::Cur },
+        { L"ani", FileFormat::Ani },
+        { L"icns", FileFormat::Icns },
         { L"webp", FileFormat::WebP },
         { L"webm", FileFormat::Video },
         { L"mp4", FileFormat::Video },
@@ -449,6 +459,9 @@ std::string_view fileFormatName(FileFormat format) noexcept {
     case FileFormat::Jpeg:    return "JPEG";
     case FileFormat::WebP:    return "WebP";
     case FileFormat::Bmp:     return "BMP";
+    case FileFormat::Cur: return "CUR";
+    case FileFormat::Ani: return "ANI";
+    case FileFormat::Icns: return "ICNS";
     case FileFormat::Ico:     return "ICO";
     case FileFormat::Tiff:    return "TIFF";
     case FileFormat::Jxl:     return "JXL";

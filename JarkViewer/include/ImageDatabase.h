@@ -261,7 +261,7 @@ public:
     // 一个"点开却跳到播放器"的项，规则就不唯一了）
     static inline const unordered_set<wstring_view> supportExt{
         L"apng", L"avif", L"avifs", L"blp", L"bmp", L"dds", L"dib", L"exr",
-        L"gif", L"hdr", L"heic", L"heif", L"ico", L"icon", L"jfif", L"jp2",
+        L"gif", L"hdr", L"heic", L"heif", L"ico", L"icon", L"cur", L"ani", L"icns", L"jfif", L"jp2",
         L"jpe", L"jpeg", L"jpg", L"jxl", L"jxr", L"lep", L"livp", L"pbm",
         L"pcx", L"pfm", L"pgm", L"pic", L"png", L"pnm", L"ppm", L"psb", L"psd",
         L"psdt", L"pxm", L"qoi", L"ras", L"sr", L"svg", L"tga", L"tif",

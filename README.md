@@ -209,7 +209,8 @@ scoop install extras/jarkviewer
 | 类型 | 常见格式 |
 | --- | --- |
 | 图片 | JPEG、PNG、WebP、HEIC、AVIF、JPEG XL、SVG、PSD / PSB 等 |
-| 动图 | GIF、WebP、APNG、JPEG XL、AVIF |
+| 动图 | ANI、GIF、WebP、APNG、JPEG XL、AVIF |
+| 图标与光标 | ICO、CUR、ANI、macOS ICNS |
 | 实况 | iOS LIVP、Android MotionPhoto / MicroVideo |
 | RAW | Canon CR2 / CR3、Nikon NEF、Sony ARW、DNG 等 |
 | 视频与音频 | MP4、MKV、MOV、MP3、FLAC、WAV 等 |
@@ -217,8 +218,8 @@ scoop install extras/jarkviewer
 <details>
 <summary>📋 完整扩展名列表</summary>
 
-- **静态**：`apng avif avifs blp bmp dds dib exr gif hdr heic heif ico icon jfif jp2 jpe jpeg jpg jxl jxr lep livp pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg tga tif tiff webp wp2`
-- **动态**：`gif webp png apng jxl avif`
+- **静态**：`ani apng avif avifs blp bmp cur dds dib exr gif hdr heic heif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr lep livp pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg tga tif tiff webp wp2`
+- **动态**：`ani gif webp png apng jxl avif`
 - **实况**：`livp (iOS Live Photo) jpg/heic/heif (Android MicroVideo/MotionPhoto)`
 - **视频**：`3gp avi evo flv m2ts m4v mkv mov mp4 mts mxf ts vob webm wmv`
 - **音频**：`aac ac3 aif aiff amr ape au caf dsf dts flac m4a m4b mka mp2 mp3 mpc oga ogg opus tak tta w64 wav wma wv`

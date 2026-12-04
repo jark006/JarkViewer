@@ -23,6 +23,9 @@ enum class FileFormat : uint8_t {
     WebP,
     Bmp,
     Ico,
+    Cur,
+    Ani,
+    Icns,
 
     // —— TIFF 家族（含大部分相机 RAW）——
     Tiff,

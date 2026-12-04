@@ -1,3 +1,5 @@
+#include "IconContainers.h"
+#include "opencv2/imgcodecs.hpp"
 #include "ThumbDecoders.h"
 
 #include "FormatSniffer.h"
@@ -1437,6 +1439,51 @@ bool decodeThumbnail(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitma
 
     try {
         switch (sniffFormat(data)) {
+        case Format::Cur: {
+            std::vector<uint8_t> ico(data.begin(), data.end());
+            ico[2] = 1;
+            if (ico.size() < 6) return false;
+            size_t count = ico[4] | size_t(ico[5]) << 8;
+            if (!count || count > (ico.size() - 6) / 16) return false;
+            for (size_t i = 0; i < count; ++i) {
+                size_t p = 6 + i * 16;
+                ico[p + 4] = 1; ico[p + 5] = 0;
+                ico[p + 6] = ico[p + 7] = 0;
+            }
+            return decodeWic(ico, out);
+        }
+        case Format::Ani: {
+            jark::icons::Ani ani;
+            if (!jark::icons::parseAni(data, ani)) return false;
+            return decodeThumbnail(ani.icons[ani.sequence[0]], maxEdge, out);
+        }
+        case Format::Icns: {
+            auto images = jark::icons::decodeIcns(data, [&](auto bytes, jark::icons::Bitmap& img) {
+                ThumbBitmap decoded;
+                if (!(decodeWic(bytes, decoded) || decodeStb(bytes, decoded))) {
+                    // 系统 WIC 没有内置 JPEG 2000 codec，复用查看器随包静态链接的后端。
+                    if (bytes.size() > INT_MAX) return false;
+                    auto image = cv::imdecode(cv::Mat(1, int(bytes.size()), CV_8UC1, const_cast<uint8_t*>(bytes.data())), cv::IMREAD_UNCHANGED);
+                    if (image.empty() || image.depth() != CV_8U || image.cols > 1024 || image.rows > 1024) return false;
+                    if (image.channels() != 1 && image.channels() != 3 && image.channels() != 4) return false;
+                    decoded.width = image.cols; decoded.height = image.rows;
+                    decoded.bgra.resize(image.total() * 4);
+                    for (int y = 0; y < image.rows; ++y) for (int x = 0; x < image.cols; ++x) {
+                        const auto* src = image.ptr<uint8_t>(y) + x * image.channels();
+                        auto* dst = decoded.bgra.data() + (size_t(y) * image.cols + x) * 4;
+                        for (int c = 0; c < 3; ++c) dst[c] = src[image.channels() == 1 ? 0 : c];
+                        dst[3] = image.channels() == 4 ? src[3] : 255;
+                    }
+                }
+                if (decoded.width > 1024 || decoded.height > 1024) return false;
+                img.width = decoded.width; img.height = decoded.height; img.bgra = std::move(decoded.bgra);
+                return true;
+            });
+            if (images.empty()) return false;
+            auto best = std::max_element(images.begin(), images.end(), [](const auto& a, const auto& b) { return a.width < b.width; });
+            out.width = best->width; out.height = best->height; out.hasAlpha = true; out.bgra = std::move(best->bgra);
+            return true;
+        }
         case Format::Jxl:
             return decodeJxl(data, out);
         case Format::Avif:

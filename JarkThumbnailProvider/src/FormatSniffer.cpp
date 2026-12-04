@@ -93,6 +93,10 @@ Format sniffFormat(std::span<const uint8_t> data) noexcept {
         return Format::Unknown;
     }
 
+    if (startsWith(data, { 0, 0, 2, 0 })) return Format::Cur;
+    if (matchesFourCc(data, 0, { 'i', 'c', 'n', 's' })) return Format::Icns;
+    if (matchesFourCc(data, 0, { 'R', 'I', 'F', 'F' }) && matchesFourCc(data, 8, { 'A', 'C', 'O', 'N' })) return Format::Ani;
+
     if (startsWith(data, { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' }) ||
         startsWith(data, { 'G', 'I', 'F', '8' }) ||
         startsWith(data, { 0xFF, 0xD8, 0xFF }) ||

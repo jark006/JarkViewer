@@ -1,3 +1,4 @@
+#include "IconContainers.h"
 #include "ImageDatabase.h"
 
 #ifndef STB_IMAGE_IMPLEMENTATION
@@ -1410,7 +1411,7 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
 
 // https://github.com/corkami/pics/blob/master/binary/ico_bmp.png
 std::tuple<cv::Mat, string> ImageDatabase::loadICO(wstring_view path, std::span<const uint8_t> buf) {
-    if (buf.size() < 6) {
+    if (buf.size() < 6 || buf[0] || buf[1] || (buf[2] != 1 && buf[2] != 2) || buf[3]) {
         JARK_LOG("Invalid ICO file: {}", jarkUtils::wstringToUtf8(path));
         return { cv::Mat(),"" };
     }
@@ -1430,7 +1431,11 @@ std::tuple<cv::Mat, string> ImageDatabase::loadICO(wstring_view path, std::span<
             return { cv::Mat(),"" };
         }
 
-        entries.push_back(*reinterpret_cast<const IconDirEntry*>(&buf[offset]));
+        IconDirEntry entry{};
+        memcpy(&entry, buf.data() + offset, sizeof(entry));
+        // CUR 的这两个字段是热点坐标，DIB 位深必须取自身头部。
+        if (buf[2] == 2) { entry.planes = 1; entry.bitsPerPixel = 0; }
+        entries.push_back(entry);
         offset += sizeof(IconDirEntry);
     }
 
@@ -3341,6 +3346,65 @@ ImageAsset ImageDatabase::decodeByFormat(jark::FileFormat format, const wstring&
         return imageAsset;
     }
 
+    case jark::FileFormat::Ani: {
+        jark::icons::Ani ani;
+        if (!jark::icons::parseAni(buf, ani)) return {};
+        std::vector<cv::Mat> decoded;
+        int width = 0, height = 0;
+        size_t bytes = 0;
+        for (auto icon : ani.icons) {
+            auto single = jark::icons::largestIcon(icon);
+            auto [img, info] = loadICO(path, single);
+            if (img.empty()) return {};
+            bytes += img.total() * img.elemSize();
+            if (bytes > (512ull << 20)) return {};
+            width = (std::max)(width, img.cols); height = (std::max)(height, img.rows);
+            decoded.push_back(std::move(img));
+        }
+        if (uint64_t(width) * height * 4 * decoded.size() > (512ull << 20)) return {};
+        // 不同帧的目录可能列出不同尺寸，统一透明画布保持播放几何稳定。
+        for (auto& img : decoded) {
+            cv::Mat canvas(height, width, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+            img.copyTo(canvas(cv::Rect(0, 0, img.cols, img.rows)));
+            img = std::move(canvas);
+        }
+        ImageAsset asset;
+        asset.format = ani.sequence.size() > 1 ? ImageFormat::Animated : ImageFormat::Still;
+        if (asset.format == ImageFormat::Still) asset.primaryFrame = decoded[ani.sequence[0]];
+        else {
+            for (auto index : ani.sequence) asset.frames.push_back(decoded[index]);
+            asset.frameDurations = std::move(ani.durations);
+        }
+        applyExifInfo(asset, path, buf, ExifPolicy::SimpleOnly);
+        return asset;
+    }
+    case jark::FileFormat::Icns: {
+        auto images = jark::icons::decodeIcns(buf, [&](auto data, jark::icons::Bitmap& out) {
+            auto img = loadImageOpenCV(path, data);
+            if (img.empty()) img = loadImageWinCOM(path, data);
+            if (img.empty() || img.depth() != CV_8U || img.cols > 1024 || img.rows > 1024) return false;
+            if (img.channels() == 3) cv::cvtColor(img, img, cv::COLOR_BGR2BGRA);
+            else if (img.channels() == 1) cv::cvtColor(img, img, cv::COLOR_GRAY2BGRA);
+            if (img.channels() != 4) return false;
+            out.width = img.cols; out.height = img.rows;
+            out.bgra.assign(img.data, img.data + img.total() * 4);
+            return true;
+        });
+        if (images.empty()) return {};
+        int width = 0, height = 0;
+        for (const auto& img : images) { width += img.width; height = (std::max)(height, img.height); }
+        if (uint64_t(width) * height * 4 > (512ull << 20)) return {};
+        cv::Mat canvas(height, width, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+        int x = 0;
+        for (auto& img : images) {
+            cv::Mat(img.height, img.width, CV_8UC4, img.bgra.data()).copyTo(canvas(cv::Rect(x, 0, img.width, img.height)));
+            x += img.width;
+        }
+        ImageAsset asset{ ImageFormat::Still, std::move(canvas) };
+        applyExifInfo(asset, path, buf, ExifPolicy::SimpleOnly);
+        return asset;
+    }
+    case jark::FileFormat::Cur:
     case jark::FileFormat::Ico: {
         auto [img, exifInfo] = loadICO(path, buf);
         if (img.empty())

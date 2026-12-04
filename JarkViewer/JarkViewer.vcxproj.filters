@@ -1214,6 +1214,9 @@
     <ClInclude Include="include\ffmpeg\libswscale\version_major.h">
       <Filter>ThirdParty\ffmpeg\libswscale</Filter>
     </ClInclude>
+    <ClInclude Include="include\IconContainers.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
     <ClInclude Include="include\ImageAssetCache.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>

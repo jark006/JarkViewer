@@ -209,7 +209,8 @@ Press `Ctrl + B` to process images in the current folder:
 | Type | Common formats |
 | --- | --- |
 | Images | JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, SVG, PSD / PSB and more |
-| Animations | GIF, WebP, APNG, JPEG XL, AVIF |
+| Animations | ANI, GIF, WebP, APNG, JPEG XL, AVIF |
+| Icons and cursors | ICO, CUR, ANI, macOS ICNS |
 | Live Photos | iOS LIVP, Android MotionPhoto / MicroVideo |
 | RAW | Canon CR2 / CR3, Nikon NEF, Sony ARW, DNG and more |
 | Video and audio | MP4, MKV, MOV, MP3, FLAC, WAV and more |
@@ -217,8 +218,8 @@ Press `Ctrl + B` to process images in the current folder:
 <details>
 <summary>📋 Complete extension lists</summary>
 
-- **Static**: `apng avif avifs blp bmp dds dib exr gif hdr heic heif ico icon jfif jp2 jpe jpeg jpg jxl jxr lep livp pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg tga tif tiff webp wp2`
-- **Animated**: `gif webp png apng jxl avif`
+- **Static**: `ani apng avif avifs blp bmp cur dds dib exr gif hdr heic heif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr lep livp pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg tga tif tiff webp wp2`
+- **Animated**: `ani gif webp png apng jxl avif`
 - **Live**: `livp (iOS Live Photo) jpg/heic/heif (Android MicroVideo/MotionPhoto)`
 - **Video**: `3gp avi evo flv m2ts m4v mkv mov mp4 mts mxf ts vob webm wmv`
 - **Audio**: `aac ac3 aif aiff amr ape au caf dsf dts flac m4a m4b mka mp2 mp3 mpc oga ogg opus tak tta w64 wav wma wv`

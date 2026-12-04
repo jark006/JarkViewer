@@ -445,6 +445,7 @@
     <ClInclude Include="include\ffmpeg\libswscale\swscale.h" />
     <ClInclude Include="include\ffmpeg\libswscale\version.h" />
     <ClInclude Include="include\ffmpeg\libswscale\version_major.h" />
+    <ClInclude Include="include\IconContainers.h" />
     <ClInclude Include="include\ImageAssetCache.h" />
     <ClInclude Include="include\jxl\cms.h" />
     <ClInclude Include="include\jxl\cms_interface.h" />
