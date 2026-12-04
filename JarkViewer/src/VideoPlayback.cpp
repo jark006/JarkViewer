@@ -86,6 +86,7 @@ void VideoPlayback::close() {
     path_.clear();
     fileName_.clear();
     infoText_.clear();
+    coverImage_.release();
     error_ = Error::None;
     durationMs_ = 0;
     videoWidth_ = 0;
@@ -342,7 +343,7 @@ bool VideoPlayback::readSpectrum(std::span<float> out) const noexcept {
 
 // 信息面板的文本：用**一次性**的 Both 解码器读一遍容器与两条流的信息
 // （正在播的那两个实例各只解一路，拿不到另一路；Both 只解复用不切换播的那一份）
-std::string VideoPlayback::buildInfoText() const {
+std::string VideoPlayback::buildInfoText() {
     if (!mapping_)
         return {};
 
@@ -351,6 +352,16 @@ std::string VideoPlayback::buildInfoText() const {
     if (!decoder)
         return {};
 
+    const auto& cover = decoder->info().coverImageData;
+    if (!hasVideo_ && !cover.empty()) {
+        try {
+            coverImage_ = cv::imdecode(cover, cv::IMREAD_COLOR);
+        }
+        catch (const cv::Exception& error) {
+            // 封面损坏不应中断音乐，仍可显示频谱与文件信息。
+            JARK_LOG("播放器: 内嵌封面解码失败 {}", error.what());
+        }
+    }
     return mediaInfoText(path_, decoder->info());
 }
 

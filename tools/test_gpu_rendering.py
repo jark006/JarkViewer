@@ -40,6 +40,16 @@ user.SetWindowPos.argtypes = [W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int
 user.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 user.ShowWindow.argtypes = [W.HWND, C.c_int]
 user.PrintWindow.argtypes = [W.HWND, W.HDC, W.UINT]
+user.GetForegroundWindow.restype = W.HWND
+user.SetForegroundWindow.argtypes = [W.HWND]
+user.SetForegroundWindow.restype = W.BOOL
+user.BringWindowToTop.argtypes = [W.HWND]
+user.IsWindow.argtypes = [W.HWND]
+user.GetCursorPos.argtypes = [C.POINTER(W.POINT)]
+user.SetCursorPos.argtypes = [C.c_int, C.c_int]
+user.AttachThreadInput.argtypes = [W.DWORD, W.DWORD, W.BOOL]
+user.PeekMessageW.argtypes = [C.POINTER(W.MSG), W.HWND, W.UINT, W.UINT, W.UINT]
+kernel.GetCurrentThreadId.restype = W.DWORD
 user.GetDC.argtypes = [W.HWND]
 user.GetDC.restype = W.HDC
 user.ReleaseDC.argtypes = [W.HWND, W.HDC]
@@ -88,6 +98,29 @@ def window(pid):
     return max(found, default=(0, None))[1]
 
 
+def focus_window(hwnd):
+    """Acquire foreground without typing into another application or changing global policy."""
+    if not hwnd or not user.IsWindow(hwnd):
+        return False
+    message = W.MSG()
+    user.PeekMessageW(C.byref(message), None, 0, 0, 0)  # create this thread's input queue
+    current = kernel.GetCurrentThreadId()
+    owner = W.DWORD()
+    target = user.GetWindowThreadProcessId(hwnd, C.byref(owner))
+    foreground = user.GetWindowThreadProcessId(user.GetForegroundWindow(), C.byref(owner))
+    attached = []
+    try:
+        for thread in dict.fromkeys((foreground, target)):
+            if thread and thread != current and user.AttachThreadInput(current, thread, True):
+                attached.append(thread)
+        user.BringWindowToTop(hwnd)
+        user.SetForegroundWindow(hwnd)
+    finally:
+        for thread in reversed(attached):
+            user.AttachThreadInput(current, thread, False)
+    return user.GetForegroundWindow() == hwnd
+
+
 def title(hwnd):
     buf = C.create_unicode_buffer(2048)
     user.GetWindowTextW(hwnd, buf, len(buf))
@@ -95,6 +128,8 @@ def title(hwnd):
 
 
 def resize(hwnd, width, height):
+    if user.GetForegroundWindow() != hwnd:
+        raise RuntimeError("test window lost foreground; refusing resize interaction")
     user.ShowWindow(hwnd, 9)
     rect = W.RECT(0, 0, width, height)
     user.AdjustWindowRectEx(C.byref(rect), user.GetWindowLongW(hwnd, -16) & 0xffffffff,
@@ -132,6 +167,8 @@ def capture(hwnd, path):
 
 
 def key(hwnd, vk):
+    if user.GetForegroundWindow() != hwnd:
+        raise RuntimeError("test window lost foreground; refusing keyboard interaction")
     user.PostMessageW(hwnd, 0x0100, vk, 0)
     user.PostMessageW(hwnd, 0x0101, vk, 0)
     time.sleep(0.4)
@@ -161,6 +198,10 @@ class Session:
         # coordinates physical even when that runner did not call main().
         user.SetThreadDpiAwarenessContext.argtypes = [C.c_void_p]
         user.SetThreadDpiAwarenessContext(C.c_void_p(-4))
+        self.original_foreground = user.GetForegroundWindow()
+        self.original_cursor = W.POINT()
+        self.cursor_saved = bool(user.GetCursorPos(C.byref(self.original_cursor)))
+        self.focus_lost = False
         self.directory = root / name
         self.directory.mkdir()
         self.exe = self.directory / "JarkViewer.exe"
@@ -186,6 +227,10 @@ class Session:
         if not self.hwnd:
             self.close()
             raise RuntimeError("window not found")
+        if not focus_window(self.hwnd):
+            self.focus_lost = True
+            self.close()
+            raise RuntimeError("cannot focus test window; no mouse input was sent")
         user.SetCursorPos(1, 1)
         # Require original-image takeover, not the progressive thumbnail.
         if media.suffix.lower() in (".png", ".bmp"):
@@ -200,6 +245,13 @@ class Session:
 
     def close(self):
         if self.proc.poll() is None:
+            # Respect user intervention: if another window gained focus during the
+            # test, do not steal it back or overwrite the user's new cursor position.
+            if not self.focus_lost and self.hwnd and user.GetForegroundWindow() == self.hwnd:
+                if self.original_foreground and user.IsWindow(self.original_foreground):
+                    focus_window(self.original_foreground)
+                if self.cursor_saved:
+                    user.SetCursorPos(self.original_cursor.x, self.original_cursor.y)
             if self.hwnd:
                 user.PostMessageW(self.hwnd, 0x0010, 0, 0)
             try:
@@ -215,9 +267,16 @@ class Session:
         self.close()
 
     def shot(self, name):
+        self.require_foreground()
         return capture(self.hwnd, self.directory / f"{name}.png")
 
+    def require_foreground(self):
+        if user.GetForegroundWindow() != self.hwnd:
+            self.focus_lost = True
+            raise RuntimeError("test window lost foreground; stopping GUI interaction")
+
     def cpu(self, seconds):
+        self.require_foreground()
         def cpu_seconds():
             times = [W.FILETIME() for _ in range(4)]
             if not kernel.GetProcessTimes(W.HANDLE(int(self.proc._handle)), *(C.byref(v) for v in times)):
@@ -241,6 +300,7 @@ class Session:
                     pass  # optional telemetry, never substitute it for pixel/CPU assertions
             time.sleep(max(0, min(1, deadline - time.monotonic())))
         elapsed, used = time.monotonic() - start_wall, cpu_seconds() - start_cpu
+        self.require_foreground()
         memory = MemoryInfo(cb=C.sizeof(MemoryInfo))
         psapi.GetProcessMemoryInfo(W.HANDLE(int(self.proc._handle)), C.byref(memory), C.sizeof(memory))
         if self.proc.poll() is not None:

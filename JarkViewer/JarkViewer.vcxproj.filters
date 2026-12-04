@@ -500,6 +500,9 @@
     <ClInclude Include="include\DecodeProbe.h">
       <Filter>App</Filter>
     </ClInclude>
+    <ClInclude Include="include\FramePacer.h">
+      <Filter>App</Filter>
+    </ClInclude>
     <ClInclude Include="include\InfoScreen.h">
       <Filter>App</Filter>
     </ClInclude>

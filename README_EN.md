@@ -82,9 +82,9 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 | Next / previous image | `←` `→`, or click / use the wheel on the left or right window edge |
 | Zoom | Wheel in the window center; numpad `5` toggles between 1:1 and fit-to-window |
 | Pan | Mouse drag, or `W` `A` `S` `D` |
-| Image info (EXIF) | Middle click, `TAB` or `I` |
+| Image info (EXIF) | Middle click, `TAB` or `I`; the panel updates immediately |
 | Fullscreen | Double-click the window, `F` or `F11` |
-| Quit | `ESC` or `Ctrl + W` |
+| Exit fullscreen / quit | `ESC` exits fullscreen first, or quits in windowed mode; `Ctrl + W` quits directly |
 
 <details>
 <summary>⌨️ All image-viewing controls and shortcuts</summary>
@@ -97,7 +97,7 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 | Pan | Mouse drag, `W` `A` `S` `D`; enable **Settings → General → Reverse WASD panning** to reverse keyboard panning |
 | Image info (EXIF) | `Middle click`, `TAB` or `I` |
 | Fullscreen | `Double-click the window`, `F`, `F11` |
-| Slideshow | `P` (`ESC` stops it); order and interval are in Settings |
+| Slideshow | `P` (`ESC` stops it and exits fullscreen); order and interval are in Settings |
 | Frame-by-frame (animations) | Top control bar, `J` previous `K` pause/resume `L` next |
 | First / last image | `Home` / `End` |
 | Delete | `Delete` (moves to the recycle bin; the confirmation can be turned off in Settings) |
@@ -109,7 +109,7 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 | Rename | `Ctrl + R` |
 | Split an animation | `Ctrl + S` saves every frame as a separate PNG |
 | Settings | `F1` General, `F2` File association, `F3` Help, `F4` About |
-| Quit | `ESC`, `Ctrl + W` |
+| Exit fullscreen / quit | `ESC` exits fullscreen first, or quits in windowed mode; `Ctrl + W` quits directly |
 
 </details>
 
@@ -117,6 +117,8 @@ The Help page in Settings (`F3`) also provides a shortcut reference.
 
 ### 🔎 Browsing features
 
+- **Edge controls**: hover at either side to show previous / next, or at a corner for rotation, printing or settings; move away to hide them. Paused animations also show their top controls on hover.
+- **High-refresh interaction**: panning, zooming and animations follow the active monitor's refresh timing and adapt when moving between displays. Idle pictures refresh on demand; achieved smoothness depends on hardware and input frequency.
 - **Thumbnail strip**: hover near the bottom edge to show thumbnails from the same folder. Use the wheel or arrow keys to browse, or click to switch images; the strip hides when the pointer moves away.
 - **Navigator**: the bottom-right panel shows the whole image and the visible area. Drag the box to move around, hide it with `✕`, or toggle it in Settings.
 - **Display and window**: transparent areas use a checkerboard background. Window position, size, fullscreen / maximized state and monitor are remembered and shared by the image viewer and player.
@@ -141,18 +143,20 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 | Volume | `W` `S`, `↑` `↓`, `Wheel` |
 | Single-frame stepping | `A` `D`, `←` `→` while paused (audio has no frames, so it jumps by 5 seconds) |
 | Start / end | `Home` / `End` |
-| Seek | Drag the progress bar (keyframe preview while dragging, exact landing on release) |
-| Media info | `I` or `TAB` (path, size, duration, container, total bit rate, video/audio codec parameters) |
+| Seek | Drag the progress bar (progress and time follow the pointer, video previews keyframes, exact landing on release) |
+| Media info | `Middle-click`, `I` or `TAB` (path, size, duration, container, total bit rate, video/audio codec parameters) |
 | Fullscreen | `Double-click the picture`, `F`, `F11` |
 | Open another file | `Ctrl + O` (picking an image hands it back to the image viewer) |
-| Quit | `ESC`, `Ctrl + W` |
+| Exit fullscreen / quit | `ESC` exits fullscreen first, or quits in windowed mode; `Ctrl + W` quits directly |
 
 </details>
 
-- **Audio playback**: shows the file name, path and live spectrum, with the progress bar always visible.
+- **Audio playback**: shows the file name directly below the live spectrum in larger text, with the full path beneath it in smaller text and the progress bar always visible. Embedded artwork is center-cropped into a circular record without a center hole; files without artwork use a record with grooves and a music-note label. Both rotate slowly above the spectrum and stop when paused. Clicking or dragging the progress bar preserves the previous playing or paused state.
+- **Audio compatibility**: supports WAVE files preceded by ID3 tags, including files named `.mp3` with MP3 audio inside a WAVE container. Playback failures show a media decoding message.
 - **End of playback**: stops on the last frame; press `Space` to restart from the beginning.
 - **Hardware video decoding**: prefers the GPU and automatically falls back to software when unsupported or decoding fails. If you see corruption or flicker, try disabling "Hardware video decoding" in Settings → General to compare.
 - **Video rendering**: hardware frames can stay on the GPU and scale from their original resolution, reducing CPU readback, conversion and full-window uploads. Paused and static pictures refresh as needed.
+- **Window resizing**: dragging the player border keeps video, spectrum, record animation and information layout updating. Paused pictures also redraw at the new size.
 
 ## 🖨️ Printing and editing
 

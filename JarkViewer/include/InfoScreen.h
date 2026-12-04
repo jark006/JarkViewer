@@ -25,7 +25,7 @@ uint64_t infoScreenStamp(cv::Size size, float scale, int interaction = 0);
 // detail 为补充信息（通常是文件路径），主页可传空；interaction 为主页按钮状态
 // （0 普通 / 1 悬停 / 2 按下，其它页面忽略）。
 cv::Mat renderInfoScreen(PlaceholderKind kind, const std::wstring& detail, cv::Size size, float scale,
-    int interaction = 0);
+    int interaction = 0, bool mediaError = false);
 
 // 主页「打开图片」按钮的矩形（画布像素坐标），与 renderInfoScreen 使用同一套布局
 cv::Rect homeButtonRect(cv::Size size, float scale);
@@ -33,6 +33,8 @@ cv::Rect homeButtonRect(cv::Size size, float scale);
 // 音频画面里频谱条占的区域（画布像素坐标，已从底板上内缩），与 renderAudio 使用同一套布局。
 // 底板本身由 renderInfoScreen 画，跟着声音跳的条由播放器每帧往这块区域里画。
 cv::Rect audioSpectrumRect(cv::Size size, float scale);
+// 内嵌封面唱片的位置，与频谱、文字及底部常驻条带共用自适应布局。
+cv::Rect audioCoverRect(cv::Size size, float scale);
 
 // 供 --probe 输出使用的短名（home / unsupported / decode-failed / missing / audio）
 const char* placeholderName(PlaceholderKind kind);

@@ -48,6 +48,7 @@ public:
 
     void OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) override;
     void OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) override;
+    bool OnMouseRelease(WPARAM button, int x, int y, WPARAM state) override;
     // 失焦/失捕获时收尾：把在拖的进度条按当前位置结束掉（不然把手会卡在拖动状态）
     void OnPointerCancel() override;
     void OnMouseMove(WPARAM btnState, int x, int y) override;
@@ -69,7 +70,8 @@ private:
     void updateWindowCaption();
     // 静态画面：打开失败时的失败占位，或没有视频轨时的音频画面（播视频时什么都不画）
     void updatePlaceholder();
-    // 媒体信息面板（I / Tab 切换；样式与看图那边的 EXIF 面板一致，折行与滚动共用 jark::ui）
+    // 媒体信息面板（中键 / I / Tab 切换；折行与滚动共用 jark::ui）
+    void toggleInfoPanel();
     bool infoPanelVisible() const;
     bool infoPanelHit(int x, int y) const;
     void drawInfoPanel();
@@ -80,6 +82,7 @@ private:
     void drawFitFrame();
     // 纯音频画面：用 ImGui 绘制频谱，静态底板不用重复上传。
     void drawAudioSpectrum();
+    void drawAudioCover();
     void requestExit();
     void recordPlaybackTime(int64_t now);
     void logPlaybackStatistics();
@@ -100,12 +103,13 @@ private:
     jark::VideoFrame frame_;         // 暂停/resize 保留完整 GPU 帧引用或 CPU 像素
     uint64_t frameToken_ = 0;        // 区分 CPU 像素地址被分配器复用的新帧
     cv::Mat placeholder_;            // 打开失败时的占位画面（Size/DPI 变化才重画）
+    uint64_t coverTexture_ = 0;      // UiHost 拥有纹理，换片释放；只在封面/显示尺寸变化时上传
+    int coverTextureSize_ = 0;
     uint64_t placeholderStamp_ = 0;
     jark::ViewState view_{};         // 适应窗口：名义尺寸 = 帧尺寸
     cv::Size viewFrameSize_{};       // 视图是按这个帧尺寸算的（换片/窗口变化要重算）
     int viewWinWidth_ = 0;
     int viewWinHeight_ = 0;
-    int64_t lastUiFrameMs_ = 0;
     bool placeholderDirty_ = true;
     int64_t videoFramesPresented_ = 0;
     int64_t playingTimeMs_ = 0;

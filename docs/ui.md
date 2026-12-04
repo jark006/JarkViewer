@@ -25,8 +25,16 @@ vendored ImGui 有 `[JarkViewer 本地修改]`：`imgui.cpp::RenderWindowTitleBa
 - `OnMouseRelease` 在 UI 捕获判断之前收尾已有手势，`OnPointerCancel` 处理失焦/取消/异常失捕获。正常抬起时后端 `ReleaseCapture()` 会同步重入，`m_processingMouseRelease` 区分这种情况。
 - 客户区负坐标使用有符号 `GET_X_LPARAM` / `GET_Y_LPARAM`；滚轮 lParam 是屏幕坐标，先 `ScreenToClient`。`ShowContextMenu()` 接收客户区坐标并自行转换，不重复 `ClientToScreen`。
 - 空闲分支也为显示中的工具窗出帧；关闭工具窗后补一次 Present 擦除旧画面。切图排入 refresh，切换幻灯片显隐也主动请求出帧。
+- 边缘按钮/动图控制条的悬停显隐直接 `markPresentRequested()`，不只排入画布 refresh。静态图与暂停动图的源纹理不变时，GPU 会跳过画布更新；首次显示不能依赖上一帧的 `uiVisible()`，移开也须呈现一帧擦除浮层。
+- 主窗口消费操作指令时统一请求呈现，包含只改变EXIF等界面状态的动作。不能仅以图像纹理是否变化判断要不要绘制；TAB/I/滚轮中键显隐、面板滚动和画布缩放无需其它事件补刷，实际呈现仍等待当前显示器期限。
+- 音乐的底部播放/进度条常驻，内嵌封面在频谱上方显示为缓慢旋转的圆形唱片，无封面时用同尺寸的模拟唱片；暂停冻结频谱与旋转。封面不是视频轨，只有视频画面的条带自动隐藏。播放器按钮、条带拖动与画面点击互斥，取消/失捕获时清除手势归属。
+- 主画面 ESC 在全屏时先回到窗口模式，窗口模式下才退出软件；全屏幻灯片同时停止。Ctrl+W 保持直接退出。已聚焦工具窗口的 ESC 关闭行为保留；主画面忽略 ESC 自动重复消息，避免一次长按执行退出全屏后又退出软件。
 
 交换链使用 `DXGI_SWAP_EFFECT_FLIP_DISCARD` 双缓冲，尺寸变化/WM_PAINT 请求补呈现。改回旧模型前需定向验证，曾出现 Present 成功但窗口全白。
+
+`FramePacer` 以纳秒期限跟随窗口所在显示器的实际刷新率，优先使用 DisplayConfig 有理数频率，保留 59.94/119.88Hz 精度；跨屏、显示模式/DPI变化时重新查询。60Hz约16.667ms，320Hz为3.125ms，不设固定60/120fps上限。高轮询鼠标可立即处理消息、合并操作，但不能绕过下一次绘制期限；所有 Present 调用（含resize）共用节拍。绘制超时立即继续，静止仍按需呈现，最小化保留100ms后台轮询。
+
+`WM_ENTERSIZEMOVE` 启动单次高精度可等待计时器，线程池等待回调只向窗口投递唤醒消息，UI 线程仍经 `drawFrameIfDue()` 使用同一 `FramePacer` 推进绘制。尺寸消息可立即尝试出帧，未到期的最新尺寸由计时器补画；不用最短 10ms 的 `WM_TIMER` 限制高刷新率。`WM_EXITSIZEMOVE` 停止等待并请求最后一次呈现；暂停且尺寸不变时允许空闲等待。
 
 ## 设置与多语言
 

@@ -340,8 +340,8 @@ public:
     DWORD frameWaitMilliseconds() const override {
         if ((m_gpuCanvas && m_gpuCanvas->transitioning()) || pendingLoad_ || mediaPlayer || curPar.zoomCur != curPar.zoomTarget || curPar.slideCur != curPar.slideTarget ||
             (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated && !curPar.isAnimationPause))
-            return 8;
-        return anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() ? 16 : 50;
+            return 0;
+        return anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() ? 0 : 50;
     }
 
     ~JarkViewerApp() {
@@ -912,52 +912,48 @@ public:
         }
 
         if (cursorPosLast != cursorPos) {
+            const ShowExtraUI previousExtraUI = extraUIFlag;
             switch (cursorPos)
             {
             case CursorPos::leftUp:
                 extraUIFlag = ShowExtraUI::rotateLeftButton;
-                operateQueue.push({ ActionENUM::refresh });
                 break;
 
             case CursorPos::leftDown:
                 extraUIFlag = ShowExtraUI::printer;
-                operateQueue.push({ ActionENUM::refresh });
                 break;
 
             case CursorPos::leftEdge:
                 extraUIFlag = ShowExtraUI::leftArrow;
-                operateQueue.push({ ActionENUM::refresh });
                 break;
 
             case CursorPos::centerTop:
-                if (curPar.imageAssetPtr->format == ImageFormat::Animated) {
-                    extraUIFlag = ShowExtraUI::animationBar;
-                    operateQueue.push({ ActionENUM::refresh });
-                }
+                extraUIFlag = curPar.imageAssetPtr->format == ImageFormat::Animated
+                    ? ShowExtraUI::animationBar : ShowExtraUI::none;
                 break;
 
             case CursorPos::centerArea:
                 extraUIFlag = ShowExtraUI::none;
-                operateQueue.push({ ActionENUM::refresh });
                 break;
 
             case CursorPos::rightEdge:
                 extraUIFlag = ShowExtraUI::rightArrow;
-                operateQueue.push({ ActionENUM::refresh });
                 break;
 
             case CursorPos::rightDown:
                 extraUIFlag = ShowExtraUI::setting;
-                operateQueue.push({ ActionENUM::refresh });
                 break;
 
             case CursorPos::rightUp:
                 extraUIFlag = ShowExtraUI::rotateRightButton;
-                operateQueue.push({ ActionENUM::refresh });
                 break;
             }
 
             cursorPosLast = cursorPos;
+            // 浮层显隐不改变图像纹理：仅排画布 refresh 会被 GPU 按需呈现跳过，
+            // 尤其是 uiVisible 仍为 false 的首次悬停。直接请求一帧界面并复用现有画布。
+            if (previousExtraUI != extraUIFlag)
+                markPresentRequested();
         }
 
         if (mouseIsPressing) {
@@ -1286,11 +1282,14 @@ public:
                 operateQueue.push({ ActionENUM::setting, 3 });
             }break;
 
-            case VK_ESCAPE: { // ESC：有窗口先关窗口（失焦时 ImGui 收不到 Esc），播放中先停止播放，否则退出
-                if (closeTopWindow())
+            case VK_ESCAPE: { // 主画面 ESC：全屏先回到窗口模式；工具窗口仍保留自己的关闭行为。
+                if (jarkUtils::IsFullScreen()) {
+                    stopSlideshow(); // 手动进入全屏后启动的幻灯片也要停止，避免窗口化后继续翻页。
+                    jarkUtils::SetFullScreen(m_hWnd, false);
                     operateQueue.push({ ActionENUM::refresh });
-                else if (slideshowActive)
-                    operateQueue.push({ ActionENUM::slideshow });
+                }
+                else if (closeTopWindow())
+                    operateQueue.push({ ActionENUM::refresh });
                 else
                     operateQueue.push({ ActionENUM::requestExit });
             }break;
@@ -3036,6 +3035,10 @@ public:
         }
 
         auto operateAction = operateQueue.get();
+        // 指令可能只改变EXIF/控制条等界面状态，图像纹理不变也必须呈现。
+        // 统一在消费指令时请求刷新，避免依赖上一帧的uiVisible而漏掉首次显隐。
+        if (operateAction.action != ActionENUM::none)
+            markPresentRequested();
         if (operateAction.action != ActionENUM::none && operateAction.action != ActionENUM::refresh &&
             operateAction.action != ActionENUM::preImg && operateAction.action != ActionENUM::nextImg &&
             operateAction.action != ActionENUM::firstImg && operateAction.action != ActionENUM::finalImg &&

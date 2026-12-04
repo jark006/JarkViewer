@@ -227,6 +227,29 @@ namespace {
         size_t offset = 0;
     };
 
+    size_t id3PrefixedWaveOffset(std::span<const uint8_t> data) {
+        size_t offset = 0;
+        while (data.size() - offset >= 10 && std::memcmp(data.data() + offset, "ID3", 3) == 0) {
+            const auto tag = data.subspan(offset);
+            if (tag[3] < 2 || tag[3] > 4 || tag[4] == 0xFF ||
+                ((tag[6] | tag[7] | tag[8] | tag[9]) & 0x80))
+                return 0;
+            const size_t payload = (static_cast<size_t>(tag[6]) << 21) |
+                (static_cast<size_t>(tag[7]) << 14) | (static_cast<size_t>(tag[8]) << 7) | tag[9];
+            const size_t length = 10 + payload + ((tag[3] == 4 && (tag[5] & 0x10)) ? 10 : 0);
+            if (length > tag.size())
+                return 0;
+            offset += length;
+        }
+        // 只为确实跟着 WAVE 容器的完整标签启用兼容处理，普通 MP3 保留 ID3/APIC。
+        if (offset == 0 || data.size() - offset < 12)
+            return 0;
+        const auto wave = data.subspan(offset);
+        const bool riff = std::memcmp(wave.data(), "RIFF", 4) == 0 ||
+            std::memcmp(wave.data(), "RIFX", 4) == 0 || std::memcmp(wave.data(), "RF64", 4) == 0;
+        return riff && std::memcmp(wave.data() + 8, "WAVE", 4) == 0 ? offset : 0;
+    }
+
     int ioReadPacket(void* opaque, uint8_t* buffer, int bufferSize) {
         auto* context = static_cast<BufferContext*>(opaque);
         if (!context || !buffer || bufferSize <= 0 || context->offset > context->size)
@@ -556,7 +579,15 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
     rawContext->pb = impl.avioContext.get();
     rawContext->flags |= AVFMT_FLAG_CUSTOM_IO;
 
-    const int openResult = avformat_open_input(&rawContext, "", nullptr, nullptr);
+    // 部分下载器把 ID3v2 标签放在 WAVE 前，扩展名仍是 mp3。内置 WAV 解复用器
+    // 无法自行越过它；保持原 AVIO 坐标，仅在打开时跳到经过边界验证的 RIFF 头，
+    // 后续精确 seek 仍使用完整文件偏移，不复制或改写用户文件。
+    const size_t waveOffset = id3PrefixedWaveOffset(data);
+    rawContext->skip_initial_bytes = static_cast<int64_t>(waveOffset);
+    const AVInputFormat* inputFormat = waveOffset ? av_find_input_format("wav") : nullptr;
+    if (waveOffset)
+        JARK_LOG("media compatibility: ID3-prefixed WAVE, header offset={}", waveOffset);
+    const int openResult = avformat_open_input(&rawContext, "", inputFormat, nullptr);
     if (openResult < 0) {
         JARK_LOG("avformat_open_input failed: {}", ffmpegError(openResult));
         avformat_free_context(rawContext);
@@ -571,6 +602,35 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
 
     impl.videoStreamIndex = av_find_best_stream(impl.formatContext.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     impl.audioStreamIndex = av_find_best_stream(impl.formatContext.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+
+    // FFmpeg 把 APIC/FLAC/M4A 封面也列为 video。它只有一帧，不能参与播放、EOF 或
+    // seek 落位，否则音乐会隐藏条带、关闭频谱，并等待一个永远不会到达的落点帧。
+    if (impl.videoStreamIndex >= 0 &&
+        (impl.formatContext->streams[impl.videoStreamIndex]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+        impl.videoStreamIndex = -1;
+        for (unsigned i = 0; i < impl.formatContext->nb_streams; ++i) {
+            const AVStream* stream = impl.formatContext->streams[i];
+            if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+                !(stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+                const int candidate = av_find_best_stream(impl.formatContext.get(), AVMEDIA_TYPE_VIDEO,
+                    static_cast<int>(i), -1, nullptr, 0);
+                if (candidate >= 0) {
+                    impl.videoStreamIndex = candidate;
+                    break;
+                }
+            }
+        }
+    }
+    if (filter == StreamFilter::Both) {
+        for (unsigned i = 0; i < impl.formatContext->nb_streams; ++i) {
+            const AVStream* stream = impl.formatContext->streams[i];
+            const AVPacket& cover = stream->attached_pic;
+            if ((stream->disposition & AV_DISPOSITION_ATTACHED_PIC) && cover.data && cover.size > 0) {
+                decoder->info_.coverImageData.assign(cover.data, cover.data + cover.size);
+                break;
+            }
+        }
+    }
 
     // 按过滤条件把不要的那一路当作"没有"：不打开它的解码器，readNext 里也就不会
     // 把它的包送去解码（解复用仍要按文件顺序读过去，只是不花钱解码）

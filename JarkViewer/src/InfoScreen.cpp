@@ -30,7 +30,8 @@ constexpr uint32_t kStrFormatsTitle = 162;
 constexpr uint32_t kStrFormatsCommon = 163;
 constexpr uint32_t kStrFormatsVideo = 164;
 constexpr uint32_t kStrOpenImage = 165;
-constexpr uint32_t kStrAudio = 190; // 播放器里"纯音频文件"画面的标题
+constexpr uint32_t kStrMediaDecodeFailed = 214;
+constexpr uint32_t kStrMediaDecodeReason = 215;
 
 // 警示色：只用于失败页的徽章与标题点缀（主题里没有红色）
 constexpr uint32_t kErrorAccentDeep = 0xFFE06E5E;
@@ -258,7 +259,9 @@ constexpr int kAudioPanelPadding = 12; // 条与底板内边距（逻辑像素�
 
 struct AudioMetrics {
     cv::Rect panel{};
+    cv::Rect cover{};
     int contentTop = 0;
+    int textGap = 0;
 };
 
 AudioMetrics audioMetrics(cv::Size size, float scale) {
@@ -269,21 +272,26 @@ AudioMetrics audioMetrics(cv::Size size, float scale) {
     };
 
     AudioMetrics metrics;
-    metrics.panel = {
-        size.width / 2 - logicalPx(kAudioPanelWidth, scale) / 2,
-        0,
-        logicalPx(kAudioPanelWidth, scale),
-        logicalPx(kAudioPanelHeight, scale),
-    };
-
-    const int total = metrics.panel.height + logicalPx(26, scale) + lineHeightOf(30) +
-        logicalPx(12, scale) + lineHeightOf(22) + logicalPx(6, scale) + lineHeightOf(14);
-    metrics.contentTop = (std::max)(logicalPx(20, scale), (size.height - total) / 2);
-    metrics.panel.y = metrics.contentTop;
+    const int margin = logicalPx(16, scale);
+    const int available = (std::max)(1, size.height - logicalPx(50, scale) - margin * 2);
+    metrics.textGap = logicalPx(16, scale);
+    const int textHeight = metrics.textGap + lineHeightOf(22) + logicalPx(6, scale) + lineHeightOf(14);
+    const int visualHeight = (std::max)(1, available - textHeight);
+    const int panelWidth = (std::max)(1, (std::min)(logicalPx(kAudioPanelWidth, scale), size.width - margin * 2));
+    const int coverGap = logicalPx(16, scale);
+    const int panelHeight = (std::max)(logicalPx(28, scale),
+        (std::min)(logicalPx(kAudioPanelHeight, scale), visualHeight / 3));
+    const int diameter = (std::max)(1, (std::min)({ logicalPx(240, scale), panelWidth,
+        visualHeight - panelHeight - coverGap }));
+    const int total = textHeight + panelHeight + diameter + coverGap;
+    metrics.contentTop = (std::max)(margin, margin + (available - total) / 2);
+    metrics.cover = { size.width / 2 - diameter / 2, metrics.contentTop, diameter, diameter };
+    metrics.panel = { size.width / 2 - panelWidth / 2,
+        metrics.contentTop + diameter + coverGap, panelWidth, panelHeight };
     return metrics;
 }
 
-// 播放器里的纯音频文件：频谱底板 + 标题 + 文件名 + 路径。
+// 播放器里的纯音频文件：频谱底板 + 文件名 + 路径。
 // 音频文件没有画面可画，窗口又不能空着（否则只剩标题栏和鼠标悬停才出现的条带）。
 //
 // 底板是**静的**（带指纹的缓存位图），跟着声音跳的条由 `VideoPlayerApp` 按节拍经 ImGui
@@ -300,11 +308,9 @@ cv::Mat renderAudio(const std::wstring& detail, cv::Size size, float scale) {
     // 底板：圆角矩形 + 主题的标签底色（比背景亮一档，条压在上面看得清）
     fillRoundedRect(context.canvas, metrics.panel, context.px(14), context.tag);
 
-    context.y = metrics.contentTop + metrics.panel.height;
+    context.y = metrics.panel.y + metrics.panel.height;
     const float widthLogical = static_cast<float>(size.width) / scale;
-    context.gap(26);
-    context.centerLine(getUIString(kStrAudio), 30, context.fg, widthLogical - 160.0f);
-    context.gap(12);
+    context.y += metrics.textGap;
     if (!fileName.empty())
         context.centerLine(fileName, 22, context.fg, widthLogical - 160.0f);
     context.gap(6);
@@ -319,7 +325,7 @@ cv::Mat renderAudio(const std::wstring& detail, cv::Size size, float scale) {
 }
 
 // 排除失败页：警示徽章 + 标题/原因 + 文件名与路径 + 当前支持的格式清单
-cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size size, float scale) {
+cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size size, float scale, bool mediaError) {
     auto context = makeContext(kind, size, scale);
     const float widthLogical = static_cast<float>(size.width) / scale;
     const bool dark = GlobalVar::isCurrentUIDarkMode;
@@ -332,6 +338,10 @@ cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size s
         (kind == PlaceholderKind::FileMissing ? kStrErrorMissing : kStrErrorDecode));
     std::string reason = getUIString(kind == PlaceholderKind::UnsupportedFormat ? kStrReasonUnsupported :
         (kind == PlaceholderKind::FileMissing ? kStrReasonMissing : kStrReasonDecode));
+    if (mediaError && kind == PlaceholderKind::DecodeFailed) {
+        title = getUIString(kStrMediaDecodeFailed);
+        reason = getUIString(kStrMediaDecodeReason);
+    }
     if (kind == PlaceholderKind::UnsupportedFormat && !detail.empty()) {
         auto extension = jarkUtils::wstringToUtf8(std::filesystem::path(detail).extension().wstring());
         if (!extension.empty() && extension.size() <= 16)
@@ -339,7 +349,7 @@ cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size s
     }
 
     std::string common, video, raw;
-    {
+    if (!mediaError) {
         const auto join = [](const std::unordered_set<std::wstring_view>& set) {
             std::vector<std::wstring> sorted(set.begin(), set.end());
             std::sort(sorted.begin(), sorted.end());
@@ -381,8 +391,9 @@ cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size s
         return context.text->lineHeight();
     };
     int total = context.px(86) + context.px(16) + lineHeightOf(30) + context.px(12) + lineHeightOf(19) +
-        context.px(10) + lineHeightOf(22) + context.px(4) + lineHeightOf(14) + context.px(24) + context.px(1) +
-        context.px(20) + lineHeightOf(15) + context.px(10) + context.px(8);
+        context.px(10) + lineHeightOf(22) + context.px(4) + lineHeightOf(14);
+    if (!mediaError)
+        total += context.px(24) + context.px(1) + context.px(20) + lineHeightOf(15) + context.px(10) + context.px(8);
     for (const auto& block : blocks)
         total += block.height + context.px(8);
     context.y = (std::max)(context.px(20), (context.height() - total) / 2);
@@ -414,6 +425,8 @@ cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size s
         context.text->putAlignCenter(context.canvas, { 0, context.y, context.width(), measured.height }, shown.c_str(), context.muted);
         context.y += measured.height;
     }
+    if (mediaError)
+        return context.canvas; // 播放器错误页无需看图格式清单。
     context.gap(24);
 
     // 分隔线
@@ -464,12 +477,18 @@ cv::Rect homeButtonRect(cv::Size size, float scale) {
 
 cv::Rect audioSpectrumRect(cv::Size size, float scale) {
     const auto metrics = audioMetrics(size, scale);
-    const int pad = logicalPx(kAudioPanelPadding, scale);
+    const int pad = (std::min)({ logicalPx(kAudioPanelPadding, scale),
+        (std::max)(0, (metrics.panel.width - 1) / 2), (std::max)(0, (metrics.panel.height - 1) / 2) });
     return { metrics.panel.x + pad, metrics.panel.y + pad,
         (std::max)(1, metrics.panel.width - pad * 2), (std::max)(1, metrics.panel.height - pad * 2) };
 }
 
-cv::Mat renderInfoScreen(PlaceholderKind kind, const std::wstring& detail, cv::Size size, float scale, int interaction) {
+cv::Rect audioCoverRect(cv::Size size, float scale) {
+    return audioMetrics(size, scale).cover;
+}
+
+cv::Mat renderInfoScreen(PlaceholderKind kind, const std::wstring& detail, cv::Size size, float scale,
+    int interaction, bool mediaError) {
     if (kind == PlaceholderKind::None)
         return {};
 
@@ -481,7 +500,7 @@ cv::Mat renderInfoScreen(PlaceholderKind kind, const std::wstring& detail, cv::S
         return renderHome(size, scale, interaction);
     if (kind == PlaceholderKind::Audio)
         return renderAudio(detail, size, scale);
-    return renderError(kind, detail, size, scale);
+    return renderError(kind, detail, size, scale, mediaError);
 }
 
 const char* placeholderName(PlaceholderKind kind) {

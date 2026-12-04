@@ -207,6 +207,7 @@
   <ItemGroup>
     <ClInclude Include="include\D3D11App.h" />
     <ClInclude Include="include\DecodeProbe.h" />
+    <ClInclude Include="include\FramePacer.h" />
     <ClInclude Include="include\InfoScreen.h" />
     <ClInclude Include="include\UiHost.h" />
     <ClInclude Include="include\VideoPlayerApp.h" />

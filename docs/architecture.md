@@ -20,6 +20,8 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 
 设备创建依次尝试硬件 D3D11 与 WARP；软件适配器默认选择 CPU 画布，D3D11/WARP 负责最终呈现及 ImGui。软解视频按显示矩形预采样，解码帧保持原始尺寸；软件设备不创建 D3D11VA 上下文，临时模拟参数不写入设置。验证与参数见 [无图形硬件模拟](testing.md#无图形硬件模拟)。
 
+`D3D11App` 分开输入消息处理与绘制：`FramePacer` 按当前显示器的纳秒周期管理期限，鼠标消息立即消费，未到期限不重绘。动画/播放返回0表示跟随显示节拍；非0仅控制没有变化时的业务轮询，不能作为固定帧率上限。刷新率查询失败时不假定60Hz，实际帧率受硬件、内容与输入频率影响。
+
 ## 模块定位
 
 自有实现主要在 `JarkViewer/include` 与 `JarkViewer/src`，VS 筛选器按模块组织。定位代码先使用现有 CodeGraph 索引，再查下面的入口。
@@ -43,6 +45,7 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 
 - 首图在 `OnWindowCreated()` 中提前派发，让后台解码与 D3D 初始化重叠；`initOpenFile()` 用 `startupFilePrepared_` 跳过重复扫描。重扫会 `imgDB.clear()`，使在途加载失效。
 - UI 线程负责窗口状态和 GPU 上传/释放，后台工作只交付数据；不要在绘制、命中测试或尺寸预览里同步解码大图。
+- 移窗/改尺寸模态循环的线程池等待回调只投递消息，不调用 D3D 或 ImGui。结束拖动、销毁窗口与析构均停止等待、取消计时器并回收在途回调，完成之后才销毁 HWND 和设备，防止旧回调访问释放后的窗口对象。
 - 视频解码可交付同设备 GPU 帧引用，帧队列有背压，引用必须覆盖呈现使用期；共用 D3D11 immediate context 开启多线程保护。关闭时先回收解码线程、清帧引用，再销毁渲染器和设备，不能复用跨窗口裸纹理。
 - `ImageDatabase` 析构须在派生类成员销毁前停止缓存预读线程。停止标记在 `preload_mutex` 内设置，再 notify / join，避免检查 predicate 与入睡之间漏通知。
 - 批处理和尺寸预览使用可回收的 `jthread`，查看器析构先 `BatchWindow::shutdown()`。TLS 中的 `ImageDatabase(false)` 不启动预读线程，避免在 Windows loader lock 下析构时 join 子线程而死锁。

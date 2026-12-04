@@ -20,6 +20,9 @@
 | GPU 画布、采样、硬解帧传递、刷新节拍 | `test_gpu_rendering.py`：实际窗口像素、透明棋盘、超宽图、4K60 播放/暂停 CPU；核对 GPU 帧命中及 `hw_readbacks=0` |
 | 窗口几何、全屏、交接 | `test_placement_memory.ps1` |
 | 导航浮层 | `--navigation-test`、`test_navigation.ps1` |
+| 边缘按钮、暂停动图控制条、悬停显隐 | `test_edge_hover.py`：GPU/WARP、大/小窗口、图标像素变化、移开隐藏、翻页点击及预览带 |
+| EXIF显隐、面板滚轮、静止图操作刷新 | `test_exif_refresh.py`：GPU/WARP、60/320Hz模拟、TAB/I/中键独立刷新及滚轮隔离 |
+| 显示刷新节拍、跨屏时序、高频输入 | `test_frame_pacer.py` 时序自检；`test_display_pacing.py` + PresentMon 实际拖动捕获 |
 | 编辑与标注 | `--annotate`、`test_editor_text.ps1` |
 | 批处理、文件写入、任务生命周期 | `--batch-test`、`test_batch_lifecycle.py`；涉及颜色/深度另跑 `--color-test` |
 | 打印、抖动、预览滑块 | `--print-test`、`test_print_preview.py` |
@@ -34,6 +37,7 @@
 - 生成语料、设置、缩略图缓存、导出、截图与报告使用独立 TEMP 目录。真实语料 `D:/Downloads/test` 只读；测试前后核对原文件哈希和修改时间。
 - 会触碰设置/缓存的 GUI 验证必须使用独立 exe 副本。部分专用脚本自行复制，通用 `capture_window.ps1` 和导航等脚本不会替你隔离，调用前确认。`test_navigation.ps1 -CheckSettings` 明确要求 TEMP 副本。
 - GUI 脚本串行执行，会操作鼠标键盘；运行时避免同时操作测试窗口。修改布局后同步坐标、DPI 换算与就绪条件。
+- 使用 `Session` 的窗口回归在移动鼠标前确认测试 HWND 已成为前台，无法取得前台或途中失焦立即停止；结束后恢复原前台与鼠标位置，尊重用户主动切换。不能只调用 `SetForegroundWindow` 而忽略结果；窗口尺寸使用实际客户区值，不能假定请求尺寸未被最小尺寸限制修改。
 - 成功截图不代表语义通过。优先像素、状态和文件字节断言；看图窗口须等标题出现原图尺寸再截图，不能把 256px 渐进预览算作原图。播放器标题只有文件名，须单独判断就绪。
 - 检查退出码和报告中的失败/跳过原因；缺少设备或语料是未验证，不能写成通过。媒体性能要对照时长和真实窗口表现，不能只看一个解码耗时。
 
@@ -127,9 +131,26 @@ python -I tools/test_print_preview.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_help_page.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_theme_controls.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_wasd_pan.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_edge_hover.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_gui_focus.py
+python -I tools/test_exif_refresh.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_music_player.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_live_resize.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_fullscreen_escape.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file <问题音频>
 ```
 
 `test_print_preview.py --wheel-only` 可定向验证滑块滚轮。导航语料要有足够同目录图片（建议 20 张），缩略图带两侧可能留空，应点击当前图相邻的实际项目。文字回归必须同时断言输入变化和画布预览，不能只保存截图；Unicode `WM_CHAR` 只覆盖上屏结果，候选窗组字还需真实输入法检查。
+
+`test_music_player.py` 在 TEMP 生成带非方形 JPEG/PNG 封面的 MP3/FLAC/M4A、无封面 WAV，以及同时有普通视频轨和封面的 MP4。GPU/WARP 窗口回归检查音乐条带常驻、视频条带自动隐藏、暂停/播放中跳转保留状态、以松手坐标精确定位、取消按钮手势、频谱与圆形封面旋转、暂停冻结及小窗口布局。拖动用松手前的屏幕像素验证填充位置和时间字形变化，不能依靠截图消息或松手后的刷新补救。所有输入前验证前台 HWND；受影响的媒体状态机与频谱另跑 `--video-test <上述媒体...> --out <TEMP报告>` 和 `--spectrum-test --out <TEMP报告>`。
+
+播放器信息面板输入验证：使用上述 TEMP 副本打开音乐及视频，暂停后交替以中键、TAB、I 显隐面板，确认无需移动鼠标就能刷新、三个入口共享同一显隐状态，播放状态和音量保持不变；播放中重复中键显隐，确认不误触暂停或 seek。
+
+`test_live_resize.py` 使用确认前台后的真实非客户区边框拖动，并检查 `GetGUIThreadInfo` 的移窗/改尺寸状态；在鼠标松开之前截取屏幕，不用会触发窗口绘制的截图消息。GPU/WARP × 60/320Hz 模拟节拍覆盖音乐、视频及图片，比较暂停时松手前后布局、音乐进度条 DPI 高度，以及按住边框不移动时的播放/动画。所有 exe、设置、生成素材和截图在 TEMP，结束时释放测试按键并恢复原前台/鼠标；失焦停止继续拖动。
+
+`test_fullscreen_escape.py` 覆盖图片、音频与暂停视频的 GPU/WARP 窗口：普通/最大化进入全屏后，首次 ESC 退出全屏并恢复原窗口几何，自动重复 ESC 不连带退出，松键后再次 ESC 退出程序。另覆盖幻灯片自动进入全屏与手动全屏后启动幻灯片，检查 ESC 同时停止翻页并回到窗口模式。所有设置/素材/截图在 TEMP，输入前验证前台。
+
+`test_tagged_wave.py` 生成 PCM/MP3 音轨的 WAVE、三种 ID3v2 版本、v2.4 footer、连续标签和损坏长度样本，覆盖解码、暂停、双向 seek、拖动及 EOF。可传 `--real-file` 只读验证实际问题文件，运行前后核对 SHA-256；所有生成文件、exe 副本及报告放 TEMP。
 
 硬解缩放回归使用 H.264 4:2:0 棋盘格，`yuv444p` 无损片通常只能走软解。可生成：
 
@@ -149,6 +170,20 @@ python -I tools/test_gpu_rendering.py --exe <修改前独立构建.exe> --out "$
 脚本复制 exe 并生成独立设置，验证关闭放大平滑后缩小仍抗锯齿、放大按设置变化、100% 像素对齐、四种旋转及 GPU 旋转动画、透明棋盘、隐藏 RGB 不污染 alpha 边缘、33000×40 超宽图裁剪、GPU 切图过渡两轴双方向与 resize，以及暂停视频 resize。4K60 H.264 4:2:0 素材由 ffmpeg 生成；硬件不支持时应记录 GPU 路径未覆盖，不能把软件回退写成直通通过。程序退出日志的 `gpu_frames/cpu_frames/hw_readbacks` 用于确认正常硬解显示没有 CPU 回读，实际呈现帧计数用于核对播放节拍。
 
 `report.json` 保存可执行文件 SHA-256、逻辑核数、语料路径、截图、CPU 核秒、按整机核数折算的占用与进程工作集。有 `nvidia-smi` 时附显卡利用率、解码利用率、显存和功耗样本；这些是整卡统计，包含桌面及其它程序，不能当作单进程 GPU 占用。前后使用同一素材、窗口尺寸及刷新率，GUI 测试串行，测量期间不构建。报告中的视频画面变化断言只能证明在播放，帧率还要结合呈现日志与 `--playback-test`；不要用解码帧数代替真实呈现帧数。CPU 降幅是同机对照结果，不作为跨硬件的固定百分比承诺。
+
+## 显示刷新节拍
+
+```powershell
+python -I tools/test_frame_pacer.py
+python -I tools/test_display_pacing.py --presentmon <PresentMon.exe路径> --rates actual 60 320
+python -I tools/test_display_pacing.py --presentmon <PresentMon.exe路径> --resize --rates actual 60 320
+```
+
+时序自检覆盖60/100/120/144/160/320Hz、59.94Hz、高频输入、空闲恢复、显示模式切换和绘制超时。PresentMon回归只捕获测试PID，确认前台后进行500Hz模拟拖动，报告应用提交与实际显示频率，不能把Present次数当成屏幕可见帧数。低于目标时记录硬件是否跟得上，不主动降低目标频率。
+
+`--resize` 使用生成的音乐文件并真正按住窗口边框，核对模态循环状态，在不移动边框的情况下测量持续动画的呈现频率，隔离计时器节拍与反复重建交换链的开销。真实改尺寸时的布局及暂停/播放行为另由 `test_live_resize.py` 覆盖。
+
+`JARKVIEWER_TEST_REFRESH_RATE` 是仅用于验证的进程级覆盖，不写设置、不修改显示器模式。模拟320Hz可验证3.125ms调度；若实屏为100Hz，可见更新仍最多约100fps。跨物理屏幕与320Hz真机验证需要对应设备；捕获权限/工具缺失记为未验证。
 
 ## 无图形硬件模拟
 
@@ -172,6 +207,20 @@ python -I tools/test_refactor_audit.py --real-corpus D:/Downloads/test
 ```
 
 ## 全量真实语料
+
+音乐目录使用独立入口，避免通用图片探针把纯音频的空图像帧误报为失败：
+
+```powershell
+python -I tools/test_music_corpus.py D:/CloudMusic
+python -I tools/test_music_corpus.py F:/Music --sample 50
+python -I tools/test_music_corpus.py F:/Music --sample 50 --seed <报告记录的种子>
+```
+
+逐文件完整解码，并与外部 FFmpeg 的 48kHz 双声道样本数对照，容许 100ms 尾部差异；随后串行、静音运行真实音频输出与播放状态机（暂停、双向 seek、拖动、EOF）。完整解码使用两条独立任务，不与声卡时钟检查并发。报告包含实际容器、退出码、断言、原文件前后 SHA-256/修改时间；程序和报告放 TEMP，原文件只读。此入口不操控窗口前台或鼠标，未覆盖逐文件界面视觉。
+
+无 ID3 标签的裸 MP3/AAC 可能嗅探为 Unknown，媒体探针仍按播放器的扩展名规则补做完整解码；保留原嗅探结果供排查，不能因此跳过音轨检查。通用探针的图像部分会拒绝纯音频，音乐审计据媒体样本结果判断解码是否成功。
+
+`--sample` 从支持的音频扩展名中无重复随机抽样，排除封面 JPG 等非音频文件；`metadata.json` 保存候选数量与随机种子，`inventory.json` 保存本次实际选中文件及哈希。输入目录不变时可用 `--seed` 复现同一批文件。
 
 第一步打印报告目录，填入后续命令；界面流程串行运行。程序、输出与缓存独立，原文件始终只读。
 

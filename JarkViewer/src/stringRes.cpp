@@ -274,12 +274,12 @@ std::string_view UIStringTable[STRING_MAX_NUM][jark::kLanguageCount] = {
      "カーソル位置を中心にズーム\t画像上でホイール\n画像を移動\t左ボタンでドラッグ\n前 / 次の画像\t左右端でクリック・ホイール\n画像情報（EXIF）を表示\t中ボタンクリック\nメニューを開く\t右クリック\n全画面を切り替え\t画像をダブルクリック\n左 / 右に回転\t左上 / 右上の隅\n印刷 / 設定\t左下 / 右下の隅",
      "포인터를 중심으로 확대/축소\t이미지 위에서 휠\n이미지 이동\t왼쪽 버튼으로 드래그\n이전 / 다음 이미지\t좌우 가장자리 클릭 또는 휠\n이미지 정보(EXIF) 표시\t가운데 클릭\n메뉴 열기\t오른쪽 클릭\n전체 화면 전환\t이미지 두 번 클릭\n왼쪽 / 오른쪽 회전\t왼쪽 위 / 오른쪽 위 모서리\n인쇄 / 설정\t왼쪽 아래 / 오른쪽 아래 모서리",
      "Масштаб у указателя\tКолесо над изображением\nПеремещение изображения\tПеретаскивание левой кнопкой\nПредыдущее / следующее фото\tЩелчок или колесо у краёв\nИнформация EXIF\tСредняя кнопка\nКонтекстное меню\tПравая кнопка\nПолный экран\tДвойной щелчок\nПоворот влево / вправо\tВерхний левый / правый угол\nПечать / настройки\tНижний левый / правый угол"}, // 205
-    {"上一张 / 下一张\t← / →|PgUp / PgDn\n第一张 / 最后一张\tHome / End\n放大 / 缩小\t↑ / ↓\n原始尺寸 / 适应窗口\t5\n向左 / 向右旋转\tQ / E\n平移图片\tW A S D\n显示图像信息（EXIF）\tI|Tab\n切换全屏\tF|F11\n开始 / 停止幻灯片\tP",
-     "上一張 / 下一張\t← / →|PgUp / PgDn\n第一張 / 最後一張\tHome / End\n放大 / 縮小\t↑ / ↓\n原始尺寸 / 適應視窗\t5\n向左 / 向右旋轉\tQ / E\n平移圖片\tW A S D\n顯示影像資訊（EXIF）\tI|Tab\n切換全螢幕\tF|F11\n開始 / 停止幻燈片\tP",
-     "Previous / next image\t← / →|PgUp / PgDn\nFirst / last image\tHome / End\nZoom in / out\t↑ / ↓\nActual size / fit window\t5\nRotate left / right\tQ / E\nPan the image\tW A S D\nShow image info (EXIF)\tI|Tab\nToggle fullscreen\tF|F11\nStart / stop slideshow\tP",
-     "前 / 次の画像\t← / →|PgUp / PgDn\n最初 / 最後の画像\tHome / End\n拡大 / 縮小\t↑ / ↓\n原寸 / ウィンドウに合わせる\t5\n左 / 右に回転\tQ / E\n画像を移動\tW A S D\n画像情報（EXIF）を表示\tI|Tab\n全画面を切り替え\tF|F11\nスライドショー開始 / 停止\tP",
-     "이전 / 다음 이미지\t← / →|PgUp / PgDn\n첫 / 마지막 이미지\tHome / End\n확대 / 축소\t↑ / ↓\n원본 크기 / 창에 맞춤\t5\n왼쪽 / 오른쪽 회전\tQ / E\n이미지 이동\tW A S D\n이미지 정보(EXIF) 표시\tI|Tab\n전체 화면 전환\tF|F11\n슬라이드쇼 시작 / 중지\tP",
-     "Предыдущее / следующее фото\t← / →|PgUp / PgDn\nПервое / последнее фото\tHome / End\nУвеличить / уменьшить\t↑ / ↓\nИсходный размер / по окну\t5\nПоворот влево / вправо\tQ / E\nПеремещение изображения\tW A S D\nИнформация EXIF\tI|Tab\nПолный экран\tF|F11\nНачать / остановить слайд-шоу\tP"}, // 206
+    {"上一张 / 下一张\t← / →|PgUp / PgDn\n第一张 / 最后一张\tHome / End\n放大 / 缩小\t↑ / ↓\n原始尺寸 / 适应窗口\t5\n向左 / 向右旋转\tQ / E\n平移图片\tW A S D\n显示图像信息（EXIF）\tI|Tab\n切换全屏\tF|F11\n退出全屏 / 退出软件\tEsc\n开始 / 停止幻灯片\tP",
+     "上一張 / 下一張\t← / →|PgUp / PgDn\n第一張 / 最後一張\tHome / End\n放大 / 縮小\t↑ / ↓\n原始尺寸 / 適應視窗\t5\n向左 / 向右旋轉\tQ / E\n平移圖片\tW A S D\n顯示影像資訊（EXIF）\tI|Tab\n切換全螢幕\tF|F11\n離開全螢幕 / 結束程式\tEsc\n開始 / 停止幻燈片\tP",
+     "Previous / next image\t← / →|PgUp / PgDn\nFirst / last image\tHome / End\nZoom in / out\t↑ / ↓\nActual size / fit window\t5\nRotate left / right\tQ / E\nPan the image\tW A S D\nShow image info (EXIF)\tI|Tab\nToggle fullscreen\tF|F11\nExit fullscreen / quit\tEsc\nStart / stop slideshow\tP",
+     "前 / 次の画像\t← / →|PgUp / PgDn\n最初 / 最後の画像\tHome / End\n拡大 / 縮小\t↑ / ↓\n原寸 / ウィンドウに合わせる\t5\n左 / 右に回転\tQ / E\n画像を移動\tW A S D\n画像情報（EXIF）を表示\tI|Tab\n全画面を切り替え\tF|F11\n全画面を解除 / 終了\tEsc\nスライドショー開始 / 停止\tP",
+     "이전 / 다음 이미지\t← / →|PgUp / PgDn\n첫 / 마지막 이미지\tHome / End\n확대 / 축소\t↑ / ↓\n원본 크기 / 창에 맞춤\t5\n왼쪽 / 오른쪽 회전\tQ / E\n이미지 이동\tW A S D\n이미지 정보(EXIF) 표시\tI|Tab\n전체 화면 전환\tF|F11\n전체 화면 종료 / 앱 종료\tEsc\n슬라이드쇼 시작 / 중지\tP",
+     "Предыдущее / следующее фото\t← / →|PgUp / PgDn\nПервое / последнее фото\tHome / End\nУвеличить / уменьшить\t↑ / ↓\nИсходный размер / по окну\t5\nПоворот влево / вправо\tQ / E\nПеремещение изображения\tW A S D\nИнформация EXIF\tI|Tab\nПолный экран\tF|F11\nВыйти из полного экрана / приложения\tEsc\nНачать / остановить слайд-шоу\tP"}, // 206
     {"打开文件\tCtrl+O|拖入文件\n复制图像\tCtrl+C\n复制 EXIF 信息\tC\n重命名当前图片\tCtrl+R\n移到回收站\tDelete\n编辑与标注\tCtrl+E\n打印预览与另存为\tCtrl+P\n批量处理当前目录\tCtrl+B\n将动图逐帧导出为 PNG\tCtrl+S\n常规 / 关联 / 帮助 / 关于\tF1 / F2 / F3 / F4\n退出程序\tCtrl+W",
      "開啟檔案\tCtrl+O|拖入檔案\n複製影像\tCtrl+C\n複製 EXIF 資訊\tC\n重新命名目前圖片\tCtrl+R\n移至資源回收筒\tDelete\n編輯與標註\tCtrl+E\n列印預覽與另存新檔\tCtrl+P\n批次處理目前目錄\tCtrl+B\n將動圖逐格匯出為 PNG\tCtrl+S\n一般 / 關聯 / 說明 / 關於\tF1 / F2 / F3 / F4\n結束程式\tCtrl+W",
      "Open a file\tCtrl+O|Drop a file\nCopy image\tCtrl+C\nCopy EXIF information\tC\nRename current image\tCtrl+R\nMove to recycle bin\tDelete\nEdit and annotate\tCtrl+E\nPrint preview and Save As\tCtrl+P\nBatch-process current folder\tCtrl+B\nExport animation frames as PNG\tCtrl+S\nGeneral / associations / help / about\tF1 / F2 / F3 / F4\nQuit the app\tCtrl+W",
@@ -292,18 +292,18 @@ std::string_view UIStringTable[STRING_MAX_NUM][jark::kLanguageCount] = {
      "アニメーションの一時停止 / 再開\tK|Space\n一時停止中に前 / 次のコマ\tJ / L\nライブフォトの再生 / 停止\tSpace\nライブフォトを音付きで再生\tライブ表示にカーソルを合わせる",
      "애니메이션 일시정지 / 재개\tK|Space\n일시정지 중 이전 / 다음 프레임\tJ / L\n라이브 포토 재생 / 중지\tSpace\n라이브 포토를 소리와 함께 다시 재생\t라이브 배지에 마우스 올리기",
      "Пауза / продолжение анимации\tK|Space\nКадр назад / вперёд на паузе\tJ / L\nВоспроизвести / остановить «живое» фото\tSpace\nПовторить «живое» фото со звуком\tНавести указатель на LIVE"}, // 208
-    {"播放 / 暂停\tSpace|单击画面\n后退 / 前进 5 秒\tA / D|← / →\n增大 / 减小音量\tW / S|↑ / ↓|滚轮\n暂停时上一帧 / 下一帧\tA / D|← / →\n开头 / 结尾\tHome / End\n跳转到指定位置\t拖动底部进度条\n显示媒体信息\tI|Tab\n切换全屏\tF|F11|双击画面\n打开其他文件\tCtrl+O\n退出播放器\tEsc|Ctrl+W",
-     "播放 / 暫停\tSpace|點擊畫面\n後退 / 前進 5 秒\tA / D|← / →\n增大 / 減小音量\tW / S|↑ / ↓|滾輪\n暫停時上一格 / 下一格\tA / D|← / →\n開頭 / 結尾\tHome / End\n跳至指定位置\t拖曳底部進度列\n顯示媒體資訊\tI|Tab\n切換全螢幕\tF|F11|雙擊畫面\n開啟其他檔案\tCtrl+O\n結束播放器\tEsc|Ctrl+W",
-     "Play / pause\tSpace|Click the picture\nSeek back / forward 5 seconds\tA / D|← / →\nVolume up / down\tW / S|↑ / ↓|Wheel\nPrevious / next frame while paused\tA / D|← / →\nBeginning / end\tHome / End\nSeek to a position\tDrag the bottom seek bar\nShow media information\tI|Tab\nToggle fullscreen\tF|F11|Double click\nOpen another file\tCtrl+O\nQuit the player\tEsc|Ctrl+W",
-     "再生 / 一時停止\tSpace|画面をクリック\n5 秒戻る / 進む\tA / D|← / →\n音量を上げる / 下げる\tW / S|↑ / ↓|ホイール\n一時停止中に前 / 次のコマ\tA / D|← / →\n先頭 / 末尾\tHome / End\n指定位置に移動\t下部のシークバーをドラッグ\nメディア情報を表示\tI|Tab\n全画面を切り替え\tF|F11|ダブルクリック\n別のファイルを開く\tCtrl+O\nプレーヤーを終了\tEsc|Ctrl+W",
-     "재생 / 일시정지\tSpace|화면 클릭\n5초 뒤로 / 앞으로\tA / D|← / →\n볼륨 높이기 / 낮추기\tW / S|↑ / ↓|휠\n일시정지 중 이전 / 다음 프레임\tA / D|← / →\n처음 / 끝\tHome / End\n지정 위치로 이동\t하단 탐색 막대 드래그\n미디어 정보 표시\tI|Tab\n전체 화면 전환\tF|F11|두 번 클릭\n다른 파일 열기\tCtrl+O\n플레이어 종료\tEsc|Ctrl+W",
-     "Воспроизведение / пауза\tSpace|Щелчок по кадру\nНазад / вперёд на 5 секунд\tA / D|← / →\nГромче / тише\tW / S|↑ / ↓|Колесо\nКадр назад / вперёд на паузе\tA / D|← / →\nНачало / конец\tHome / End\nПереход к позиции\tПеретащить шкалу внизу\nИнформация о медиа\tI|Tab\nПолный экран\tF|F11|Двойной щелчок\nОткрыть другой файл\tCtrl+O\nВыйти из плеера\tEsc|Ctrl+W"}, // 209
-    {"把鼠标移到窗口底部，可展开缩略图带；拖动右下角鸟瞰图可快速定位。静态图按空格切下一张，幻灯片播放时按 Esc 停止。",
-     "將滑鼠移到視窗底部可展開縮圖列；拖曳右下角鳥瞰圖可快速定位。靜態圖按空白鍵切至下一張，幻燈片播放時按 Esc 停止。",
-     "Hover at the bottom to reveal thumbnails; drag the bottom-right navigator to move around. Space advances a still image. Esc stops a slideshow.",
-     "下端にカーソルを合わせるとサムネイル列が開きます。右下のナビゲーターをドラッグして移動できます。静止画では Space で次へ、スライドショー中は Esc で停止します。",
-     "창 하단에 마우스를 올리면 미리보기 목록이 펼쳐집니다. 오른쪽 아래 탐색기를 드래그해 이동하세요. 정지 이미지는 Space로 다음 장으로 이동하며, 슬라이드쇼는 Esc로 중지합니다.",
-     "Наведите указатель вниз для миниатюр; перетаскивайте навигатор справа внизу для перемещения. Space открывает следующее фото, Esc останавливает слайд-шоу."}, // 210
+    {"播放 / 暂停\tSpace|单击画面\n后退 / 前进 5 秒\tA / D|← / →\n增大 / 减小音量\tW / S|↑ / ↓|滚轮\n暂停时上一帧 / 下一帧\tA / D|← / →\n开头 / 结尾\tHome / End\n跳转到指定位置\t拖动底部进度条\n显示媒体信息\tI|Tab\n切换全屏\tF|F11|双击画面\n打开其他文件\tCtrl+O\n退出全屏 / 退出播放器\tEsc\n直接退出播放器\tCtrl+W",
+     "播放 / 暫停\tSpace|點擊畫面\n後退 / 前進 5 秒\tA / D|← / →\n增大 / 減小音量\tW / S|↑ / ↓|滾輪\n暫停時上一格 / 下一格\tA / D|← / →\n開頭 / 結尾\tHome / End\n跳至指定位置\t拖曳底部進度列\n顯示媒體資訊\tI|Tab\n切換全螢幕\tF|F11|雙擊畫面\n開啟其他檔案\tCtrl+O\n離開全螢幕 / 結束播放器\tEsc\n直接結束播放器\tCtrl+W",
+     "Play / pause\tSpace|Click the picture\nSeek back / forward 5 seconds\tA / D|← / →\nVolume up / down\tW / S|↑ / ↓|Wheel\nPrevious / next frame while paused\tA / D|← / →\nBeginning / end\tHome / End\nSeek to a position\tDrag the bottom seek bar\nShow media information\tI|Tab\nToggle fullscreen\tF|F11|Double click\nOpen another file\tCtrl+O\nExit fullscreen / quit the player\tEsc\nQuit directly\tCtrl+W",
+     "再生 / 一時停止\tSpace|画面をクリック\n5 秒戻る / 進む\tA / D|← / →\n音量を上げる / 下げる\tW / S|↑ / ↓|ホイール\n一時停止中に前 / 次のコマ\tA / D|← / →\n先頭 / 末尾\tHome / End\n指定位置に移動\t下部のシークバーをドラッグ\nメディア情報を表示\tI|Tab\n全画面を切り替え\tF|F11|ダブルクリック\n別のファイルを開く\tCtrl+O\n全画面を解除 / プレーヤーを終了\tEsc\n直接終了\tCtrl+W",
+     "재생 / 일시정지\tSpace|화면 클릭\n5초 뒤로 / 앞으로\tA / D|← / →\n볼륨 높이기 / 낮추기\tW / S|↑ / ↓|휠\n일시정지 중 이전 / 다음 프레임\tA / D|← / →\n처음 / 끝\tHome / End\n지정 위치로 이동\t하단 탐색 막대 드래그\n미디어 정보 표시\tI|Tab\n전체 화면 전환\tF|F11|두 번 클릭\n다른 파일 열기\tCtrl+O\n전체 화면 종료 / 플레이어 종료\tEsc\n바로 종료\tCtrl+W",
+     "Воспроизведение / пауза\tSpace|Щелчок по кадру\nНазад / вперёд на 5 секунд\tA / D|← / →\nГромче / тише\tW / S|↑ / ↓|Колесо\nКадр назад / вперёд на паузе\tA / D|← / →\nНачало / конец\tHome / End\nПереход к позиции\tПеретащить шкалу внизу\nИнформация о медиа\tI|Tab\nПолный экран\tF|F11|Двойной щелчок\nОткрыть другой файл\tCtrl+O\nВыйти из полного экрана / плеера\tEsc\nВыйти напрямую\tCtrl+W"}, // 209
+    {"把鼠标移到窗口底部，可展开缩略图带；拖动右下角鸟瞰图可快速定位。静态图按空格切下一张，全屏时按 Esc 退出全屏并停止幻灯片，窗口模式下按 Esc 退出软件。",
+     "將滑鼠移到視窗底部可展開縮圖列；拖曳右下角鳥瞰圖可快速定位。靜態圖按空白鍵切至下一張，全螢幕時按 Esc 離開全螢幕並停止幻燈片，視窗模式下按 Esc 結束程式。",
+     "Hover at the bottom to reveal thumbnails; drag the bottom-right navigator to move around. Space advances a still image. Esc exits fullscreen and stops a slideshow; in windowed mode it quits.",
+     "下端にカーソルを合わせるとサムネイル列が開きます。右下のナビゲーターをドラッグして移動できます。静止画では Space で次へ、Esc は全画面を解除してスライドショーを停止し、ウィンドウ表示では終了します。",
+     "창 하단에 마우스를 올리면 미리보기 목록이 펼쳐집니다. 오른쪽 아래 탐색기를 드래그해 이동하세요. 정지 이미지는 Space로 다음 장으로 이동하며, Esc는 전체 화면을 종료하고 슬라이드쇼를 중지하며, 창 모드에서는 앱을 종료합니다.",
+     "Наведите указатель вниз для миниатюр; перетаскивайте навигатор справа внизу для перемещения. Space открывает следующее фото, Esc выходит из полного экрана и останавливает слайд-шоу; в оконном режиме закрывает приложение."}, // 210
     {"打印预览中，悬停亮度或对比度滑块并滚动，每格微调 1。编辑与标注完成后，可另存为新文件或覆盖原图。关闭当前工具窗口可按 Esc。",
      "列印預覽中，停留於亮度或對比度滑桿並滾動，每格微調 1。編輯與標註完成後，可另存新檔或覆寫原圖。按 Esc 可關閉目前工具視窗。",
      "In print preview, hover a brightness or contrast slider and scroll to adjust by 1. After editing, save a new file or overwrite the original. Esc closes the current tool window.",
@@ -317,6 +317,8 @@ std::string_view UIStringTable[STRING_MAX_NUM][jark::kLanguageCount] = {
      "애니메이션과 라이브 포토는 이미지 창에서 재생되며, 동영상과 오디오는 별도 플레이어에서 열립니다. 오디오의 좌우 키는 5초씩 이동합니다.",
      "Анимация и «живые» фото воспроизводятся в окне просмотра. Видео и аудио открываются в отдельном плеере. Для аудио стрелки перематывают на 5 секунд."}, // 212
     {"WASD平移反向", "WASD平移反向", "Reverse WASD panning", "WASD の移動方向を反転", "WASD 이동 방향 반전", "Обратить перемещение WASD"}, // 213（仅影响看图窗口的键盘平移）
+    {"媒体解码失败", "媒體解碼失敗", "Media decoding failed", "メディアのデコードに失敗", "미디어 디코딩 실패", "Не удалось декодировать медиа"}, // 214
+    {"文件可能已损坏，或使用了暂不支持的音视频编码。", "檔案可能已損壞，或使用了暫不支援的影音編碼。", "The file may be damaged or use an unsupported audio/video codec.", "ファイルが破損しているか、未対応の音声・動画コーデックを使用している可能性があります。", "파일이 손상되었거나 지원하지 않는 오디오/비디오 코덱을 사용할 수 있습니다.", "Файл может быть повреждён или использовать неподдерживаемый аудио/видеокодек."}, // 215
 };
 
 // 供 Win32 API（窗口标题/消息框/右键菜单）使用的字符串表，ID 与窄表相互独立

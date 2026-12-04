@@ -2,6 +2,7 @@
 
 #include "jarkUtils.h"
 #include "GpuCanvasRenderer.h"
+#include "FramePacer.h"
 
 
 class D3D11App {
@@ -45,8 +46,8 @@ public:
     // 同设备硬解必须等 UI 的设备就绪，避免另建解码设备造成回读再上传。
     virtual void OnDeviceCreated() {}
 
-    // 有动画/播放时保持短节拍；静止窗口使用消息等待，输入立即唤醒。
-    virtual DWORD frameWaitMilliseconds() const { return 8; }
+    // 0 表示按当前屏幕节拍推进；非0仅为空闲业务轮询时间，输入仍立即唤醒。
+    virtual DWORD frameWaitMilliseconds() const { return 0; }
 
     // 界面（ImGui）：每帧在 PresentFrame() 里被调用，子类在这里提交窗口与控件
     virtual void DrawUi() {}
@@ -92,6 +93,12 @@ protected:
 
     void loadSettings();
     void saveSettings() const;
+    void refreshDisplayTiming();
+    void drawFrameIfDue();
+    void startModalFramePump();
+    void armModalFrameTimer();
+    void stopModalFramePump();
+    static void CALLBACK modalFrameReady(PTP_CALLBACK_INSTANCE, PVOID context, PTP_WAIT, TP_WAIT_RESULT);
 
     // 主窗口是 PerMonitorHighDPIAware，拿到的就是物理像素：叠加 UI（悬停按钮、
     // EXIF 面板）的尺寸与命中区域都要按所在显示器的 DPI 换算，否则高 DPI 下按钮只有一半大。
@@ -126,9 +133,15 @@ protected:
     std::unique_ptr<jark::GpuCanvasRenderer> m_gpuCanvas;
     bool m_gpuCanvasActive = false;
     bool m_framePresented = false;
+    jark::FramePacer m_framePacer;
+    HMONITOR m_timingMonitor = nullptr;
+    bool m_displayTimingDirty = true;
     mutable bool m_presentRequested = true;
     bool m_processingMouseRelease = false; // 区分 backend 正常释放捕获与异常失捕获
     bool m_destroying = false;             // OnDestroy 只生效一次（DestroyWindow 会同步重入 WM_DESTROY）
+    bool m_inSizeMove = false;
+    HANDLE m_modalFrameTimer = nullptr;
+    PTP_WAIT m_modalFrameWait = nullptr;   // 回调只投递消息；D3D/ImGui 始终由 UI 线程调用
     // 所创设备特性等级
     D3D_FEATURE_LEVEL m_featureLevel;
 

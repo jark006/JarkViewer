@@ -5,8 +5,12 @@
 #include <algorithm>
 #include <d3d10.h>
 #include <dxgi1_2.h>
+#include <cmath>
+#include <cstdlib>
 
 namespace {
+
+constexpr UINT kModalFrameMessage = WM_APP + 0x31;
 
 enum class PreferredAppMode {
     Default = 0,
@@ -84,6 +88,7 @@ D3D11App::D3D11App() {
 }
 
 D3D11App::~D3D11App() {
+    stopModalFramePump();
     this->DiscardDeviceResources();
 }
 
@@ -544,10 +549,93 @@ void D3D11App::CancelCanvasTransition() {
         m_gpuCanvas->cancelTransition();
 }
 
-// 后缓冲 = 最近一次上传的画布；随后叠加 ImGui 界面并 Present
+void D3D11App::refreshDisplayTiming() {
+    const HMONITOR monitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+    if (monitor == m_timingMonitor && !m_displayTimingDirty)
+        return;
+    m_timingMonitor = monitor;
+    m_displayTimingDirty = false;
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    const bool hasMonitor = monitor && GetMonitorInfoW(monitor, &info);
+    jark::FramePacer::Interval interval{};
+    const char* rateOverride = ::getenv("JARKVIEWER_TEST_REFRESH_RATE");
+    if (rateOverride && *rateOverride) {
+        char* end = nullptr;
+        const double rate = std::strtod(rateOverride, &end);
+        const double nanoseconds = 1e9 / rate;
+        if (end && !*end && std::isfinite(rate) && rate > 0 &&
+            nanoseconds >= 1 && nanoseconds < static_cast<double>(INT64_MAX))
+            interval = jark::FramePacer::Interval(static_cast<int64_t>(std::llround(nanoseconds)));
+    }
+    if (interval == jark::FramePacer::Interval::zero() && hasMonitor) {
+        // 源GDI设备名与窗口所在显示器对应；使用有理数频率，保留59.94/119.88等精度。
+        for (int attempt = 0; attempt != 3; ++attempt) {
+            UINT32 pathCount = 0, modeCount = 0;
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS)
+                break;
+            std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+            std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+            const LONG result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(),
+                &modeCount, modes.data(), nullptr);
+            if (result == ERROR_INSUFFICIENT_BUFFER)
+                continue;
+            if (result != ERROR_SUCCESS)
+                break;
+            for (UINT32 index = 0; index < pathCount; ++index) {
+                const auto& path = paths[index];
+                DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+                source.header = { DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
+                    path.sourceInfo.adapterId, path.sourceInfo.id };
+                if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
+                    wcscmp(source.viewGdiDeviceName, info.szDevice) != 0)
+                    continue;
+                auto rate = path.targetInfo.refreshRate;
+                const UINT32 mode = path.targetInfo.modeInfoIdx;
+                if (mode < modeCount && modes[mode].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
+                    const auto signal = modes[mode].targetMode.targetVideoSignalInfo.vSyncFreq;
+                    if (signal.Numerator && signal.Denominator)
+                        rate = signal;
+                }
+                const auto candidate = jark::FramePacer::fromRefreshRate(rate.Numerator, rate.Denominator);
+                // 镜像输出共享源设备时按最高刷新率尽力，避免拖累其中的高刷屏。
+                if (candidate.count() && (!interval.count() || candidate < interval))
+                    interval = candidate;
+            }
+            break;
+        }
+        if (!interval.count()) {
+            DEVMODEW mode{};
+            mode.dmSize = sizeof(mode);
+            if (EnumDisplaySettingsExW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode, 0) && mode.dmDisplayFrequency > 1)
+                interval = jark::FramePacer::fromRefreshRate(mode.dmDisplayFrequency, 1);
+        }
+    }
+    if (!interval.count()) {
+        DWM_TIMING_INFO timing{};
+        timing.cbSize = sizeof(timing);
+        if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing)))
+            interval = jark::FramePacer::fromRefreshRate(timing.rateRefresh.uiNumerator, timing.rateRefresh.uiDenominator);
+    }
+    const bool changed = m_framePacer.setInterval(interval, jark::FramePacer::Clock::now());
+    if (changed)
+        markPresentRequested();
+    JARK_LOG("显示节拍：{} rate={:.4f}Hz interval={:.6f}ms{}",
+        hasMonitor ? jarkUtils::wstringToUtf8(info.szDevice) : "unknown",
+        interval.count() ? 1e9 / interval.count() : 0.0, interval.count() / 1e6,
+        rateOverride && *rateOverride ? "（测试覆盖）" : "");
+}
+
+// 后缓冲 = 最近一次上传的画布；所有调用者共享显示节拍，尺寸消息也不能绕过它。
 void D3D11App::PresentFrame() {
     if (!m_pSwapChain || !m_pD3DDeviceContext)
         return;
+    refreshDisplayTiming();
+    const auto started = jark::FramePacer::Clock::now();
+    if (!m_framePacer.due(started)) {
+        markPresentRequested();
+        return;
+    }
 
     if (m_gpuCanvasActive && m_gpuCanvas) {
         m_gpuCanvas->draw(m_pBackBufferRTV, { static_cast<int>(m_stagingWidth), static_cast<int>(m_stagingHeight) });
@@ -575,6 +663,7 @@ void D3D11App::PresentFrame() {
 
     const HRESULT presentResult = m_pSwapChain->Present(0, 0);
     m_framePresented = true;
+    m_framePacer.advance(started, jark::FramePacer::Clock::now());
     if (FAILED(presentResult))
         JARK_LOG("Present 失败 hr=0x{:08X} 设备原因=0x{:08X}", static_cast<uint32_t>(presentResult),
             static_cast<uint32_t>(m_pD3DDevice ? m_pD3DDevice->GetDeviceRemovedReason() : 0));
@@ -591,6 +680,74 @@ void D3D11App::DiscardDeviceResources() {
     SafeRelease(m_pSwapChain);
     SafeRelease(m_pD3DDevice);
     SafeRelease(m_pD3DDeviceContext);
+}
+
+void D3D11App::drawFrameIfDue() {
+    if (!m_fRunning || m_destroying)
+        return;
+    refreshDisplayTiming();
+    const auto started = jark::FramePacer::Clock::now();
+    if (!m_framePacer.due(started))
+        return;
+    m_framePresented = false;
+    DrawScene();
+    if (!m_framePresented && frameWaitMilliseconds() == 0)
+        m_framePacer.advance(started, jark::FramePacer::Clock::now());
+}
+
+void CALLBACK D3D11App::modalFrameReady(PTP_CALLBACK_INSTANCE, PVOID context, PTP_WAIT, TP_WAIT_RESULT) {
+    auto* app = static_cast<D3D11App*>(context);
+    // Windows 的移窗/改尺寸模态循环不会返回 Run；回调只唤醒那个循环中的 UI 线程。
+    // stopModalFramePump 等待回调退出之后才销毁 HWND/对象，避免投递到已释放窗口。
+    PostMessageW(app->m_hWnd, kModalFrameMessage, 0, 0);
+}
+
+void D3D11App::startModalFramePump() {
+    if (m_inSizeMove || m_destroying)
+        return;
+    m_inSizeMove = true;
+    m_modalFrameTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!m_modalFrameTimer)
+        m_modalFrameTimer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+    if (m_modalFrameTimer)
+        m_modalFrameWait = CreateThreadpoolWait(modalFrameReady, this, nullptr);
+    if (!m_modalFrameTimer || !m_modalFrameWait) {
+        JARK_LOG("模态窗口刷新计时器创建失败 error={}", GetLastError());
+        stopModalFramePump();
+        m_inSizeMove = true; // 仍允许 WM_SIZE 直接推进绘制。
+        return;
+    }
+    armModalFrameTimer();
+}
+
+void D3D11App::armModalFrameTimer() {
+    if (!m_inSizeMove || !m_modalFrameTimer || !m_modalFrameWait || m_destroying)
+        return;
+    // 单次等待由 UI 线程按同一个显示期限重新预约，不用最短 10ms 的 WM_TIMER。
+    // 待呈现内容立即补帧；暂停且尺寸不变时仍保留空闲轮询，避免持续空转。
+    const auto delay = m_framePacer.wait(jark::FramePacer::Clock::now(),
+        m_presentRequested ? 0 : frameWaitMilliseconds());
+    LARGE_INTEGER due{};
+    due.QuadPart = -(std::max)(int64_t{ 1 }, (delay.count() + 99) / 100);
+    SetThreadpoolWait(m_modalFrameWait, m_modalFrameTimer, nullptr);
+    if (!SetWaitableTimer(m_modalFrameTimer, &due, 0, nullptr, nullptr, FALSE))
+        JARK_LOG("模态窗口刷新计时器预约失败 error={}", GetLastError());
+}
+
+void D3D11App::stopModalFramePump() {
+    m_inSizeMove = false;
+    if (m_modalFrameWait) {
+        SetThreadpoolWait(m_modalFrameWait, nullptr, nullptr);
+        if (m_modalFrameTimer)
+            CancelWaitableTimer(m_modalFrameTimer);
+        WaitForThreadpoolWaitCallbacks(m_modalFrameWait, TRUE);
+        CloseThreadpoolWait(m_modalFrameWait);
+        m_modalFrameWait = nullptr;
+    }
+    if (m_modalFrameTimer) {
+        CloseHandle(m_modalFrameTimer);
+        m_modalFrameTimer = nullptr;
+    }
 }
 
 void D3D11App::Run() {
@@ -610,17 +767,19 @@ void D3D11App::Run() {
         }
         if (!m_fRunning)
             break;
-        m_framePresented = false;
-        DrawScene();
+        drawFrameIfDue();
         // 等待消息而不是 PeekMessage 空转；解码/动画仍按业务提供的有限超时推进。
         if (m_fRunning) {
-            const DWORD delay = IsIconic(m_hWnd) ? 100 : frameWaitMilliseconds();
+            const auto delay = IsIconic(m_hWnd) ? jark::FramePacer::Interval(std::chrono::milliseconds(100))
+                : m_framePacer.wait(jark::FramePacer::Clock::now(), frameWaitMilliseconds());
+            if (delay <= jark::FramePacer::Interval::zero())
+                continue;
             LARGE_INTEGER due{};
-            due.QuadPart = -static_cast<LONGLONG>((std::max)(DWORD{ 1 }, delay)) * 10000;
+            due.QuadPart = -(std::max)(int64_t{ 1 }, (delay.count() + 99) / 100);
             if (frameTimer && SetWaitableTimer(frameTimer, &due, 0, nullptr, nullptr, FALSE))
                 MsgWaitForMultipleObjectsEx(1, &frameTimer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             else
-                MsgWaitForMultipleObjectsEx(0, nullptr, delay, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                MsgWaitForMultipleObjectsEx(0, nullptr, static_cast<DWORD>((delay.count() + 999999) / 1000000), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
     }
     if (frameTimer)
@@ -632,6 +791,7 @@ void D3D11App::OnDestroy() {
         return; // DestroyWindow 会同步送回一条 WM_DESTROY：别再存一次设置（那时窗口正在拆）
 
     m_destroying = true;
+    stopModalFramePump();
     saveSettings();
     m_fRunning = FALSE;
 
@@ -724,6 +884,23 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     switch (message)
     {
+    case WM_ENTERSIZEMOVE:
+        pApp->startModalFramePump();
+        return 0;
+
+    case WM_EXITSIZEMOVE:
+        pApp->stopModalFramePump();
+        pApp->markPresentRequested();
+        pApp->drawFrameIfDue();
+        return 0;
+
+    case kModalFrameMessage:
+        if (pApp->m_inSizeMove) {
+            pApp->drawFrameIfDue();
+            pApp->armModalFrameTimer();
+        }
+        return 0;
+
     case WM_LBUTTONDOWN:
     case WM_MBUTTONDOWN:
     case WM_RBUTTONDOWN:
@@ -766,6 +943,9 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_KEYDOWN:
         if (uiWantsKeyboard)
             return S_OK;
+        // 一次按住 ESC 只执行一次动作，避免退出全屏后被自动重复消息连带退出程序。
+        if (wParam == VK_ESCAPE && (lParam & (static_cast<LPARAM>(1) << 30)))
+            return S_OK;
         pApp->OnKeyDown(wParam);
         return S_OK;
 
@@ -786,18 +966,32 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         pApp->refreshUiScale(); // 跨显示器拖动时 WM_SIZE 先到，保证 OnResize 里画的是新缩放
         pApp->OnResize(LOWORD(lParam), HIWORD(lParam));
+        if (pApp->m_inSizeMove) {
+            pApp->drawFrameIfDue();
+            pApp->armModalFrameTimer();
+        }
         break;
 
     case WM_PAINT:
         // 系统要求重绘（刚显示/被遮挡后恢复）：重新呈现一帧后交给 DefWindowProc 校验区域
         ValidateRect(hwnd, nullptr);
         pApp->markPresentRequested();
+        if (pApp->m_inSizeMove) {
+            pApp->drawFrameIfDue();
+            pApp->armModalFrameTimer();
+        }
         return 0;
 
     case WM_DPICHANGED:
     case WM_DPICHANGED_AFTERPARENT:
+        pApp->m_displayTimingDirty = true;
         pApp->refreshUiScale();
         pApp->OnDpiChanged();
+        pApp->markPresentRequested();
+        break;
+
+    case WM_DISPLAYCHANGE:
+        pApp->m_displayTimingDirty = true;
         pApp->markPresentRequested();
         break;
 

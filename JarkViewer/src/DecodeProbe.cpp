@@ -209,7 +209,10 @@ namespace {
 
     // 视频/音频文件：读盘后交给上面的解码统计（音频打印 video=false + 音频轨信息）
     std::string buildMediaReport(const std::wstring& path, jark::FileFormat sniffed) {
-        if (sniffed != jark::FileFormat::Video && sniffed != jark::FileFormat::Audio)
+        // 裸 MP3/AAC 可以没有 ID3 或无歧义文件头；与实际播放器一样按媒体扩展名兜底。
+        // 嗅探仍保留原结果，完整解码由 MediaDecoder 验证，不把 Unknown 当成没有音轨。
+        if (sniffed != jark::FileFormat::Video && sniffed != jark::FileFormat::Audio &&
+            (sniffed != jark::FileFormat::Unknown || !isPlayerFile(path)))
             return {};
 
         std::ifstream file(path, std::ios::binary | std::ios::ate);

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
 
 // main.cpp 里的应用名（"JarkViewer"）：标题统一成 `文件名 - JarkViewer`，不新增文案
@@ -20,6 +21,8 @@ namespace {
 
 constexpr int64_t kVolumeOsdDurationMs = 1200;
 constexpr float kBarHeightLogical = 50.0f;   // 与看图里动图播放条同高
+constexpr int kCoverTextureSlot = 5;
+constexpr int64_t kRecordRevolutionMs = 30000;
 
 int64_t steadyNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -64,9 +67,9 @@ void VideoPlayerApp::OnDeviceCreated() {
 
 DWORD VideoPlayerApp::frameWaitMilliseconds() const {
     if (playback_.waitingForFrame() || playback_.isScrubbing())
-        return 8;
+        return 0;
     if (playback_.isPlaying())
-        return showsAudioScreen() ? 33 : 8;
+        return 0;
     return 50; // 消息会提前唤醒；暂停画面没有轮询或持续呈现的必要
 }
 
@@ -80,6 +83,9 @@ void VideoPlayerApp::startFile(const std::wstring& path) {
     canvasPressed_ = false;
     playButtonPressed_ = false;
     playButtonHovered_ = false;
+    jark::ui::UiHost::instance().releaseTexture(kCoverTextureSlot);
+    coverTexture_ = 0;
+    coverTextureSize_ = 0;
 
     // 换片：关掉旧播放器、位置归零（音量保持不变）
     playback_.open(path, m_pD3DDevice);
@@ -172,7 +178,12 @@ void VideoPlayerApp::updatePlaceholder() {
 
     // 指纹里没有文件名（换片要靠 startFile 把 stamp 清掉），这里只管内容与尺寸
     placeholderStamp_ = stamp;
-    placeholder_ = jark::renderInfoScreen(kind, playback_.fileName(), size, uiScale(), 0);
+    // InfoScreen 从路径提取大字文件名，小字保留完整路径；传 basename 会让两行重复。
+    // 相对命令行路径在静态底板重建时解析，避免每帧查询文件系统。
+    std::error_code error;
+    const auto absolutePath = std::filesystem::absolute(playback_.filePath(), error).lexically_normal();
+    placeholder_ = jark::renderInfoScreen(kind, error ? playback_.filePath() : absolutePath.native(),
+        size, uiScale(), 0, true);
     placeholderDirty_ = true;
 }
 
@@ -285,13 +296,12 @@ void VideoPlayerApp::DrawScene() {
 
     // 视频画面按媒体帧更新；常驻音频频谱和可见进度条有自己的低成本节拍。
     const bool animatedUi = playback_.isPlaying() && (showsAudioScreen() || barVisible());
-    if (animatedUi && now - lastUiFrameMs_ >= 33)
+    if (animatedUi)
         markPresentRequested();
     const bool requested = consumePresentRequest();
     if (canvasChanged || requested) {
-        lastUiFrameMs_ = now;
         PresentFrame();
-        if (newVideoFrame && !frame_.empty())
+        if (newVideoFrame && !frame_.empty() && m_framePresented)
             ++videoFramesPresented_;
     }
 }
@@ -332,9 +342,73 @@ void VideoPlayerApp::drawAudioSpectrum() {
     }
 }
 
+void VideoPlayerApp::drawAudioCover() {
+    if (!showsAudioScreen())
+        return;
+
+    const cv::Rect area = jark::audioCoverRect({ winWidth, winHeight }, uiScale());
+    const int diameter = area.width;
+    if (diameter <= 1)
+        return;
+    if (!playback_.coverImage().empty() && (!coverTexture_ || coverTextureSize_ != diameter)) {
+        const cv::Mat& source = playback_.coverImage();
+        const int side = (std::min)(source.cols, source.rows);
+        const cv::Rect crop((source.cols - side) / 2, (source.rows - side) / 2, side, side);
+        cv::Mat resized, disc;
+        cv::resize(source(crop), resized, { diameter, diameter }, 0, 0,
+            diameter < side ? cv::INTER_AREA : cv::INTER_LINEAR);
+        cv::cvtColor(resized, disc, cv::COLOR_BGR2BGRA);
+        const float radius = diameter * 0.5f;
+        // 一次性圆形 alpha 遮罩，保留一像素覆盖率边缘；每帧仅旋转四个顶点。
+        // CPU/WARP 也不需要逐帧 resize、warpAffine 或上传整窗像素。
+        for (int y = 0; y < diameter; ++y) {
+            auto* row = disc.ptr<cv::Vec4b>(y);
+            for (int x = 0; x < diameter; ++x) {
+                const float distance = std::hypot(x + 0.5f - radius, y + 0.5f - radius);
+                row[x][3] = static_cast<uint8_t>(std::lround(255.0f * std::clamp(radius - distance, 0.0f, 1.0f)));
+            }
+        }
+        coverTexture_ = jark::ui::UiHost::instance().textureFromImage(disc, kCoverTextureSlot);
+        coverTextureSize_ = diameter;
+    }
+    auto* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const ImVec2 center(origin.x + area.x + diameter * 0.5f, origin.y + area.y + diameter * 0.5f);
+    const float radius = diameter * 0.5f;
+    const float angle = static_cast<float>(playingTimeMs_ % kRecordRevolutionMs) *
+        (2.0f * 3.14159265358979323846f / kRecordRevolutionMs);
+    const float sine = std::sin(angle), cosine = std::cos(angle);
+    const auto corner = [&](float x, float y) {
+        return ImVec2(center.x + cosine * x - sine * y, center.y + sine * x + cosine * y);
+    };
+    draw->AddCircleFilled(ImVec2(center.x, center.y + 2.0f * uiScale()), radius + 2.0f * uiScale(),
+        IM_COL32(0, 0, 0, 35));
+    if (coverTexture_) {
+        draw->AddImageQuad(coverTexture_, corner(-radius, -radius), corner(radius, -radius),
+            corner(radius, radius), corner(-radius, radius));
+    }
+    else {
+        // 无封面/坏封面也显示同尺寸唱片：几何纹路和旋转音符无需位图或逐帧纹理上传。
+        draw->AddCircleFilled(center, radius, IM_COL32(20, 21, 24, 255));
+        for (int groove = 0; groove < 6; ++groove)
+            draw->AddCircle(center, radius * (0.47f + groove * 0.08f), IM_COL32(62, 64, 69, 200),
+                0, uiScale());
+        draw->AddCircleFilled(center, radius * 0.34f, themeColor(GlobalVar::currentTheme.CHECK));
+        const ImU32 note = IM_COL32(240, 243, 248, 255);
+        const float r = radius * 0.12f;
+        draw->AddLine(corner(-r, r), corner(-r, -r), note, (std::max)(1.0f, radius * 0.025f));
+        draw->AddLine(corner(r, r * 0.6f), corner(r, -r * 1.4f), note, (std::max)(1.0f, radius * 0.025f));
+        draw->AddLine(corner(-r, -r), corner(r, -r * 1.4f), note, (std::max)(1.0f, radius * 0.04f));
+        draw->AddCircleFilled(corner(-r * 1.35f, r), r * 0.45f, note);
+        draw->AddCircleFilled(corner(r * 0.65f, r * 0.6f), r * 0.45f, note);
+    }
+    draw->AddCircle(center, radius, IM_COL32(95, 97, 102, 95), 0, uiScale());
+}
+
 void VideoPlayerApp::DrawUi() {
     jark::ui::UiHost::instance().setUiVisible(true);
     drawAudioSpectrum();
+    drawAudioCover();
 
     // 打开失败：只有占位画面，没有条带
     if (!playback_.isOpen())
@@ -359,7 +433,7 @@ void VideoPlayerApp::DrawUi() {
         accent.y + (1.0f - accent.y) * 0.55f,
         accent.z + (1.0f - accent.z) * 0.55f, kTrackAlpha));
 
-    // —— 媒体信息面板（I / Tab）：先画，条带再压在上面 ——
+    // —— 媒体信息面板（中键 / I / Tab）：先画，条带再压在上面 ——
     // 条带在播放器里是唯一的操作入口，不能被面板盖住
     drawInfoPanel();
 
@@ -404,7 +478,7 @@ void VideoPlayerApp::DrawUi() {
         draw->AddText(pos(x + w - 14.0f * scale - size.x, cy - size.y / 2.0f), text, percent.c_str());
     }
 
-    // 条带：纯悬停触发、瞬时显隐（拖动把手期间不隐藏，否则拖到条带外就断了操作）
+    // 音乐条带常驻；视频才按悬停瞬时显隐，拖动期间保持可见。
     if (!barVisible())
         return;
 
@@ -481,6 +555,11 @@ void VideoPlayerApp::DrawUi() {
 // infoText()（文件属性 + 容器/流信息）给出，这里只负责排版。
 //
 // 底部给条带留出高度：条带是播放器唯一的操作入口，压住文字就没法一边看信息一边拖进度
+void VideoPlayerApp::toggleInfoPanel() {
+    showInfo_ = !showInfo_;
+    markPresentRequested();
+}
+
 bool VideoPlayerApp::infoPanelVisible() const {
     return showInfo_ && playback_.isOpen() && !playback_.infoText().empty();
 }
@@ -548,7 +627,7 @@ float VideoPlayerApp::barHeight() const {
 }
 
 bool VideoPlayerApp::barHit(int y) const {
-    return y >= winHeight - static_cast<int>(std::lround(barHeight()));
+    return y >= 0 && y < winHeight && y >= winHeight - static_cast<int>(std::lround(barHeight()));
 }
 
 bool VideoPlayerApp::barVisible() const {
@@ -583,13 +662,22 @@ int64_t VideoPlayerApp::trackValueToMs(int x) const {
 // —— 输入 ——
 
 void VideoPlayerApp::OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) {
+    if (btnState == WM_MBUTTONDOWN) {
+        toggleInfoPanel();
+        return;
+    }
     if (btnState != WM_LBUTTONDOWN)
         return;
 
-    if (barHit(y) && playback_.isOpen()) {
+    // 手势只归属于按下命中的区域，不能遗留上一轮按钮/画布状态。
+    canvasPressed_ = false;
+    playButtonPressed_ = false;
+    OnMouseMove(btnState, x, y);
+    if (barHit(y) && x >= 0 && x < winWidth && playback_.isOpen()) {
         const cv::Rect2f button = playButtonRect();
         if (x >= button.x && x < button.x + button.width && y >= button.y && y < button.y + button.height) {
             playButtonPressed_ = true;
+            SetCapture(m_hWnd);
             markPresentRequested();
             return;
         }
@@ -605,7 +693,9 @@ void VideoPlayerApp::OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) {
     }
 
     // 按下发生在画面上：抬起时算一次"单击画面" = 播放/暂停（见 OnMouseUp）
-    canvasPressed_ = true;
+    canvasPressed_ = x >= 0 && y >= 0 && x < winWidth && y < winHeight && playback_.isOpen();
+    if (!canvasPressed_)
+        return;
 
     // 画布中央双击 = 全屏（与看图模式同一套判定）。两次单击各切一次播放/暂停，
     // 双击正好抵消，所以双击之后只会多出一次很短的停顿
@@ -620,8 +710,22 @@ void VideoPlayerApp::OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) {
     if (btnState != WM_LBUTTONUP)
         return;
 
-    if (playButtonPressed_) {
-        playButtonPressed_ = false;
+    const bool scrubbing = draggingBar_;
+    const bool playPressed = playButtonPressed_;
+    const bool canvasPressed = canvasPressed_;
+    // ReleaseCapture 同步重入 WM_CAPTURECHANGED：先结束归属，避免重复 endScrub 或误切播放。
+    draggingBar_ = false;
+    playButtonPressed_ = false;
+    canvasPressed_ = false;
+    if (GetCapture() == m_hWnd)
+        ReleaseCapture();
+
+    if (scrubbing) {
+        playback_.endScrub(trackValueToMs(x));
+        markPresentRequested();
+        return;
+    }
+    if (playPressed) {
         const cv::Rect2f button = playButtonRect();
         if (x >= button.x && x < button.x + button.width && y >= button.y && y < button.y + button.height)
             playback_.togglePlay();
@@ -629,18 +733,8 @@ void VideoPlayerApp::OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) {
         return;
     }
 
-    if (draggingBar_) {
-        // 拖到条带外、甚至拖出客户区也要收尾（所以按下时 SetCapture，抬起才 Release）
-        draggingBar_ = false;
-        ReleaseCapture();
-        playback_.endScrub(trackValueToMs(x));
-        markPresentRequested();
-        return;
-    }
-
     // 画面上单击 = 播放/暂停（按下也在画面上才算，避免"按在条带上、抬在画面上"被当成单击）
-    if (canvasPressed_) {
-        canvasPressed_ = false;
+    if (canvasPressed) {
         const bool inside = x >= 0 && y >= 0 && x < winWidth && y < winHeight && playback_.isOpen();
         if (inside && !barHit(y)) {
             playback_.togglePlay();
@@ -649,16 +743,25 @@ void VideoPlayerApp::OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) {
     }
 }
 
+bool VideoPlayerApp::OnMouseRelease(WPARAM button, int x, int y, WPARAM state) {
+    if (button != WM_LBUTTONUP || !(draggingBar_ || playButtonPressed_ || canvasPressed_))
+        return false;
+    OnMouseUp(button, x, y, state);
+    return true;
+}
+
 void VideoPlayerApp::OnPointerCancel() {
     canvasPressed_ = false; // 失焦/失捕获：这次按下不再算单击
-
-    if (!draggingBar_)
-        return;
-
+    const bool playPressed = playButtonPressed_;
+    playButtonPressed_ = false;
+    const bool scrubbing = draggingBar_;
     draggingBar_ = false;
-    ReleaseCapture();
-    playback_.endScrub(playback_.scrubTargetMs()); // 按当前目标收尾，不留悬挂的拖动状态
-    markPresentRequested();
+    if (GetCapture() == m_hWnd)
+        ReleaseCapture();
+    if (scrubbing)
+        playback_.endScrub(playback_.scrubTargetMs()); // 按当前目标收尾，不留悬挂的拖动状态
+    if (scrubbing || playPressed)
+        markPresentRequested();
 }
 
 void VideoPlayerApp::OnMouseMove(WPARAM btnState, int x, int y) {
@@ -677,8 +780,12 @@ void VideoPlayerApp::OnMouseMove(WPARAM btnState, int x, int y) {
         markPresentRequested();
     }
 
-    if (draggingBar_)
+    if (draggingBar_) {
         playback_.updateScrub(trackValueToMs(x)); // 只保留最新目标，丢掉的中间事件不用补偿
+        // 拖动已经暂停播放，纯音频也没有新视频帧。目标变化必须独立请求界面出帧，
+        // 进度和时间才会立即跟随鼠标；解码预览仍保留节流，呈现仍遵守显示器期限。
+        markPresentRequested();
+    }
 
     const bool barIsVisible = barVisible();
     if (barIsVisible != barWasVisible)
@@ -757,8 +864,7 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
 
     case VK_TAB:
     case 'I': // 媒体信息面板（与看图窗口的 EXIF 面板同一个键）
-        showInfo_ = !showInfo_;
-        markPresentRequested();
+        toggleInfoPanel();
         break;
 
     case VK_HOME:
@@ -791,8 +897,14 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
         markPresentRequested();
         break;
 
-    case VK_ESCAPE: // 单向门：退出程序（要回看图请重新打开图片）
-        requestExit();
+    case VK_ESCAPE:
+        if (jarkUtils::IsFullScreen()) {
+            jarkUtils::SetFullScreen(m_hWnd, false);
+            markPresentRequested();
+        }
+        else {
+            requestExit();
+        }
         break;
 
     default:
@@ -834,11 +946,8 @@ void VideoPlayerApp::OnResize(UINT width, UINT height) {
         placeholderDirty_ = true;
     }
 
-    updateFitView();
-
-    // 暂停时也用保留的原帧刷新几何，不能依赖下一张解码帧来恢复画面。
-    if (!frame_.empty())
-        drawFitFrame();
+    // DrawScene 会按新尺寸重建适应几何，暂停也复用保留帧；音乐底板及 ImGui 同帧重排。
+    // 重采样/上传留给共享显示节拍，不能被高频 WM_SIZE 绕过；模态循环也会推进 DrawScene。
     markPresentRequested();
 }
 
