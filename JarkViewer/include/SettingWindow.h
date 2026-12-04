@@ -613,7 +613,7 @@ private:
     static constexpr uint32_t kStrSortSize = 186;
     static constexpr uint32_t kStrStopAtLast = 187;
     static constexpr uint32_t kStrBlackFullscreen = 188;
-    static constexpr uint32_t kStrSmoothZoom = 189; // 缩放平滑插值（存储字段取反：disableZoomSmoothing）
+    static constexpr uint32_t kStrSmoothZoom = 189; // 放大时平滑插值（存储字段取反：disableZoomSmoothing）
     static constexpr uint32_t kStrVideoHardwareDecode = 195; // 视频硬件解码（存储字段取反：disableVideoHardwareDecode）
     static constexpr uint32_t kStrReverseWasdPan = 213;
     static constexpr uint32_t kStrNetdiskHint = 166;

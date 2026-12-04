@@ -18,6 +18,7 @@
 #include <string>
 
 #include <opencv2/opencv.hpp>
+#include "GpuVideoFrame.h"
 
 namespace jark {
 
@@ -39,8 +40,9 @@ public:
     VideoPlayback(const VideoPlayback&) = delete;
     VideoPlayback& operator=(const VideoPlayback&) = delete;
 
-    // 打开文件并立即开始播放（音量见 setVolumePercent，默认 50%）
-    bool open(const std::wstring& path);
+    // 默认打开即播放（音量默认 50%）；回退重开可 startPaused，先定位再出声。
+    bool open(const std::wstring& path, ID3D11Device* outputDevice = nullptr,
+        bool softwareOnly = false, bool startPaused = false);
     void close();
 
     bool isOpen() const noexcept { return player_ != nullptr && error_ == Error::None; }
@@ -57,6 +59,10 @@ public:
     // 纯音频文件永远返回 false（没有帧可取），但它同时还负责补发拖动预览、恢复播放、
     // 判结尾——所以**每帧都必须调**，不能因为"上次没帧"就跳过。
     bool takeFrame(cv::Mat& frame);
+    bool takeFrame(VideoFrame& frame);
+    // GPU 呈现能力不足时重开软件解码，保留位置与播放/拖动意图。
+    bool fallbackToSoftware();
+    bool waitingForFrame() const noexcept;
 
     // —— 播放控制 ——
     bool isPlaying() const noexcept;   // 正在播（未暂停、未停在结尾）
@@ -113,6 +119,7 @@ private:
     static constexpr int64_t kPreviewIntervalMs = 60;
 
     void updateAtEnd();
+    bool finishFrameUpdate(bool updated);
     std::string buildInfoText() const;
 
     std::wstring path_;
@@ -120,6 +127,8 @@ private:
     std::string infoText_;
     std::shared_ptr<MappedFileReader> mapping_;   // 必须活得比 player_ 久（解码器只持指针）
     std::unique_ptr<MediaPlayer> player_;
+    ID3D11Device* outputDevice_ = nullptr; // 窗口拥有，解码器另外持有 COM 引用
+    bool softwareOnly_ = false;
     Error error_ = Error::None;
 
     int64_t durationMs_ = 0;

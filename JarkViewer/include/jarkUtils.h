@@ -175,7 +175,7 @@ struct SettingParameter {
     uint32_t sortMode = 0;                  // 文件列表排序 0:名称(自然序) 1:修改时间(新→旧) 2:文件大小(大→小)
     bool stopAtListEnd = false;             // 浏览到最后/第一张时停住，不首尾循环（幻灯片同理）
     bool blackFullscreenBackground = false; // 全屏时画布用纯黑背景（默认为当前主题背景色）
-    // 关掉"画面静止后按显示分辨率平滑重采样"（放大 Lanczos / 缩小面积平均）。
+    // 关掉超过 100% 放大时的平滑插值；缩小始终抗锯齿，100% 保持像素对齐。
     // 取反命名：旧设置文件里这一字节是 0，默认就是开启平滑；勾选框显示 !disableZoomSmoothing。
     // 占的是 blackFullscreenBackground 之后的原对齐填充字节，已有字段偏移不变。
     bool disableZoomSmoothing = false;

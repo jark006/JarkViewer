@@ -11,6 +11,7 @@
 #include <string>
 
 #include <opencv2/opencv.hpp>
+#include "GpuVideoFrame.h"
 
 namespace jark {
 
@@ -36,7 +37,10 @@ public:
 
     // 开始播放。**不拷贝数据**：data 指向的内存必须活到 stop() / 析构
     // （播放器窗口用 MappedFileReader 的整文件映射，实况照片用 ImageAsset::videoSource 的字节）
-    bool start(std::span<const uint8_t> data, float volume = 1.0f);
+    // 提供渲染设备时保留原始分辨率，硬解帧不回读 CPU；默认用于 CPU 探针/提帧。
+    // startPaused 在启动线程前暂停声卡/时钟，供回退重开先定位再恢复。
+    bool start(std::span<const uint8_t> data, float volume = 1.0f,
+        ID3D11Device* outputDevice = nullptr, bool softwareOnly = false, bool startPaused = false);
 
     void stop();
 
@@ -50,6 +54,7 @@ public:
 
     // 取当前应当显示的最新帧；返回 false 表示沿用上一帧
     bool acquireFrame(cv::Mat& frame);
+    bool acquireFrame(VideoFrame& frame);
 
     // 已播放时长（毫秒）
     int64_t positionMs() const noexcept;

@@ -47,7 +47,9 @@ std::string formatTime(int64_t ms) {
 
 VideoPlayerApp::VideoPlayerApp() = default;
 
-VideoPlayerApp::~VideoPlayerApp() = default;
+VideoPlayerApp::~VideoPlayerApp() {
+    logPlaybackStatistics();
+}
 
 HRESULT VideoPlayerApp::Initialize(HINSTANCE hInstance) {
     // 标题要在建窗口之前定下来（窗口一出现就该带着文件名）
@@ -55,14 +57,23 @@ HRESULT VideoPlayerApp::Initialize(HINSTANCE hInstance) {
     return D3D11App::Initialize(hInstance);
 }
 
-void VideoPlayerApp::OnWindowCreated() {
+void VideoPlayerApp::OnDeviceCreated() {
     if (!startupPath_.empty())
         startFile(startupPath_);
 }
 
+DWORD VideoPlayerApp::frameWaitMilliseconds() const {
+    if (playback_.waitingForFrame() || playback_.isScrubbing())
+        return 8;
+    if (playback_.isPlaying())
+        return showsAudioScreen() ? 33 : 8;
+    return 50; // 消息会提前唤醒；暂停画面没有轮询或持续呈现的必要
+}
+
 void VideoPlayerApp::startFile(const std::wstring& path) {
-    frame_ = cv::Mat();
-    displayFrame_ = cv::Mat(); // 上一片的放大副本不必留着占内存
+    logPlaybackStatistics();
+    frame_ = {};
+    ++frameToken_;
     viewFrameSize_ = {};
     volumeOsdUntilMs_ = 0;
     draggingBar_ = false;
@@ -71,9 +82,15 @@ void VideoPlayerApp::startFile(const std::wstring& path) {
     playButtonHovered_ = false;
 
     // 换片：关掉旧播放器、位置归零（音量保持不变）
-    playback_.open(path);
+    playback_.open(path, m_pD3DDevice);
+    videoFramesPresented_ = 0;
+    playingTimeMs_ = 0;
+    pausedTimeMs_ = 0;
+    timingAtMs_ = steadyNowMs();
+    timingPlaying_ = playback_.isPlaying();
     placeholder_ = cv::Mat(); // 上一片的静态画面不能留：换新片那一瞬间会露出来
     placeholderStamp_ = 0;    // 指纹里没有文件名，换片一律重画（失败占位 / 纯音频画面）
+    placeholderDirty_ = true;
     infoPanelScroll_ = 0.0f;  // 信息面板换成新文件的内容：滚回顶部（开关状态保留）
 
     updateWindowCaption();
@@ -98,6 +115,27 @@ void VideoPlayerApp::dispatchPath(const std::wstring& path) {
 
 void VideoPlayerApp::requestExit() {
     PostMessageW(m_hWnd, WM_DESTROY, 0, 0);
+}
+
+void VideoPlayerApp::recordPlaybackTime(int64_t now) {
+    if (timingAtMs_ != 0) {
+        const int64_t elapsed = (std::max)(int64_t{ 0 }, now - timingAtMs_);
+        if (timingPlaying_)
+            playingTimeMs_ += elapsed;
+        else
+            pausedTimeMs_ += elapsed;
+    }
+    timingAtMs_ = now;
+    timingPlaying_ = playback_.isPlaying();
+}
+
+void VideoPlayerApp::logPlaybackStatistics() {
+    if (timingAtMs_ == 0)
+        return;
+    recordPlaybackTime(steadyNowMs());
+    JARK_LOG("player presentation: file={} video_frames={} playing_ms={} paused_ms={} pts_ms={}",
+        jarkUtils::wstringToUtf8(playback_.fileName()), videoFramesPresented_,
+        playingTimeMs_, pausedTimeMs_, playback_.framePtsMs());
 }
 
 void VideoPlayerApp::updateWindowCaption() {
@@ -135,71 +173,68 @@ void VideoPlayerApp::updatePlaceholder() {
     // 指纹里没有文件名（换片要靠 startFile 把 stamp 清掉），这里只管内容与尺寸
     placeholderStamp_ = stamp;
     placeholder_ = jark::renderInfoScreen(kind, playback_.fileName(), size, uiScale(), 0);
+    placeholderDirty_ = true;
 }
 
 void VideoPlayerApp::updateFitView() {
     viewFrameSize_ = frame_.size();
     viewWinWidth_ = winWidth;
     viewWinHeight_ = winHeight;
-    fitSize_ = {};
 
     if (frame_.empty() || winWidth <= 0 || winHeight <= 0)
         return;
 
     // 适应窗口：整幅可见（条带是浮在上面的，不挤压画面）
-    const double scale = (std::min)(static_cast<double>(winWidth) / frame_.cols,
-        static_cast<double>(winHeight) / frame_.rows);
+    const cv::Size frameSize = frame_.size();
+    const double scale = (std::min)(static_cast<double>(winWidth) / frameSize.width,
+        static_cast<double>(winHeight) / frameSize.height);
 
     view_ = {};
-    view_.imageWidth = frame_.cols;
-    view_.imageHeight = frame_.rows;
+    view_.imageWidth = frameSize.width;
+    view_.imageHeight = frameSize.height;
     view_.zoomBase = ZOOM_BASE;
     view_.zoom = (std::max)(int64_t{ 1 }, static_cast<int64_t>(std::llround(scale * ZOOM_BASE)));
     view_.border = false; // 播放器不画图像边框
-
-    // 画面在屏幕上的像素尺寸：与逐帧采样路径算绘制矩形用的是同一处几何
-    const jark::CanvasGeometry geometry = jark::imageGeometry(
-        view_, cv::Size(winWidth, winHeight), frame_.size());
-    fitSize_ = cv::Size(
-        (std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.width))),
-        (std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.height))));
-
-    // 1:1 时最近邻采到的就是原像素，没有重采样的余地（也不多占一份帧缓冲）
-    if (fitSize_ == frame_.size())
-        return;
-
-    fitView_ = {};
-    fitView_.imageWidth = fitSize_.width;
-    fitView_.imageHeight = fitSize_.height;
-    fitView_.zoomBase = ZOOM_BASE;
-    fitView_.zoom = ZOOM_BASE; // 名义尺寸 = 位图尺寸 ⇒ 采样密度恰好 1:1
-    fitView_.border = false;
 }
 
-// 逐帧采样路径（drawCanvasImpl）为速度只用最近邻：放大时一个源像素被铺成一整块方块，
-// 帧分辨率明显低于画面区域时（小视频、或长边被解码器压到 1920 的 4K 片）颗粒感一眼可见。
-// 看图窗口靠"画面静止后平滑重采样"补这一步，播放器没有、也不可能每帧都做一遍。
-// 这里改成先把帧重采样到屏幕上的目标尺寸再交给采样路径——密度恰好 1:1，滤波只做一次，
-// 采样端退化成逐像素拷贝。
+// 硬解帧保持在 GPU，软件帧上传后也由同一渲染器采样。窗口变化只改变几何，
+// 暂停帧无需重新解码、回读或按窗口尺寸生成副本。
 void VideoPlayerApp::drawFitFrame() {
     if (frame_.empty() || mainCanvas.empty())
         return;
 
-    if (fitSize_.empty() || fitSize_ == frame_.size()) {
-        jark::drawImageToCanvas(frame_, mainCanvas, view_);
+    if (frame_.gpu) {
+        if (PresentGpuVideoFrame(frame_.gpu, view_))
+            return;
+        // GPU 转换失败要重新软解，不能在正常路径偷偷回读而掩盖高 CPU。
+        playback_.fallbackToSoftware();
+        frame_ = {};
+        viewFrameSize_ = {};
+        placeholderStamp_ = 0;
+        placeholderDirty_ = true;
+        return;
     }
-    else {
-        // 缩小用面积平均（INTER_AREA **只能**用于缩小，放大会退化成最近邻）；
-        // 放大用双线性——每帧都要付一次，本机实测 1920x1080 → 2500x1406：
-        // INTER_LINEAR 1.9ms（整帧 10.5ms）、INTER_CUBIC 6.7ms（15.1ms）、Lanczos4 更多，
-        // 而 60fps 一帧只有 16.7ms，窗口再大一点就只有双线性还留得住余量。
-        // 视频本身有噪声与运动，双线性已经足够消掉颗粒感，多出来的那点锐度不值这个代价。
-        const bool shrinking = fitSize_.width <= frame_.cols && fitSize_.height <= frame_.rows;
-        cv::resize(frame_, displayFrame_, fitSize_, 0.0, 0.0,
-            shrinking ? cv::INTER_AREA : cv::INTER_LINEAR);
-        jark::drawImageToCanvas(displayFrame_, mainCanvas, fitView_);
-    }
-
+    // 软解帧只准备显示矩形，避免 4K BGR→BGRA、整帧上传/mip 成为 UI 线程瓶颈。
+    // 解码与暂停保留原始分辨率，缩放规则仍按原视图决定，显示块最终只做 1:1 采样。
+    const auto geometry = jark::imageGeometry(view_, { winWidth, winHeight }, frame_.size());
+    const cv::Size size((std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.width))),
+        (std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.height))));
+    cv::Mat scaled;
+    const bool shrinking = view_.zoom < ZOOM_BASE;
+    const bool smooth = shrinking || !GlobalVar::settingParameter.disableZoomSmoothing;
+    if (size == frame_.image.size())
+        scaled = frame_.image;
+    else
+        cv::resize(frame_.image, scaled, size, 0.0, 0.0,
+            smooth ? (shrinking ? cv::INTER_AREA : cv::INTER_LINEAR) : cv::INTER_NEAREST);
+    auto copiedView = view_;
+    copiedView.imageWidth = size.width;
+    copiedView.imageHeight = size.height;
+    copiedView.zoom = ZOOM_BASE;
+    if (PresentImage(scaled, copiedView, frameToken_))
+        return;
+    // CPU 画布只在软件设备/无法建立图像管线时使用；界面仍由 D3D11/WARP 呈现。
+    jark::drawImageToCanvas(scaled, mainCanvas, copiedView);
     PresentCanvas(mainCanvas.ptr(), mainCanvas.cols, mainCanvas.rows, (int)mainCanvas.step);
 }
 
@@ -208,12 +243,17 @@ void VideoPlayerApp::DrawScene() {
         return;
 
     bool canvasChanged = false;
+    bool newVideoFrame = false;
+    const int64_t now = steadyNowMs();
+    recordPlaybackTime(now);
 
     if (playback_.isOpen()) {
-        cv::Mat frame;
+        jark::VideoFrame frame;
         if (playback_.takeFrame(frame)) {
             frame_ = std::move(frame);
+            ++frameToken_;
             canvasChanged = true; // 新帧
+            newVideoFrame = true;
         }
 
         if (!frame_.empty() && (frame_.size() != viewFrameSize_ ||
@@ -224,7 +264,7 @@ void VideoPlayerApp::DrawScene() {
     }
 
     // 音量提示到点后要自己擦掉（之后不会再有事件把它冲掉）
-    if (volumeOsdUntilMs_ != 0 && steadyNowMs() >= volumeOsdUntilMs_) {
+    if (volumeOsdUntilMs_ != 0 && now >= volumeOsdUntilMs_) {
         volumeOsdUntilMs_ = 0;
         markPresentRequested();
     }
@@ -233,25 +273,30 @@ void VideoPlayerApp::DrawScene() {
         drawFitFrame();
     }
     else if (frame_.empty()) {
-        // 失败占位 / 纯音频画面：这两种情况永远没有帧，画面整块由占位位图提供。
-        // 每帧重贴一次与原来的失败占位路径同一个代价（DrawScene 本来就在空闲分支里空转），
-        // 换来的是"换尺寸之后上传播入的暂存纹理被重建"这件事自然被覆盖——
-        // 少了这一条，音频窗口改大小就会全黑（暂停的视频出过同一个问题，见 OnResize）
+        // 静态底板只在文件/尺寸/DPI/主题变化时上传；频谱在 ImGui 浮层更新。
         updatePlaceholder();
-        if (!placeholder_.empty()) {
+        if (placeholderDirty_ && !placeholder_.empty()) {
+            placeholderDirty_ = false;
             canvasChanged = true;
             placeholder_.copyTo(mainCanvas);
-            drawAudioSpectrum(); // 纯音频时往底板上叠加实时频谱（不是音频则什么都不画）
             PresentCanvas(mainCanvas.ptr(), mainCanvas.cols, mainCanvas.rows, (int)mainCanvas.step);
         }
     }
 
-    if (canvasChanged || consumePresentRequest())
+    // 视频画面按媒体帧更新；常驻音频频谱和可见进度条有自己的低成本节拍。
+    const bool animatedUi = playback_.isPlaying() && (showsAudioScreen() || barVisible());
+    if (animatedUi && now - lastUiFrameMs_ >= 33)
+        markPresentRequested();
+    const bool requested = consumePresentRequest();
+    if (canvasChanged || requested) {
+        lastUiFrameMs_ = now;
         PresentFrame();
+        if (newVideoFrame && !frame_.empty())
+            ++videoFramesPresented_;
+    }
 }
 
-// 纯音频画面上那列跟着声音跳的条：底板由 InfoScreen 画好（静态缓存），这里每帧把
-// 当前播放位置的频谱叠上去。
+// 纯音频的静态底板留在 GPU，频谱用 ImGui 矩形叠加，不再为每根条上传整窗像素。
 //
 // 电平取的是"播放位置处"的那一帧（MediaPlayer 里带时间戳的环形缓冲），不是解码线程
 // 最新算出来的那一帧——解码提前约 2 秒，用最新那帧频谱会比听到的声音早出一两秒。
@@ -268,8 +313,9 @@ void VideoPlayerApp::drawAudioSpectrum() {
     if (area.width <= 0 || area.height <= 0)
         return;
 
-    const uint32_t accent = GlobalVar::currentTheme.CHECK;
-    const cv::Scalar color(accent & 0xFF, (accent >> 8) & 0xFF, (accent >> 16) & 0xFF, (accent >> 24) & 0xFF);
+    const ImU32 color = themeColor(GlobalVar::currentTheme.CHECK);
+    ImDrawList* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
     const int gap = (std::max)(1, static_cast<int>(std::lround(2.0f * uiScale())));
     const int barWidth = (std::max)(1, (area.width - gap * (kBandCount - 1)) / kBandCount);
     const int floorHeight = (std::max)(2, static_cast<int>(std::lround(3.0f * uiScale())));
@@ -280,13 +326,15 @@ void VideoPlayerApp::drawAudioSpectrum() {
         const int x = area.x + band * (barWidth + gap);
         if (x + barWidth > area.x + area.width)
             break; // 窗口特别窄时宁可少画几段，也不要画到外面
-        cv::rectangle(mainCanvas,
-            { x, area.y + area.height - height, barWidth, height }, color, cv::FILLED);
+        draw->AddRectFilled(
+            ImVec2(origin.x + x, origin.y + area.y + area.height - height),
+            ImVec2(origin.x + x + barWidth, origin.y + area.y + area.height), color);
     }
 }
 
 void VideoPlayerApp::DrawUi() {
     jark::ui::UiHost::instance().setUiVisible(true);
+    drawAudioSpectrum();
 
     // 打开失败：只有占位画面，没有条带
     if (!playback_.isOpen())
@@ -783,14 +831,12 @@ void VideoPlayerApp::OnResize(UINT width, UINT height) {
     if (mainCanvas.cols != winWidth || mainCanvas.rows != winHeight) {
         mainCanvas = cv::Mat(winHeight, winWidth, CV_8UC4);
         CreateWindowSizeDependentResources();
+        placeholderDirty_ = true;
     }
 
     updateFitView();
 
-    // 尺寸一变，上传画布用的暂存纹理就被重建（内容为空），必须立刻重画并重传一次：
-    // 播放中下一帧会顺手补上，**暂停时根本没有"下一帧"**，少了这一下就是整窗全黑
-    // （DrawScene 那条"尺寸变了就重画"的分支在这里不会触发——updateFitView 已经把
-    //   viewWinWidth_/viewWinHeight_ 记成新值了）
+    // 暂停时也用保留的原帧刷新几何，不能依赖下一张解码帧来恢复画面。
     if (!frame_.empty())
         drawFitFrame();
     markPresentRequested();
@@ -798,5 +844,8 @@ void VideoPlayerApp::OnResize(UINT width, UINT height) {
 
 void VideoPlayerApp::OnDpiChanged() {
     updateFitView();
+    placeholderDirty_ = true;
+    if (!frame_.empty())
+        drawFitFrame();
     markPresentRequested();
 }

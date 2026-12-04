@@ -292,6 +292,14 @@ public:
     TextRenderer textDrawer;       // 给Mat绘制文字
     std::unique_ptr<jark::MediaPlayer> mediaPlayer; // 实况照片/视频的实时播放
     cv::Mat playbackFrame;                          // 播放中的当前帧
+    jark::GpuVideoFrame gpuPlaybackFrame;            // 同设备硬解帧，不回读 CPU
+    bool liveSoftwareFallback_ = false;
+    bool liveFallbackResumePending_ = false;
+    float livePlaybackVolume_ = 0.0f;
+    cv::Mat gpuFallbackSource_, gpuFallbackImage_;
+    jark::ViewState gpuFallbackInputView_, gpuFallbackView_;
+    cv::Size gpuFallbackCanvas_;
+    uint64_t gpuFallbackToken_ = 0;
     const ImageAsset* playedAsset = nullptr;        // 已播放过的资源（每张图只自动播一次）
     const ImageAsset* lastSeenAsset = nullptr;      // 用于检测切图
     int lastSeenFileIndex = -1;
@@ -323,9 +331,17 @@ public:
     }
 
     void OnDpiChanged() override {
+        CancelCanvasTransition();
         updateTextDrawerScale();
         if (hasInitWinSize)
             operateQueue.push({ ActionENUM::refresh });
+    }
+
+    DWORD frameWaitMilliseconds() const override {
+        if ((m_gpuCanvas && m_gpuCanvas->transitioning()) || pendingLoad_ || mediaPlayer || curPar.zoomCur != curPar.zoomTarget || curPar.slideCur != curPar.slideTarget ||
+            (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated && !curPar.isAnimationPause))
+            return 8;
+        return anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() ? 16 : 50;
     }
 
     ~JarkViewerApp() {
@@ -461,6 +477,8 @@ public:
     // 其它时机的打开由 initOpenFile 连着后半段一起跑。
     void prepareFileList(wstring filePath) {
         namespace fs = std::filesystem;
+
+        CancelCanvasTransition();
 
         curFileIdx = -1;
         imgFileList.clear();
@@ -1440,6 +1458,8 @@ public:
         if (winWidth == width && winHeight == height)
             return;
 
+        CancelCanvasTransition();
+
         winWidth = width;
         winHeight = height;
 
@@ -1450,10 +1470,7 @@ public:
 
         if (hasInitWinSize) {
             curPar.updateZoomList(winWidth, winHeight);
-
-            cv::Mat srcImg = currentSourceImage();
-
-            drawCanvas(srcImg, mainCanvas);
+            presentCurrentImage();
         }
         else {
             hasInitWinSize = true;
@@ -1464,7 +1481,10 @@ public:
             std::fill(ptrStart, ptrEnd, GlobalVar::currentTheme.BG);
         }
 
-        updateMainCanvas();
+        if (m_gpuCanvasActive)
+            PresentFrame();
+        else
+            updateMainCanvas();
         operateQueue.push({ ActionENUM::refresh });
     }
 
@@ -1507,6 +1527,104 @@ public:
         jark::drawImageToCanvas(srcImg, canvas, view);
     }
 
+    bool presentCurrentImage() {
+        jark::ViewState view = viewState();
+        if (gpuPlaybackFrame.texture) {
+            if (PresentGpuVideoFrame(gpuPlaybackFrame, view))
+                return true;
+            // 设备/格式不支持直接呈现时回到同一播放位置，旧纹理继续显示至软解首帧到达。
+            if (mediaPlayer && !liveSoftwareFallback_ && curPar.imageAssetPtr->videoSource) {
+                const auto position = mediaPlayer->positionMs();
+                const bool paused = mediaPlayer->isPaused();
+                liveSoftwareFallback_ = true;
+                liveFallbackResumePending_ = false;
+                // 在线程启动前暂停输出，先完成目标位置的音频裁样/视频落点，避免重开短暂播文件开头。
+                if (mediaPlayer->start(curPar.imageAssetPtr->videoSource->data, livePlaybackVolume_, m_pD3DDevice, true, true) &&
+                    mediaPlayer->seek(position)) {
+                    liveFallbackResumePending_ = !paused;
+                }
+                else {
+                    stopMediaPlayback();
+                    playedAsset = curPar.imageAssetPtr.get();
+                }
+                gpuPlaybackFrame = {};
+                JARK_LOG("实况 GPU 呈现不可用，回退软解 position={}ms", position);
+            }
+            return true;
+        }
+        cv::Mat source = currentSourceImage();
+        if (const jark::VectorImage* detail = activeVectorDetail({ winWidth, winHeight })) {
+            source = detail->detailFrame;
+            view.sourcePreRotated = true;
+            view.sourceLeft = detail->detailLeft;
+            view.sourceTop = detail->detailTop;
+            view.sourceWidth = detail->detailWidth;
+            view.sourceHeight = detail->detailHeight;
+        }
+        if (PresentImage(source, view, curPar.sourceToken)) {
+            gpuFallbackSource_.release();
+            gpuFallbackImage_.release();
+            return true;
+        }
+        const cv::Size canvasSize(winWidth, winHeight);
+        if (source.data == gpuFallbackSource_.data && source.size() == gpuFallbackSource_.size() &&
+            source.type() == gpuFallbackSource_.type() && view == gpuFallbackInputView_ &&
+            canvasSize == gpuFallbackCanvas_ && curPar.sourceToken == gpuFallbackToken_ && !gpuFallbackImage_.empty()) {
+            if (PresentImage(gpuFallbackImage_, gpuFallbackView_, curPar.sourceToken))
+                return true;
+        }
+        // 大于纹理限制的源图只把所需区域变成 GPU 块，100%/最近邻放大直接裁原像素。
+        if (m_gpuCanvas && !source.empty() && !view.sourcePreRotated) {
+            cv::Mat blockImage;
+            jark::ViewState blockView = view;
+            if (view.zoom < view.zoomBase || (view.zoom > view.zoomBase && !GlobalVar::settingParameter.disableZoomSmoothing)) {
+                const auto block = jark::resampleVisibleRegion(source, view, canvasSize);
+                if (block.valid) {
+                    blockImage = block.image;
+                    blockView.sourcePreRotated = true;
+                    blockView.sourceLeft = block.left;
+                    blockView.sourceTop = block.top;
+                    blockView.sourceWidth = block.width;
+                    blockView.sourceHeight = block.height;
+                }
+            }
+            else {
+                const auto geometry = jark::imageGeometry(view, canvasSize, source.size());
+                const int rotatedWidth = view.rotation & 1 ? source.rows : source.cols;
+                const int rotatedHeight = view.rotation & 1 ? source.cols : source.rows;
+                const int left = std::clamp(static_cast<int>(std::floor(geometry.visible.x * rotatedWidth)) - 2, 0, rotatedWidth - 1);
+                const int top = std::clamp(static_cast<int>(std::floor(geometry.visible.y * rotatedHeight)) - 2, 0, rotatedHeight - 1);
+                const int right = std::clamp(static_cast<int>(std::ceil((geometry.visible.x + geometry.visible.width) * rotatedWidth)) + 2, left + 1, rotatedWidth);
+                const int bottom = std::clamp(static_cast<int>(std::ceil((geometry.visible.y + geometry.visible.height) * rotatedHeight)) + 2, top + 1, rotatedHeight);
+                cv::Rect crop(left, top, right - left, bottom - top);
+                switch (view.rotation & 3) {
+                case 1: crop = { source.cols - bottom, left, bottom - top, right - left }; break;
+                case 2: crop = { source.cols - right, source.rows - bottom, right - left, bottom - top }; break;
+                case 3: crop = { top, source.rows - right, bottom - top, right - left }; break;
+                default: break;
+                }
+                blockImage = source(crop);
+                blockView.sourceLeft = static_cast<double>(left) / rotatedWidth;
+                blockView.sourceTop = static_cast<double>(top) / rotatedHeight;
+                blockView.sourceWidth = static_cast<double>(right - left) / rotatedWidth;
+                blockView.sourceHeight = static_cast<double>(bottom - top) / rotatedHeight;
+            }
+            if (!blockImage.empty() && PresentImage(blockImage, blockView, curPar.sourceToken)) {
+                gpuFallbackSource_ = source;
+                gpuFallbackImage_ = blockImage;
+                gpuFallbackInputView_ = view;
+                gpuFallbackView_ = blockView;
+                gpuFallbackCanvas_ = canvasSize;
+                gpuFallbackToken_ = curPar.sourceToken;
+                return true;
+            }
+        }
+        // 巨幅位图/旧设备保留可视区域 CPU 路径；不要求整张图能装进一张 D3D 纹理。
+        drawCanvas(currentSourceImage(), mainCanvas);
+        PresentCanvas(mainCanvas.ptr(), mainCanvas.cols, mainCanvas.rows, static_cast<int>(mainCanvas.step));
+        return false;
+    }
+
     // 静止视图的平滑重采样块。键里带上源位图与视图参数：任何一个变了就重算，
     // 动画中（zoomCur != zoomTarget 等）一律不用，避免每帧重采样。
     struct SmoothBlock {
@@ -1541,7 +1659,7 @@ public:
     mutable bool smoothBlockWakeup_ = false;
 
     const jark::ResampledView* activeSmoothBlock(const cv::Mat& srcImg, cv::Size canvasSize) const {
-        if (GlobalVar::settingParameter.disableZoomSmoothing)
+        if (GlobalVar::settingParameter.disableZoomSmoothing && curPar.zoomCur >= curPar.ZOOM_BASE)
             return nullptr;
         if (srcImg.empty() || srcImg.depth() != CV_8U || srcImg.channels() == 2)
             return nullptr;
@@ -1644,6 +1762,11 @@ public:
     // 取对角线作为新画布的宽高，绘制好内容再旋转，最后截取画布。
     // 若直接使用原尺寸画布进行旋转，宽或高其中较小的那边旋转到较长那边时，会缺失部分内容
     void rotateLeftAnimation() {
+        if (presentCurrentImage() && BeginCanvasRotation(+1)) {
+            markPresentRequested();
+            return;
+        }
+        // 仅在GPU不可用时保留离屏CPU兼容路径；正常入口不生成CPU画布或阻塞主循环。
         using namespace std::chrono;
 
         int maxEdge = (int)std::ceil(std::sqrt(winWidth * winWidth + winHeight * winHeight));
@@ -1655,12 +1778,13 @@ public:
         cv::Mat srcImg = currentSourceImage();
 
         drawCanvas(srcImg, tmpCanvas);
-        cv::resize(tmpCanvas, tmpCanvas, cv::Size(tmpCanvas.cols / 2, tmpCanvas.cols / 2));
+        cv::resize(tmpCanvas, tmpCanvas, cv::Size(tmpCanvas.cols / 2, tmpCanvas.cols / 2), 0, 0, cv::INTER_AREA);
 
         for (int i = 0; i <= 90; i += ((100 - i) / 6)) {
             auto start_clock = steady_clock::now();
             auto view = rotateImage(tmpCanvas, i)(cv::Rect((maxEdge - winWidth) / 4, (maxEdge - winHeight) / 4, winWidth / 2, winHeight / 2));
-            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0, cv::INTER_NEAREST);
+            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0,
+                curPar.zoomCur > curPar.ZOOM_BASE && GlobalVar::settingParameter.disableZoomSmoothing ? cv::INTER_NEAREST : cv::INTER_LINEAR);
 
             updateMainCanvas();
 
@@ -1670,6 +1794,10 @@ public:
     }
 
     void rotateRightAnimation() {
+        if (presentCurrentImage() && BeginCanvasRotation(-1)) {
+            markPresentRequested();
+            return;
+        }
         using namespace std::chrono;
 
         int maxEdge = (int)std::ceil(std::sqrt(winWidth * winWidth + winHeight * winHeight));
@@ -1681,202 +1809,13 @@ public:
         cv::Mat srcImg = currentSourceImage();
 
         drawCanvas(srcImg, tmpCanvas);
-        cv::resize(tmpCanvas, tmpCanvas, cv::Size(tmpCanvas.cols / 2, tmpCanvas.cols / 2));
+        cv::resize(tmpCanvas, tmpCanvas, cv::Size(tmpCanvas.cols / 2, tmpCanvas.cols / 2), 0, 0, cv::INTER_AREA);
 
         for (int i = 0; i >= -90; i -= ((100 + i) / 6)) {
             auto start_clock = steady_clock::now();
             auto view = rotateImage(tmpCanvas, i)(cv::Rect((maxEdge - winWidth) / 4, (maxEdge - winHeight) / 4, winWidth / 2, winHeight / 2));
-            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0, cv::INTER_NEAREST);
-
-            updateMainCanvas();
-
-            if (duration_cast<milliseconds>(steady_clock::now() - start_clock).count() < 10)
-                Sleep(1);
-        }
-    }
-
-    // 添加水平运动模糊
-    void applyHorizontalMotionBlur(cv::Mat& src, cv::Mat& dst, int kernelSize = 15, int direction = 1) {
-        // 创建水平运动模糊核 (1行 x kernelSize列)
-        cv::Mat kernel = cv::Mat::zeros(1, kernelSize, CV_32F);
-
-        // 设置方向 (1.0 = 右移模糊, -1.0 = 左移模糊)
-        int start = (direction > 0) ? 0 : kernelSize - 1;
-        int end = (direction > 0) ? kernelSize : -1;
-        int step = (direction > 0) ? 1 : -1;
-
-        // 填充核 (线性衰减效果)
-        float sum = 0.0f;
-        for (int i = start; i != end; i += step) {
-            float weight = 1.0f - std::abs(static_cast<float>(i - start) / (kernelSize - 1));
-            kernel.at<float>(0, i) = weight;
-            sum += weight;
-        }
-        // 归一化核
-        kernel /= sum;
-        // 应用水平卷积 (仅水平方向)
-        cv::filter2D(src, dst, -1, kernel, cv::Point(-1, -1), 0, cv::BORDER_REPLICATE);
-    }
-
-    // 添加竖直运动模糊
-    void applyVerticalMotionBlur(cv::Mat& src, cv::Mat& dst, int kernelSize = 15, float direction = 1.0f) {
-        // 创建水平运动模糊核 (1行 x kernelSize列)
-        cv::Mat kernel = cv::Mat::zeros(kernelSize, 1, CV_32F);
-
-        // 设置方向 (1.0 = 下移模糊, -1.0 = 上移模糊)
-        int start = (direction > 0) ? 0 : kernelSize - 1;
-        int end = (direction > 0) ? kernelSize : -1;
-        int step = (direction > 0) ? 1 : -1;
-
-        // 填充核 (线性衰减效果)
-        float sum = 0.0f;
-        for (int i = start; i != end; i += step) {
-            float weight = 1.0f - std::abs(static_cast<float>(i - start) / (kernelSize - 1));
-            kernel.at<float>(i, 0) = weight;
-            sum += weight;
-        }
-        // 归一化核
-        kernel /= sum;
-        // 应用水平卷积 (仅水平方向)
-        cv::filter2D(src, dst, -1, kernel, cv::Point(-1, -1), 0, cv::BORDER_REPLICATE);
-    }
-
-    // 水平滑动 上一张图
-    void mainCanvasSlideToPreAnimationHorizontal() {
-        using namespace std::chrono;
-
-        cv::Mat srcImg = currentSourceImage();
-
-        auto nextmainCanvas = cv::Mat(mainCanvas.size(), mainCanvas.type());
-        drawCanvas(srcImg, nextmainCanvas);
-
-        cv::Mat smallMainCanvas;
-        cv::resize(mainCanvas, smallMainCanvas, cv::Size(winWidth / 4, winHeight / 4), 0, 0, cv::INTER_NEAREST);
-        cv::resize(nextmainCanvas, nextmainCanvas, cv::Size(winWidth / 4, winHeight / 4), 0, 0, cv::INTER_NEAREST);
-
-        cv::Mat panorama(nextmainCanvas.rows, nextmainCanvas.cols * 2, nextmainCanvas.type());
-        nextmainCanvas.copyTo(panorama(cv::Rect(0, 0, smallMainCanvas.cols, smallMainCanvas.rows)));
-        smallMainCanvas.copyTo(panorama(cv::Rect(smallMainCanvas.cols, 0, nextmainCanvas.cols, nextmainCanvas.rows)));
-
-        cv::Mat blurred;
-        applyHorizontalMotionBlur(panorama, blurred, 15, 1);
-        panorama = blurred;
-
-        const int frame_width = nextmainCanvas.cols;
-        const int frame_height = nextmainCanvas.rows;
-        for (int x = frame_width; x > 0; x -= (int)((frame_width * 1.5 - x) / 8)) {
-            auto start_clock = steady_clock::now();
-
-            cv::Mat view = panorama(cv::Rect(x, 0, frame_width, frame_height));
-            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0, cv::INTER_NEAREST);
-
-            updateMainCanvas();
-
-            if (duration_cast<milliseconds>(steady_clock::now() - start_clock).count() < 10)
-                Sleep(1);
-        }
-    }
-
-    // 水平滑动 下一张图
-    void mainCanvasSlideToNextAnimationHorizontal() {
-        using namespace std::chrono;
-
-        cv::Mat srcImg = currentSourceImage();
-
-        auto nextmainCanvas = cv::Mat(mainCanvas.size(), mainCanvas.type());
-        drawCanvas(srcImg, nextmainCanvas);
-
-        cv::Mat smallMainCanvas;
-        cv::resize(mainCanvas, smallMainCanvas, cv::Size(winWidth / 4, winHeight / 4), 0, 0, cv::INTER_NEAREST);
-        cv::resize(nextmainCanvas, nextmainCanvas, cv::Size(winWidth / 4, winHeight / 4), 0, 0, cv::INTER_NEAREST);
-
-        cv::Mat panorama(nextmainCanvas.rows, nextmainCanvas.cols * 2, nextmainCanvas.type());
-        smallMainCanvas.copyTo(panorama(cv::Rect(0, 0, smallMainCanvas.cols, smallMainCanvas.rows)));
-        nextmainCanvas.copyTo(panorama(cv::Rect(smallMainCanvas.cols, 0, nextmainCanvas.cols, nextmainCanvas.rows)));
-
-        cv::Mat blurred;
-        applyHorizontalMotionBlur(panorama, blurred, 15, -1);
-        panorama = blurred;
-
-        const int frame_width = nextmainCanvas.cols;
-        const int frame_height = nextmainCanvas.rows;
-        for (int x = 0; x <= frame_width; x += (int)((frame_width*1.5 - x) / 8)) {
-            auto start_clock = steady_clock::now();
-
-            cv::Mat view = panorama(cv::Rect(x, 0, frame_width, frame_height));
-            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0, cv::INTER_NEAREST);
-
-            updateMainCanvas();
-
-            if (duration_cast<milliseconds>(steady_clock::now() - start_clock).count() < 10)
-                Sleep(1);
-        }
-    }
-
-    // 竖直滑动 上一张图
-    void mainCanvasSlideToPreAnimationVertical() {
-        using namespace std::chrono;
-
-        cv::Mat srcImg = currentSourceImage();
-
-        auto nextmainCanvas = cv::Mat(mainCanvas.size(), mainCanvas.type());
-        drawCanvas(srcImg, nextmainCanvas);
-
-        cv::Mat smallMainCanvas;
-        cv::resize(mainCanvas, smallMainCanvas, cv::Size(winWidth / 4, winHeight / 4), 0, 0, cv::INTER_NEAREST);
-        cv::resize(nextmainCanvas, nextmainCanvas, cv::Size(winWidth / 4, winHeight / 4), 0, 0, cv::INTER_NEAREST);
-
-        cv::Mat panorama(nextmainCanvas.rows * 2, nextmainCanvas.cols, nextmainCanvas.type());
-        nextmainCanvas.copyTo(panorama(cv::Rect(0, 0, smallMainCanvas.cols, smallMainCanvas.rows)));
-        smallMainCanvas.copyTo(panorama(cv::Rect(0, smallMainCanvas.rows, nextmainCanvas.cols, nextmainCanvas.rows)));
-
-        cv::Mat blurred;
-        applyVerticalMotionBlur(panorama, blurred, 15, 1);
-        panorama = blurred;
-
-        const int frame_width = nextmainCanvas.cols;
-        const int frame_height = nextmainCanvas.rows;
-        for (int y = frame_height; y >= 0; y -= (int)((frame_height * 1.5 - y) / 8)) {
-            auto start_clock = steady_clock::now();
-
-            cv::Mat view = panorama(cv::Rect(0, y, frame_width, frame_height));
-            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0, cv::INTER_NEAREST);
-
-            updateMainCanvas();
-
-            if (duration_cast<milliseconds>(steady_clock::now() - start_clock).count() < 10)
-                Sleep(1);
-        }
-    }
-    
-    // 竖直滑动 下一张图
-    void mainCanvasSlideToNextAnimationVertical() {
-        using namespace std::chrono;
-
-        cv::Mat srcImg = currentSourceImage();
-
-        auto nextmainCanvas = cv::Mat(mainCanvas.size(), mainCanvas.type());
-        drawCanvas(srcImg, nextmainCanvas);
-
-        cv::Mat smallMainCanvas;
-        cv::resize(mainCanvas, smallMainCanvas, cv::Size(winWidth / 4, winHeight / 4), 0, 0, cv::INTER_NEAREST);
-        cv::resize(nextmainCanvas, nextmainCanvas, cv::Size(winWidth / 4, winHeight / 4), 0, 0, cv::INTER_NEAREST);
-
-        cv::Mat panorama(nextmainCanvas.rows*2, nextmainCanvas.cols, nextmainCanvas.type());
-        smallMainCanvas.copyTo(panorama(cv::Rect(0, 0, smallMainCanvas.cols, smallMainCanvas.rows)));
-        nextmainCanvas.copyTo(panorama(cv::Rect(0, smallMainCanvas.rows, nextmainCanvas.cols, nextmainCanvas.rows)));
-
-        cv::Mat blurred;
-        applyVerticalMotionBlur(panorama, blurred, 15, -1);
-        panorama = blurred;
-
-        const int frame_width = nextmainCanvas.cols;
-        const int frame_height = nextmainCanvas.rows;
-        for (int y = 0; y <= frame_height; y += (int)((frame_height * 1.5 - y) / 8)) {
-            auto start_clock = steady_clock::now();
-
-            cv::Mat view = panorama(cv::Rect(0, y, frame_width, frame_height));
-            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0, cv::INTER_NEAREST);
+            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0,
+                curPar.zoomCur > curPar.ZOOM_BASE && GlobalVar::settingParameter.disableZoomSmoothing ? cv::INTER_NEAREST : cv::INTER_LINEAR);
 
             updateMainCanvas();
 
@@ -2080,10 +2019,15 @@ public:
         if (imgFileList.size() <= 1 || newIndex < 0 || newIndex >= (int)imgFileList.size())
             return;
 
-        if (direction != 0 && GlobalVar::settingParameter.switchImageAnimationMode) { // 直接选图不准备动画画布
-            cv::Mat srcImg = currentSourceImage();
-
-            drawCanvas(srcImg, mainCanvas); //先更新无额外按钮UI的原图
+        const int requestedAnimation = GlobalVar::settingParameter.switchImageAnimationMode;
+        bool transitionPrepared = false;
+        if (direction != 0 && requestedAnimation != 0) {
+            // GPU 正常看图不会生成 mainCanvas。切换前捕获当前 GPU 画布，不能读旧 CPU 缓冲。
+            presentCurrentImage();
+            transitionPrepared = BeginCanvasTransition(direction, requestedAnimation == 1);
+        }
+        else {
+            CancelCanvasTransition();
         }
 
         // 播放过的实况图，状态会变成静态图，切走前恢复一下
@@ -2108,12 +2052,10 @@ public:
         curPar.Init(winWidth, winHeight);
 
         // 未就绪时不播切图动画（保留旧图停留，等 adoptCurrentImage 换入新图）
-        const int animationMode = (!loaded || direction == 0) ? 0 : GlobalVar::settingParameter.switchImageAnimationMode;
+        const int animationMode = (!loaded || !transitionPrepared) ? 0 : requestedAnimation;
         JARK_LOG("切图动画: mode={} loaded={} direction={}", animationMode, loaded, direction);
-        if (animationMode == 1)
-            direction > 0 ? mainCanvasSlideToNextAnimationVertical() : mainCanvasSlideToPreAnimationVertical();
-        else if (animationMode == 2)
-            direction > 0 ? mainCanvasSlideToNextAnimationHorizontal() : mainCanvasSlideToPreAnimationHorizontal();
+        if (animationMode == 0)
+            CancelCanvasTransition();
 
         lastTimestamp = std::chrono::steady_clock::now();
         delayRemain = 0;
@@ -2180,9 +2122,15 @@ public:
                 return;
             }
 
-            cv::Mat frame;
+            jark::VideoFrame frame;
             if (mediaPlayer->acquireFrame(frame)) {
-                playbackFrame = std::move(frame);
+                playbackFrame = std::move(frame.image);
+                gpuPlaybackFrame = std::move(frame.gpu);
+                // acquireFrame 以当前 seek 序号同时检查声画准备状态；必须真的取得目标帧才能恢复。
+                if (liveFallbackResumePending_ && !mediaPlayer->seekLandingPending()) {
+                    liveFallbackResumePending_ = false;
+                    mediaPlayer->resume();
+                }
                 operateQueue.push({ ActionENUM::refresh });
             }
             return;
@@ -2196,7 +2144,7 @@ public:
         // 悬停「实况」角标触发的重播一律出声
         const float volume = liveReplaySound_ ? 1.0f
             : (currentIsLivePhoto_ && !GlobalVar::settingParameter.livePhotoAutoPlaySound ? 0.0f : 1.0f);
-        if (!player || !player->start(asset.videoSource->data, volume)) {
+        if (!player || !player->start(asset.videoSource->data, volume, m_pD3DDevice)) {
             JARK_LOG("视频播放启动失败，保持静态图");
             playedAsset = assetPtr;
             liveReplaySound_ = false;
@@ -2205,6 +2153,9 @@ public:
 
         JARK_LOG("视频播放开始，音频={} 音量={:.1f}", player->hasAudio(), volume);
         mediaPlayer = std::move(player);
+        liveSoftwareFallback_ = false;
+        liveFallbackResumePending_ = false;
+        livePlaybackVolume_ = volume;
         liveReplaySound_ = false;
 
         // 播放期间以视频尺寸作为名义尺寸（实况照片的静态图与视频尺寸可能不同）
@@ -2217,11 +2168,14 @@ public:
     }
 
     void stopMediaPlayback() {
+        // 主动空格/角标停止、切图及退出共用此入口，不能被迟到的回退落点再次恢复声音。
+        liveFallbackResumePending_ = false;
         if (mediaPlayer) {
             mediaPlayer->stop();
             mediaPlayer.reset();
         }
         playbackFrame = cv::Mat();
+        gpuPlaybackFrame = {};
     }
 
     // 当前图本身就大到"两张装不进缓存预算"时不再预取邻图（判定在 ImageAssetCache 里，
@@ -3082,6 +3036,11 @@ public:
         }
 
         auto operateAction = operateQueue.get();
+        if (operateAction.action != ActionENUM::none && operateAction.action != ActionENUM::refresh &&
+            operateAction.action != ActionENUM::preImg && operateAction.action != ActionENUM::nextImg &&
+            operateAction.action != ActionENUM::firstImg && operateAction.action != ActionENUM::finalImg &&
+            operateAction.action != ActionENUM::rotateLeft && operateAction.action != ActionENUM::rotateRight)
+            CancelCanvasTransition();
         if (operateAction.action == ActionENUM::none &&
             curPar.zoomCur == curPar.zoomTarget &&
             curPar.slideCur == curPar.slideTarget &&
@@ -3103,10 +3062,10 @@ public:
             // 少了这一项就要等鼠标动了才会画出来。
             const bool presentRequested = consumePresentRequest();
             // 等图期间也要持续出帧：浮标的秒数要跳、轮询也要靠 DrawScene 每帧执行
-            if (anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() || presentRequested || pendingLoad_)
+            if (anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() || presentRequested || pendingLoad_ ||
+                (m_gpuCanvasActive && m_gpuCanvas->transitioning()))
                 PresentUiOnly();
 
-            Sleep(1); // Windows机制限制，实际时长最小只能 15.6ms
             return;
         }
 
@@ -3302,6 +3261,9 @@ public:
             if (GlobalVar::settingParameter.isAllowRotateAnimation) {
                 rotateLeftAnimation();
             }
+            else {
+                CancelCanvasTransition();
+            }
             curPar.rotation = (curPar.rotation + 1) & 0b11;
             curPar.slideTargetRotateLeft();
             curPar.updateZoomList(winWidth, winHeight);
@@ -3312,6 +3274,9 @@ public:
             navigation.cancel();
             if (GlobalVar::settingParameter.isAllowRotateAnimation) {
                 rotateRightAnimation();
+            }
+            else {
+                CancelCanvasTransition();
             }
             curPar.rotation = (curPar.rotation + 4 - 1) & 0b11;
             curPar.slideTargetRotateRight();
@@ -3423,17 +3388,19 @@ public:
             }
         }
 
-        cv::Mat srcImg = currentSourceImage();
         if (curPar.imageAssetPtr->format == ImageFormat::Animated &&
             curPar.curFrameIdx < (int)curPar.imageAssetPtr->frameDurations.size()) {
             curPar.curFrameDelay = curPar.imageAssetPtr->frameDurations[curPar.curFrameIdx];
         }
 
-        drawCanvas(srcImg, mainCanvas);
+        presentCurrentImage();
 
         updateWindowCaption();
 
-        updateMainCanvas();
+        const bool presentRequested = consumePresentRequest();
+        if (!m_gpuCanvasActive || m_gpuCanvas->changed() || presentRequested ||
+            anyWindowVisible() || jark::ui::UiHost::instance().uiVisible())
+            PresentFrame();
 
         if (curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause == false) {
             // 起播/恢复播放时先把计时起点对齐到当下：否则加载耗时或暂停时长会被算进第一帧，

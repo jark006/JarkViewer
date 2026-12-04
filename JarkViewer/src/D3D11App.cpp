@@ -3,6 +3,8 @@
 #include "UiHost.h"
 
 #include <algorithm>
+#include <d3d10.h>
+#include <dxgi1_2.h>
 
 namespace {
 
@@ -276,7 +278,10 @@ HRESULT D3D11App::Initialize(HINSTANCE hInstance) {
     if (SUCCEEDED(hr)) {
         refreshUiScale();
         OnWindowCreated(); // 窗口句柄已就绪：让业务层先把耗时工作派出去，与下面建资源并行
-        CreateDeviceResources();
+        hr = CreateDeviceResources();
+        if (FAILED(hr))
+            return hr;
+        OnDeviceCreated();
 
         jark::ui::UiHost::instance().init(m_hWnd, m_pD3DDevice, m_pD3DDeviceContext, m_pSwapChain);
 
@@ -306,17 +311,45 @@ HRESULT D3D11App::CreateDeviceResources() {
         D3D_FEATURE_LEVEL_9_2,
         D3D_FEATURE_LEVEL_9_1
     };
-    hr = D3D11CreateDevice(
-        nullptr,
-        D3D_DRIVER_TYPE_HARDWARE,
-        nullptr,
-        creationFlags,
-        featureLevels,
-        ARRAYSIZE(featureLevels),
-        D3D11_SDK_VERSION,
-        &m_pD3DDevice,
-        &m_featureLevel,
-        &m_pD3DDeviceContext);
+    const char* driverOverride = ::getenv("JARKVIEWER_D3D_DRIVER");
+    const std::string_view requestedDriver = driverOverride ? driverOverride : "";
+    const bool forcedWarp = requestedDriver == "warp";
+    const bool simulateHardwareFailure = requestedDriver == "hardware-unavailable";
+    bool softwareDevice = forcedWarp;
+    const auto createDevice = [&](D3D_DRIVER_TYPE driver) {
+        SafeRelease(m_pD3DDeviceContext);
+        SafeRelease(m_pD3DDevice);
+        HRESULT result = D3D11CreateDevice(nullptr, driver, nullptr, creationFlags,
+            featureLevels, ARRAYSIZE(featureLevels), D3D11_SDK_VERSION,
+            &m_pD3DDevice, &m_featureLevel, &m_pD3DDeviceContext);
+        // 老运行时不认识 11_1，不能把参数拒绝误判成整台机器无法渲染。
+        if (result == E_INVALIDARG)
+            result = D3D11CreateDevice(nullptr, driver, nullptr, creationFlags,
+                featureLevels + 1, ARRAYSIZE(featureLevels) - 1, D3D11_SDK_VERSION,
+                &m_pD3DDevice, &m_featureLevel, &m_pD3DDeviceContext);
+        return result;
+    };
+    hr = simulateHardwareFailure ? DXGI_ERROR_UNSUPPORTED
+        : createDevice(forcedWarp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE);
+    if (FAILED(hr) && !forcedWarp) {
+        JARK_LOG("硬件 D3D11 不可用 hr=0x{:08X}，尝试 WARP 软件渲染{}",
+            static_cast<uint32_t>(hr), simulateHardwareFailure ? "（模拟硬件设备不可用）" : "");
+        softwareDevice = true;
+        hr = createDevice(D3D_DRIVER_TYPE_WARP);
+    }
+    if (FAILED(hr)) {
+        JARK_LOG("D3D11 设备创建失败 hr=0x{:08X}", static_cast<uint32_t>(hr));
+        return hr;
+    }
+
+    if (SUCCEEDED(hr)) {
+        // FFmpeg 解码线程与 UI 共享 immediate context；驱动调用必须按设备串行。
+        ID3D10Multithread* multithread = nullptr;
+        if (SUCCEEDED(m_pD3DDeviceContext->QueryInterface(__uuidof(ID3D10Multithread), reinterpret_cast<void**>(&multithread)))) {
+            multithread->SetMultithreadProtected(TRUE);
+            multithread->Release();
+        }
+    }
 
     // 获取 DXGI 工厂（通过设备链：Device → DXGIDevice → Adapter → Factory）
     IDXGIDevice* pDxgiDevice = nullptr;
@@ -329,6 +362,29 @@ HRESULT D3D11App::CreateDeviceResources() {
         hr = pDxgiDevice->GetAdapter(&pDxgiAdapter);
     if (SUCCEEDED(hr))
         hr = pDxgiAdapter->GetParent(__uuidof(IDXGIFactory), (void**)&pDxgiFactory);
+
+    if (SUCCEEDED(hr)) {
+        IDXGIAdapter1* adapter1 = nullptr;
+        DXGI_ADAPTER_DESC1 description{};
+        if (SUCCEEDED(pDxgiAdapter->QueryInterface(IID_PPV_ARGS(&adapter1)))) {
+            if (SUCCEEDED(adapter1->GetDesc1(&description)))
+                softwareDevice = softwareDevice || (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE);
+            SafeRelease(adapter1);
+        }
+        JARK_LOG("D3D11 渲染设备：{} feature_level=0x{:04X}",
+            softwareDevice ? "WARP software" : "hardware", static_cast<uint32_t>(m_featureLevel));
+        // WARP 的全帧 mip/Lanczos 着色器在 CPU 上开销大，软件设备优先用面积平均/可视块。
+        // 0/1 临时覆盖分别强制 shader/CPU，供同机对照；不写回用户设置。
+        const char* cpuCanvasOverride = ::getenv("JARKVIEWER_CPU_CANVAS");
+        const std::string_view canvasMode = cpuCanvasOverride ? cpuCanvasOverride : "";
+        const bool cpuCanvas = canvasMode == "1" || (softwareDevice && canvasMode != "0");
+        if (!cpuCanvas) {
+            auto renderer = std::make_unique<jark::GpuCanvasRenderer>();
+            if (renderer->initialize(m_pD3DDevice, m_pD3DDeviceContext))
+                m_gpuCanvas = std::move(renderer);
+        }
+        JARK_LOG("D3D11 画布路径：{}", m_gpuCanvas ? "shader" : "CPU canvas");
+    }
 
     // 创建交换链（Win7 兼容：使用 IDXGIFactory::CreateSwapChain + DXGI_SWAP_EFFECT_DISCARD）
     if (SUCCEEDED(hr)) {
@@ -372,6 +428,7 @@ void D3D11App::CreateWindowSizeDependentResources() {
     // 释放旧暂存纹理与后缓冲视图
     SafeRelease(m_pStagingTexture);
     SafeRelease(m_pBackBufferRTV);
+    m_pD3DDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
     m_pD3DDeviceContext->Flush();
 
     RECT rect = { 0 };
@@ -390,23 +447,6 @@ void D3D11App::CreateWindowSizeDependentResources() {
         0);
     assert(hr == S_OK);
 
-    // 创建 CPU 可写暂存纹理
-    D3D11_TEXTURE2D_DESC texDesc = {};
-    texDesc.Width = width;
-    texDesc.Height = height;
-    texDesc.MipLevels = 1;
-    texDesc.ArraySize = 1;
-    texDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    texDesc.SampleDesc.Count = 1;
-    texDesc.SampleDesc.Quality = 0;
-    texDesc.Usage = D3D11_USAGE_STAGING;
-    texDesc.BindFlags = 0;
-    texDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    texDesc.MiscFlags = 0;
-
-    hr = m_pD3DDevice->CreateTexture2D(&texDesc, nullptr, &m_pStagingTexture);
-    assert(hr == S_OK);
-
     // 后缓冲渲染目标：ImGui 的绘制命令需要一个绑定的 RTV
     ID3D11Texture2D* pBackBuffer = nullptr;
     if (SUCCEEDED(m_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&pBackBuffer))) {
@@ -420,12 +460,28 @@ void D3D11App::CreateWindowSizeDependentResources() {
 }
 
 void D3D11App::PresentCanvas(const uint8_t* data, int width, int height, int stride) {
-    if (!m_pStagingTexture || !m_pSwapChain || !m_pD3DDeviceContext)
+    m_gpuCanvasActive = false;
+    CancelCanvasTransition();
+    if (!m_pSwapChain || !m_pD3DDeviceContext)
         return;
 
     // 尺寸不匹配时重建
     if ((UINT)width != m_stagingWidth || (UINT)height != m_stagingHeight)
         CreateWindowSizeDependentResources();
+
+    // 正常 GPU 路径不分配整窗 staging；仅在离屏动画/兼容路径真正上传时创建。
+    if (!m_pStagingTexture) {
+        D3D11_TEXTURE2D_DESC description{};
+        description.Width = width;
+        description.Height = height;
+        description.MipLevels = description.ArraySize = 1;
+        description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        description.SampleDesc.Count = 1;
+        description.Usage = D3D11_USAGE_STAGING;
+        description.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(m_pD3DDevice->CreateTexture2D(&description, nullptr, &m_pStagingTexture)))
+            return;
+    }
 
     // Map 暂存纹理，写入 CPU 画布数据
     D3D11_MAPPED_SUBRESOURCE mapped = {};
@@ -447,12 +503,56 @@ void D3D11App::PresentCanvas(const uint8_t* data, int width, int height, int str
     }
 }
 
+bool D3D11App::PresentImage(const cv::Mat& source, const jark::ViewState& view, uint64_t sourceToken) {
+    if (!m_gpuCanvas)
+        return false;
+    try {
+        if (!m_gpuCanvas->setImage(source, view, sourceToken))
+            return false;
+    }
+    catch (const cv::Exception& error) {
+        JARK_LOG("GPU 源图准备失败：{}", error.what());
+        return false;
+    }
+    catch (const std::bad_alloc&) {
+        JARK_LOG("GPU 源图准备内存不足");
+        return false;
+    }
+    m_gpuCanvasActive = true;
+    return true;
+}
+
+bool D3D11App::PresentGpuVideoFrame(const jark::GpuVideoFrame& frame, const jark::ViewState& view) {
+    if (!m_gpuCanvas || !m_gpuCanvas->setVideoFrame(frame, view))
+        return false;
+    m_gpuCanvasActive = true;
+    return true;
+}
+
+bool D3D11App::BeginCanvasTransition(int direction, bool vertical) {
+    return m_gpuCanvasActive && m_gpuCanvas &&
+        m_gpuCanvas->beginTransition({ winWidth, winHeight }, direction, vertical);
+}
+
+bool D3D11App::BeginCanvasRotation(int direction) {
+    return m_gpuCanvasActive && m_gpuCanvas &&
+        m_gpuCanvas->beginRotation({ winWidth, winHeight }, direction);
+}
+
+void D3D11App::CancelCanvasTransition() {
+    if (m_gpuCanvas)
+        m_gpuCanvas->cancelTransition();
+}
+
 // 后缓冲 = 最近一次上传的画布；随后叠加 ImGui 界面并 Present
 void D3D11App::PresentFrame() {
     if (!m_pSwapChain || !m_pD3DDeviceContext)
         return;
 
-    if (m_pStagingTexture) {
+    if (m_gpuCanvasActive && m_gpuCanvas) {
+        m_gpuCanvas->draw(m_pBackBufferRTV, { static_cast<int>(m_stagingWidth), static_cast<int>(m_stagingHeight) });
+    }
+    else if (m_pStagingTexture) {
         ID3D11Texture2D* pBackBuffer = nullptr;
         if (SUCCEEDED(m_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&pBackBuffer))) {
             m_pD3DDeviceContext->CopyResource(pBackBuffer, m_pStagingTexture);
@@ -474,6 +574,7 @@ void D3D11App::PresentFrame() {
     }
 
     const HRESULT presentResult = m_pSwapChain->Present(0, 0);
+    m_framePresented = true;
     if (FAILED(presentResult))
         JARK_LOG("Present 失败 hr=0x{:08X} 设备原因=0x{:08X}", static_cast<uint32_t>(presentResult),
             static_cast<uint32_t>(m_pD3DDevice ? m_pD3DDevice->GetDeviceRemovedReason() : 0));
@@ -484,6 +585,7 @@ void D3D11App::PresentUiOnly() {
 }
 
 void D3D11App::DiscardDeviceResources() {
+    m_gpuCanvas.reset();
     SafeRelease(m_pStagingTexture);
     SafeRelease(m_pBackBufferRTV);
     SafeRelease(m_pSwapChain);
@@ -492,16 +594,37 @@ void D3D11App::DiscardDeviceResources() {
 }
 
 void D3D11App::Run() {
+    // 高精度可等待计时器不改变整个进程/系统的睡眠粒度，60fps 不受 Sleep 的约15.6ms量化拖慢。
+    HANDLE frameTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!frameTimer)
+        frameTimer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
     while (m_fRunning) {
         MSG msg;
-        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) {
+                m_fRunning = FALSE;
+                break;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        else {
-            DrawScene();
+        if (!m_fRunning)
+            break;
+        m_framePresented = false;
+        DrawScene();
+        // 等待消息而不是 PeekMessage 空转；解码/动画仍按业务提供的有限超时推进。
+        if (m_fRunning) {
+            const DWORD delay = IsIconic(m_hWnd) ? 100 : frameWaitMilliseconds();
+            LARGE_INTEGER due{};
+            due.QuadPart = -static_cast<LONGLONG>((std::max)(DWORD{ 1 }, delay)) * 10000;
+            if (frameTimer && SetWaitableTimer(frameTimer, &due, 0, nullptr, nullptr, FALSE))
+                MsgWaitForMultipleObjectsEx(1, &frameTimer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            else
+                MsgWaitForMultipleObjectsEx(0, nullptr, delay, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
     }
+    if (frameTimer)
+        CloseHandle(frameTimer);
 }
 
 void D3D11App::OnDestroy() {

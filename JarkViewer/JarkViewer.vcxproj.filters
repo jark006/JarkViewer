@@ -405,6 +405,9 @@
     <ClCompile Include="src\FormatSniffer.cpp">
       <Filter>Image</Filter>
     </ClCompile>
+    <ClCompile Include="src\GpuCanvasRenderer.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
     <ClCompile Include="src\ImageAdjust.cpp">
       <Filter>Image</Filter>
     </ClCompile>
@@ -536,6 +539,9 @@
     <ClInclude Include="include\FormatSniffer.h">
       <Filter>Image</Filter>
     </ClInclude>
+    <ClInclude Include="include\GpuCanvasRenderer.h">
+      <Filter>Image</Filter>
+    </ClInclude>
     <ClInclude Include="include\ImageAdjust.h">
       <Filter>Image</Filter>
     </ClInclude>
@@ -567,6 +573,9 @@
       <Filter>Media</Filter>
     </ClInclude>
     <ClInclude Include="include\AudioSpectrumAnalyzer.h">
+      <Filter>Media</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GpuVideoFrame.h">
       <Filter>Media</Filter>
     </ClInclude>
     <ClInclude Include="include\MediaDecoder.h">

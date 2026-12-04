@@ -17,6 +17,7 @@
 | MediaPlayer / MediaDecoder / VideoPlayback / AudioOutput | `--video-test`（含纯音频）、`--playback-test`、`--audio-test`、`--hw-test` |
 | 音频频谱 | `--spectrum-test`，实开音频确认按播放位置显示 |
 | 播放器绘制、条带 | `test_player_resize.ps1`、`test_player_scaling.ps1`，硬解相关变更也用硬解语料验证 |
+| GPU 画布、采样、硬解帧传递、刷新节拍 | `test_gpu_rendering.py`：实际窗口像素、透明棋盘、超宽图、4K60 播放/暂停 CPU；核对 GPU 帧命中及 `hw_readbacks=0` |
 | 窗口几何、全屏、交接 | `test_placement_memory.ps1` |
 | 导航浮层 | `--navigation-test`、`test_navigation.ps1` |
 | 编辑与标注 | `--annotate`、`test_editor_text.ps1` |
@@ -137,6 +138,28 @@ ffmpeg -f lavfi -i "nullsrc=s=320x240:d=4:r=10,format=yuv420p,geq=lum='if(eq(mod
 ```
 
 开启日志核对 `解码=硬解(d3d11va)`，再跑播放器 resize/scaling 两条回归。硬解运行期回退可用 [故障注入步骤](debugging.md#硬件解码) 单独覆盖。
+
+### GPU 画质与 CPU 性能对照
+
+```powershell
+python -I tools/test_gpu_rendering.py --exe x64/Release/JarkViewer.exe --out "$env:TEMP/jv-gpu-after" --seconds 5
+python -I tools/test_gpu_rendering.py --exe <修改前独立构建.exe> --out "$env:TEMP/jv-gpu-before" --corpus <首次生成的TEMP语料目录> --benchmark-only --seconds 5
+```
+
+脚本复制 exe 并生成独立设置，验证关闭放大平滑后缩小仍抗锯齿、放大按设置变化、100% 像素对齐、四种旋转及 GPU 旋转动画、透明棋盘、隐藏 RGB 不污染 alpha 边缘、33000×40 超宽图裁剪、GPU 切图过渡两轴双方向与 resize，以及暂停视频 resize。4K60 H.264 4:2:0 素材由 ffmpeg 生成；硬件不支持时应记录 GPU 路径未覆盖，不能把软件回退写成直通通过。程序退出日志的 `gpu_frames/cpu_frames/hw_readbacks` 用于确认正常硬解显示没有 CPU 回读，实际呈现帧计数用于核对播放节拍。
+
+`report.json` 保存可执行文件 SHA-256、逻辑核数、语料路径、截图、CPU 核秒、按整机核数折算的占用与进程工作集。有 `nvidia-smi` 时附显卡利用率、解码利用率、显存和功耗样本；这些是整卡统计，包含桌面及其它程序，不能当作单进程 GPU 占用。前后使用同一素材、窗口尺寸及刷新率，GUI 测试串行，测量期间不构建。报告中的视频画面变化断言只能证明在播放，帧率还要结合呈现日志与 `--playback-test`；不要用解码帧数代替真实呈现帧数。CPU 降幅是同机对照结果，不作为跨硬件的固定百分比承诺。
+
+## 无图形硬件模拟
+
+```powershell
+python -I tools/test_software_rendering.py --exe x64/Release/JarkViewer.exe --out "$env:TEMP/jv-warp-test" --pipelines auto
+python -I tools/test_software_rendering.py --exe x64/Release/JarkViewer.exe --out "$env:TEMP/jv-warp-compare" --pipelines shader cpu baseline --benchmark-only
+```
+
+`auto` 模拟硬件 D3D11 创建失败，验证自动 WARP + CPU 画布及软件解码；`shader`/`cpu` 强制两种 WARP 画布，`baseline` 保留硬件渲染但关闭视频硬解。脚本检查实际设备/解码日志、透明棋盘、缩小抗锯齿、放大开关、100%、旋转、暂停 resize/seek，并测 720p30、1080p60 和 4K60 的进程 CPU 与真实呈现帧率。帧率不足会记录原值，不用源帧率代替。
+
+临时参数 `JARKVIEWER_D3D_DRIVER=warp` 强制软件设备，`hardware-unavailable` 模拟硬件设备创建失败；`JARKVIEWER_CPU_CANVAS=0/1` 分别强制 shader/CPU，空值使用自动选择。测试使用 TEMP 的独立 exe/设置，不禁用系统显卡；这是应用层无硬件渲染模拟，真机无 GPU 时的桌面合成 CPU 开销不在进程测量中。脚本报告保留 SHA-256、像素检查、CPU 核秒、工作集、帧率与各实例日志。
 
 ## 综合回归
 

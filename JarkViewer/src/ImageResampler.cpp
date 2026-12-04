@@ -8,6 +8,44 @@
 namespace jark {
 namespace {
 
+    cv::Mat premultiplyForSampling(const cv::Mat& image) {
+        if (image.type() != CV_8UC4)
+            return image;
+        bool hasAlpha = false;
+        for (int y = 0; y < image.rows && !hasAlpha; ++y) {
+            const auto* pixels = image.ptr<cv::Vec4b>(y);
+            for (int x = 0; x < image.cols; ++x)
+                if (pixels[x][3] != 255) { hasAlpha = true; break; }
+        }
+        if (!hasAlpha)
+            return image;
+        // 只转换实际裁剪块，避免巨幅透明图放大时复制全图；浮点保留低 alpha 的颜色精度。
+        cv::Mat premultiplied;
+        image.convertTo(premultiplied, CV_32FC4);
+        for (int y = 0; y < premultiplied.rows; ++y) {
+            auto* pixels = premultiplied.ptr<cv::Vec4f>(y);
+            for (int x = 0; x < premultiplied.cols; ++x)
+                for (int channel = 0; channel < 3; ++channel)
+                    pixels[x][channel] *= pixels[x][3] / 255.0f;
+        }
+        return premultiplied;
+    }
+
+    void restoreStraightAlpha(cv::Mat& image) {
+        if (image.type() != CV_32FC4)
+            return;
+        for (int y = 0; y < image.rows; ++y) {
+            auto* pixels = image.ptr<cv::Vec4f>(y);
+            for (int x = 0; x < image.cols; ++x) {
+                const float alpha = std::clamp(pixels[x][3], 0.0f, 255.0f);
+                for (int channel = 0; channel < 3; ++channel)
+                    pixels[x][channel] = alpha > 0.0f ? std::clamp(pixels[x][channel], 0.0f, alpha) * 255.0f / alpha : 0.0f;
+                pixels[x][3] = alpha;
+            }
+        }
+        image.convertTo(image, CV_8UC4);
+    }
+
     // 名义空间（旋转后）的归一化点上取源位图坐标：与 CanvasRenderer 的采样约定一致
     // （rot 1 = 逆时针 90°，2 = 180°，3 = 顺时针 90°）
     struct PointMapper {
@@ -76,7 +114,7 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
     if (regionY < 0.0) { regionH += regionY; regionY = 0.0; }
     regionW = (std::min)(regionW, nominalW - regionX);
     regionH = (std::min)(regionH, nominalH - regionY);
-    if (regionW < 2.0 || regionH < 2.0)
+    if (regionW < 1.0 || regionH < 1.0)
         return result;
 
     // 块的原点取整一次并回填成归一化区域：采样端算出的画布原点必须与这里同一处
@@ -85,7 +123,7 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
     const int blockY = static_cast<int>(std::llround(regionY * scale));
     const int blockW = static_cast<int>(std::llround((regionX + regionW) * scale)) - blockX;
     const int blockH = static_cast<int>(std::llround((regionY + regionH) * scale)) - blockY;
-    if (blockW < 2 || blockH < 2)
+    if (blockW < 1 || blockH < 1)
         return result;
 
     const int srcCols = source.cols;
@@ -135,7 +173,7 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
             const int cropY = std::clamp(static_cast<int>(std::floor(top)) - PAD, 0, srcRows - 1);
             const int cropRight = std::clamp(static_cast<int>(std::ceil(right)) + PAD + 1, cropX + 1, srcCols);
             const int cropBottom = std::clamp(static_cast<int>(std::ceil(bottom)) + PAD + 1, cropY + 1, srcRows);
-            const cv::Mat crop = source(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY));
+            const cv::Mat crop = premultiplyForSampling(source(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
 
             // 不用 cv::Mat_ 的逗号初始化：Mat/Mat_ 从 MatCommaInitializer_ 构造已被标记弃用（C4996），
             // Matx 一样能直接喂给 warpAffine（_InputArray 有 Matx 重载）。
@@ -169,7 +207,7 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
             const int cropY = std::clamp(static_cast<int>(std::floor(top)), 0, srcRows - 1);
             const int cropRight = std::clamp(static_cast<int>(std::ceil(right)), cropX + 1, srcCols);
             const int cropBottom = std::clamp(static_cast<int>(std::ceil(bottom)), cropY + 1, srcRows);
-            const cv::Mat crop = source(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY));
+            const cv::Mat crop = premultiplyForSampling(source(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
 
             // 旋转会交换宽高，先缩到"旋转前"的目标尺寸再转
             const bool swapAxes = (rotation == 1 || rotation == 3);
@@ -182,8 +220,7 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
         }
     }
     catch (const cv::Exception& e) {
-        // 重采样只是"停稳后看得更清楚"的增强，OpenCV 的内部限制（尺寸/类型断言）不该
-        // 把整个程序带走：失败就退回逐帧最近邻路径（调用方按 valid=false 处理）。
+        // OpenCV 的内部尺寸/类型限制不该终止界面线程，由调用方选择兼容路径。
         JARK_LOG("重采样失败，退回逐帧采样：{}", e.what());
         return result;
     }
@@ -191,6 +228,7 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
     if (block.empty() || block.cols != blockW || block.rows != blockH)
         return result;
 
+    restoreStraightAlpha(block);
     result.image = std::move(block);
     result.left = static_cast<double>(blockX) / (nominalW * scale);
     result.top = static_cast<double>(blockY) / (nominalH * scale);

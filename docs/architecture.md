@@ -10,13 +10,15 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 
 | 场景 | 主路径 | 详细说明 |
 | --- | --- | --- |
-| 看图 | 目录列表 → 异步 `ImageAssetCache` → `ImageDatabase` → `ImageAsset` → CPU 画布 → D3D11 | [图像链路](image-pipeline.md) |
+| 看图 | 目录列表 → 异步 `ImageAssetCache` → `ImageDatabase` → `ImageAsset` → GPU 源纹理 / 缩放合成 → D3D11 | [图像链路](image-pipeline.md) |
 | 独立音视频 | `MappedFileReader` → `VideoPlayback` → `MediaPlayer` → 两路解码 / XAudio2 → 适应窗口绘制 | [媒体播放](media-playback.md) |
 | 实况照片 | 图片解码得到静态图和 `VideoSource` → 查看器播放一次 → 回到静态图 | [图像链路](image-pipeline.md#实况照片) |
 | ImGui 工具窗口 | `DrawUi()` → `UiHost` → Win32/DX11 后端，与主窗口共用界面线程 | [界面与交互](ui.md) |
 | 无界面验证 | `--probe` → `DecodeProbe.cpp` 中的对应自检 | [验证指南](testing.md) |
 
-查看器输入转换为 `ActionENUM` 放入 `OperateQueue`，`DrawScene()` 消费操作并更新视图。`CanvasRenderer` 绘制 CPU 端 `cv::Mat`，`D3D11App::PresentCanvas()` 上传纹理，`PresentFrame()` 合成 ImGui 后呈现。
+查看器输入转换为 `ActionENUM` 放入 `OperateQueue`，`DrawScene()` 消费操作并更新视图。`CanvasRenderer` 提供共享几何及 CPU 兼容路径，`GpuCanvasRenderer` 在源内容变化时上传位图，由 GPU 完成采样、旋转和棋盘背景合成；`PresentFrame()` 叠加 ImGui 后呈现。硬解视频通过持有帧引用的 `VideoFrame` 交付同设备纹理，不在正常显示路径回读 CPU。
+
+设备创建依次尝试硬件 D3D11 与 WARP；软件适配器默认选择 CPU 画布，D3D11/WARP 负责最终呈现及 ImGui。软解视频按显示矩形预采样，解码帧保持原始尺寸；软件设备不创建 D3D11VA 上下文，临时模拟参数不写入设置。验证与参数见 [无图形硬件模拟](testing.md#无图形硬件模拟)。
 
 ## 模块定位
 
@@ -28,7 +30,7 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 | Win32 消息、D3D 设备、窗口几何、设置读写 | `D3D11App.{h,cpp}` |
 | ImGui、DPI、主题、IME、纹理池 | `UiHost.{h,cpp}` |
 | 格式嗅探、解码、EXIF、缓存 | `FormatSniffer`、`ImageDatabase`、`ImageAssetCache.h` |
-| 画布、重采样、SVG、ICC | `CanvasRenderer`、`ImageResampler`、`VectorImage`、`SVGPreprocessor`、`ColorManager` |
+| 画布、重采样、SVG、ICC | `GpuCanvasRenderer`、`CanvasRenderer`、`ImageResampler`、`VectorImage`、`SVGPreprocessor`、`ColorManager` |
 | 鸟瞰、预览带、缩略图缓存 | `NavigationOverlay`、`ThumbnailService` |
 | 媒体链路 | `VideoPlayerApp`、`VideoPlayback`、`MediaPlayer`、`MediaDecoder`、`AudioOutput`、`AudioSpectrumAnalyzer` |
 | 打印、编辑、批处理 | `PrintWindow`、`EditorWindow`、`BatchWindow`、`BatchProcessor`、`ImageAdjust`、`ImageAnnotator` |
@@ -41,6 +43,7 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 
 - 首图在 `OnWindowCreated()` 中提前派发，让后台解码与 D3D 初始化重叠；`initOpenFile()` 用 `startupFilePrepared_` 跳过重复扫描。重扫会 `imgDB.clear()`，使在途加载失效。
 - UI 线程负责窗口状态和 GPU 上传/释放，后台工作只交付数据；不要在绘制、命中测试或尺寸预览里同步解码大图。
+- 视频解码可交付同设备 GPU 帧引用，帧队列有背压，引用必须覆盖呈现使用期；共用 D3D11 immediate context 开启多线程保护。关闭时先回收解码线程、清帧引用，再销毁渲染器和设备，不能复用跨窗口裸纹理。
 - `ImageDatabase` 析构须在派生类成员销毁前停止缓存预读线程。停止标记在 `preload_mutex` 内设置，再 notify / join，避免检查 predicate 与入睡之间漏通知。
 - 批处理和尺寸预览使用可回收的 `jthread`，查看器析构先 `BatchWindow::shutdown()`。TLS 中的 `ImageDatabase(false)` 不启动预读线程，避免在 Windows loader lock 下析构时 join 子线程而死锁。
 - 同进程换窗口前必须真正销毁旧 HWND：单独投递 `WM_DESTROY` 不会销毁窗口。`OnDestroy()` 防重入，并在窗口仍存活时先 `UiHost::shutdown()`，再 `DestroyWindow()`；否则后续消息可能调用已析构对象。

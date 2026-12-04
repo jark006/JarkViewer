@@ -174,6 +174,7 @@
     <ClCompile Include="src\CanvasRenderer.cpp" />
     <ClCompile Include="src\ColorManager.cpp" />
     <ClCompile Include="src\FormatSniffer.cpp" />
+    <ClCompile Include="src\GpuCanvasRenderer.cpp" />
     <ClCompile Include="src\ImageAdjust.cpp" />
     <ClCompile Include="src\ImageAnnotator.cpp" />
     <ClCompile Include="src\ImageDatabase.cpp" />
@@ -219,6 +220,7 @@
     <ClInclude Include="include\CanvasRenderer.h" />
     <ClInclude Include="include\ColorManager.h" />
     <ClInclude Include="include\FormatSniffer.h" />
+    <ClInclude Include="include\GpuCanvasRenderer.h" />
     <ClInclude Include="include\ImageAdjust.h" />
     <ClInclude Include="include\ImageAnnotator.h" />
     <ClInclude Include="include\ImageDatabase.h" />
@@ -230,6 +232,7 @@
     <ClInclude Include="include\videoDecoder.h" />
     <ClInclude Include="include\AudioOutput.h" />
     <ClInclude Include="include\AudioSpectrumAnalyzer.h" />
+    <ClInclude Include="include\GpuVideoFrame.h" />
     <ClInclude Include="include\MediaDecoder.h" />
     <ClInclude Include="include\MediaPlayer.h" />
     <ClInclude Include="include\VideoPlayback.h" />

@@ -34,6 +34,8 @@
 #include <string>
 #include <windows.h>
 #include <dbghelp.h>
+#include <d3d10.h>
+#include <wrl/client.h>
 
 #pragma comment(lib, "dbghelp.lib")
 
@@ -1310,6 +1312,9 @@ namespace {
             return std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - begin).count();
         };
+        Microsoft::WRL::ComPtr<ID3D11Device> fallbackDevice;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> fallbackContext;
+        bool fallbackDeviceAttempted = false;
 
         for (const auto& path : targets) {
             report += std::format("---- {} ----\n", utf8(std::filesystem::path(path).filename().wstring()));
@@ -1710,6 +1715,189 @@ namespace {
 
             player->stop();
 
+            // GPU 呈现拒绝某格式/驱动时，窗口调用同一个 fallbackToSoftware。
+            // 直接触发状态机即可重跑，不需要生产故障变量或真正损坏显卡驱动。
+            // CPU 接口也走一次，以便没有硬解设备的机器仍验证重开/音频/seek 语义。
+            for (const bool gpuSession : { false, true }) {
+                if (gpuSession && !fallbackDeviceAttempted) {
+                    fallbackDeviceAttempted = true;
+                    const D3D_FEATURE_LEVEL levels[] = {
+                        D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0
+                    };
+                    D3D_FEATURE_LEVEL featureLevel{};
+                    const HRESULT created = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                        D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
+                        &fallbackDevice, &featureLevel, &fallbackContext);
+                    Microsoft::WRL::ComPtr<ID3D10Multithread> multithread;
+                    const HRESULT protectedContext = SUCCEEDED(created) ? fallbackContext.As(&multithread) : created;
+                    if (SUCCEEDED(protectedContext)) {
+                        multithread->SetMultithreadProtected(TRUE);
+                    }
+                    else {
+                        fallbackContext.Reset();
+                        fallbackDevice.Reset();
+                        report += std::format("GPU 回退设备不可用 hr=0x{:08X}\n", static_cast<uint32_t>(protectedContext));
+                    }
+                }
+                if (gpuSession && !fallbackDevice) {
+                    report += "跳过 GPU 回退：没有可用且支持多线程保护的 D3D11 渲染设备\n";
+                    ++skipped;
+                    continue;
+                }
+
+                for (int scenario = 0; scenario < 5; ++scenario) {
+                    const bool dragging = scenario == 2 || scenario == 4;
+                    const char* const state = scenario == 0 ? "暂停" : scenario == 1 ? "播放" :
+                        scenario == 2 ? "拖动" : scenario == 3 ? "起点播放" : "拖动到起点";
+                    const std::string label = std::format("{}回退/{}", gpuSession ? "GPU" : "CPU接口", state);
+                    VideoPlayback fallback;
+                    fallback.adjustVolume(-VideoPlayback::kDefaultVolumePercent);
+                    if (!fallback.open(path, gpuSession ? fallbackDevice.Get() : nullptr, false, true)) {
+                        check(false, label + "：会话打开成功");
+                        continue;
+                    }
+
+                    VideoFrame delivered;
+                    const auto waitForFrame = [&](int timeoutMs, bool keepPausedUntilFrame = false, int64_t targetMs = 0) {
+                        delivered = {};
+                        const auto begin = std::chrono::steady_clock::now();
+                        bool resumedBeforeFrame = false;
+                        bool clockPassedTarget = false;
+                        while (elapsedMsSince(begin) < timeoutMs) {
+                            if (fallback.takeFrame(delivered)) {
+                                if (keepPausedUntilFrame)
+                                    check(!resumedBeforeFrame && !clockPassedTarget,
+                                        label + "：首个落点帧交付前保持暂停且时钟未越过目标");
+                                return true;
+                            }
+                            if (keepPausedUntilFrame) {
+                                resumedBeforeFrame |= fallback.isPlaying();
+                                clockPassedTarget |= fallback.positionMs() > targetMs + 20;
+                            }
+                            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                        }
+                        return false;
+                    };
+                    const auto pumpFallback = [&](int milliseconds) {
+                        const auto begin = std::chrono::steady_clock::now();
+                        while (elapsedMsSince(begin) < milliseconds) {
+                            VideoFrame frame;
+                            if (fallback.takeFrame(frame))
+                                delivered = std::move(frame);
+                            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                        }
+                    };
+                    pumpFallback(100); // 给音频线程时间填队列，不能由 submit 偷偷起播
+                    check(fallback.isPaused() && fallback.positionMs() <= 20,
+                        label + "：暂停启动在首批音频提交后仍冻结时钟");
+
+                    // 普通用例用非零落点识别错误回到开头；另两项专测 0ms 的等待边界。
+                    const int64_t initialTarget = scenario == 3 ? 0 : (std::min)(int64_t{ 1000 }, duration / 3);
+                    fallback.pause();
+                    fallback.seekTo(initialTarget);
+                    if (!waitForFrame(15000)) {
+                        check(false, label + "：初始定位交付帧");
+                        continue;
+                    }
+                    if (gpuSession && !delivered.gpu) {
+                        report += "跳过 GPU 回退：此片源/设置/驱动实际交付 CPU 帧，没有命中 GPU 路径\n";
+                        ++skipped;
+                        break;
+                    }
+                    check(abs64(fallback.framePtsMs() - initialTarget) <= 4 * frameMs + 20,
+                        label + "：回退前已定位到目标附近");
+                    if (gpuSession) {
+                        Microsoft::WRL::ComPtr<ID3D11Device> frameDevice;
+                        delivered.gpu.texture->GetDevice(&frameDevice);
+                        check(frameDevice.Get() == fallbackDevice.Get(), label + "：硬解帧使用传入渲染设备");
+                    }
+
+                    if (scenario != 0) {
+                        fallback.resume();
+                        if (scenario == 1)
+                            pumpFallback(80);
+                        else if (dragging) {
+                            fallback.beginScrub(scenario == 4 ? 0 : initialTarget);
+                            check(waitForFrame(15000), label + "：交付拖动预览帧");
+                            if (scenario == 4) {
+                                // 先在原 GPU/CPU 会话里松手到 0，再在回退后重跑。
+                                // 两次都观察首帧前的真实暂停/时钟，避免只测目标数值。
+                                fallback.endScrub(0);
+                                const bool landedAtStart = waitForFrame(15000, true, 0);
+                                check(landedAtStart && fallback.framePtsMs() >= 0 &&
+                                    fallback.framePtsMs() <= frameMs + 20,
+                                    label + "：原会话松手后首帧落在起点");
+                                check(landedAtStart && (gpuSession ? static_cast<bool>(delivered.gpu) :
+                                    !delivered.image.empty()) && fallback.isPlaying(),
+                                    label + "：原会话交付正确类型的起点帧后恢复播放");
+                                fallback.beginScrub(0);
+                                check(waitForFrame(15000), label + "：再次进入起点拖动预览");
+                            }
+                        }
+                    }
+                    const int64_t beforeFallback = dragging
+                        ? fallback.scrubTargetMs() : fallback.positionMs();
+                    const bool hadAudio = fallback.hasAudio();
+                    const GpuVideoFrame retainedGpu = delivered.gpu;
+                    const bool reopened = fallback.fallbackToSoftware();
+                    check(reopened, label + "：重开软件解码成功");
+                    if (!reopened)
+                        continue;
+                    check(fallback.hasAudio() == hadAudio && fallback.volumePercent() == 0,
+                        label + "：保留音频轨及静音音量");
+
+                    const bool gotSoftware = waitForFrame(15000, true, beforeFallback);
+                    check(gotSoftware && !delivered.image.empty() && !delivered.gpu,
+                        label + "：回退后的首帧来自软件 CPU 输出");
+                    check(gotSoftware && abs64(fallback.framePtsMs() - beforeFallback) <= 4 * frameMs + 20,
+                        std::format("{}：首帧 {}ms 保持原位置 {}ms 附近", label,
+                            fallback.framePtsMs(), beforeFallback));
+                    if (scenario == 3 || scenario == 4)
+                        check(gotSoftware && fallback.framePtsMs() >= 0 && fallback.framePtsMs() <= frameMs + 20,
+                            label + "：回退后的首个软件帧落在起点");
+                    if (retainedGpu) {
+                        D3D11_TEXTURE2D_DESC retainedDesc{};
+                        retainedGpu.texture->GetDesc(&retainedDesc);
+                        check(retainedDesc.Width >= static_cast<UINT>(retainedGpu.width) &&
+                            retainedDesc.Height >= static_cast<UINT>(retainedGpu.height),
+                            label + "：关闭硬解器后旧帧引用仍有效");
+                        check(gotSoftware && delivered.image.size() == retainedGpu.displaySize(),
+                            label + "：软件回退保留原生分辨率及旋转尺寸");
+                    }
+
+                    if (scenario == 0 || dragging) {
+                        check(fallback.isPaused() && fallback.isScrubbing() == dragging,
+                            label + "：保留暂停/拖动状态");
+                        const int64_t frozenPosition = fallback.positionMs();
+                        pumpFallback(100);
+                        check(abs64(fallback.positionMs() - frozenPosition) <= 20,
+                            label + "：回退后的暂停时钟不前进");
+                    }
+                    if (dragging) {
+                        check(abs64(fallback.scrubTargetMs() - beforeFallback) <= frameMs,
+                            label + "：保留拖动目标");
+                        fallback.endScrub(beforeFallback);
+                        const bool landed = waitForFrame(15000, true, beforeFallback);
+                        check(landed, label + "：松手后交付软件精确落点帧");
+                        if (scenario == 4)
+                            check(landed && !delivered.image.empty() && !delivered.gpu &&
+                                fallback.framePtsMs() >= 0 && fallback.framePtsMs() <= frameMs + 20,
+                                label + "：软件会话松手后首帧落在起点");
+                        check(!fallback.isScrubbing(), label + "：松手退出拖动状态");
+                    }
+                    if (scenario != 0) {
+                        const int64_t landedPosition = fallback.positionMs();
+                        pumpFallback(200);
+                        check(fallback.isPlaying() || (fallback.atEnd() &&
+                            fallback.positionMs() >= duration - 2 * frameMs), label + "：落点完成后恢复播放意图");
+                        check(fallback.positionMs() > landedPosition,
+                            label + "：回退/松手后音频或系统主时钟继续前进");
+                    }
+                    check(!fallback.waitingForFrame(), label + "：软件落点状态已收尾");
+                    fallback.close();
+                }
+            }
+
             // 9) 拖动进度条：走界面上真正用的那份状态机（VideoPlayback）。
             //    拖动中只出关键帧预览（一帧、时钟停在把手位置、画面不许"追赶"），
             //    松手精确落位之后才恢复播放——这三条只在界面上靠眼睛看会很含糊
@@ -1959,13 +2147,13 @@ namespace {
 
                 const cv::Rect overlap = referenceBounds & renderedBounds;
                 const double diff = meanDiff(reference, rendered, overlap);
-                // 平滑重采样与最近邻本就不同（这正是目的），但同一朝向/同一位置时平均差很小；
-                // 镜像或转错方向会差到几十
+                // 普通 CPU 绘制与块绘制采用同一缩小质量策略；同一朝向/位置必须一致，
+                // 镜像或转错方向会差到几十。
                 check(diff < 12.0, std::format("{}：与逐帧路径逐像素接近（平均差 {:.2f}）", tag, diff));
             }
         }
 
-        // 缩小 0.5x：面积平均必须比逐帧路径的 2×2 近似更平（细密棋盘不再出现摩尔纹）
+        // 两条缩小路径都必须滤除细密棋盘，不再把旧逐帧路径的混叠当作比较基准。
         {
             cv::Mat checker(200, 320, CV_8UC3);
             for (int y = 0; y < checker.rows; ++y)
@@ -1973,40 +2161,69 @@ namespace {
                     checker.at<cv::Vec3b>(y, x) = cv::Vec3b(((x + y) & 1) ? 235 : 20,
                         ((x + y) & 1) ? 235 : 20, ((x + y) & 1) ? 235 : 20);
 
+            const bool savedSmoothingDisabled = GlobalVar::settingParameter.disableZoomSmoothing;
+            for (const double scale : { 0.5, 0.137 }) {
+                for (const bool smoothingDisabled : { false, true }) {
+                    GlobalVar::settingParameter.disableZoomSmoothing = smoothingDisabled;
+                    jark::ViewState view;
+                    view.imageWidth = checker.cols;
+                    view.imageHeight = checker.rows;
+                    view.zoomBase = 1 << 16;
+                    view.zoom = static_cast<int64_t>(std::llround(view.zoomBase * scale));
+                    view.border = false;
+                    const std::string tag = std::format("1×1 棋盘 {:.3f}x 平滑={}：", scale, !smoothingDisabled);
+
+                    cv::Mat reference(canvasSize, CV_8UC4);
+                    jark::drawImageToCanvas(checker, reference, view);
+                    const auto block = jark::resampleVisibleRegion(checker, view, canvasSize);
+                    check(block.valid, tag + "重采样块生成");
+                    if (!block.valid)
+                        continue;
+
+                    jark::ViewState blockView = view;
+                    blockView.sourcePreRotated = true;
+                    blockView.sourceLeft = block.left;
+                    blockView.sourceTop = block.top;
+                    blockView.sourceWidth = block.width;
+                    blockView.sourceHeight = block.height;
+                    cv::Mat rendered(canvasSize, CV_8UC4);
+                    jark::drawImageToCanvas(block.image, rendered, blockView);
+
+                    const cv::Rect area = imageBounds(reference) & imageBounds(rendered);
+                    check(area.area() > 0, tag + "图像区域非空");
+                    if (area.empty())
+                        continue;
+                    cv::Scalar mean, stddev, renderedMean, renderedStddev;
+                    cv::meanStdDev(cv::Mat(reference, area), mean, stddev);
+                    cv::meanStdDev(cv::Mat(rendered, area), renderedMean, renderedStddev);
+                    check(stddev[0] < 3.0 && renderedStddev[0] < 3.0,
+                        std::format("{}两条路径均抑制混叠（标准差 {:.2f} / {:.2f}）", tag, stddev[0], renderedStddev[0]));
+                    check(std::abs(mean[0] - 128.0) <= 1.0 && std::abs(renderedMean[0] - 128.0) <= 1.0,
+                        std::format("{}平均亮度接近128（{:.2f} / {:.2f}）", tag, mean[0], renderedMean[0]));
+                }
+            }
+            GlobalVar::settingParameter.disableZoomSmoothing = savedSmoothingDisabled;
+        }
+
+        // 透明像素的隐藏绿色不得参与颜色平均：红/透明相间缩半后应为半透明纯红。
+        {
+            cv::Mat source(16, 16, CV_8UC4);
+            for (int y = 0; y < source.rows; ++y)
+                for (int x = 0; x < source.cols; ++x)
+                    source.at<cv::Vec4b>(y, x) = x & 1 ? cv::Vec4b(0, 255, 0, 0) : cv::Vec4b(0, 0, 255, 255);
             jark::ViewState view;
-            view.imageWidth = checker.cols;
-            view.imageHeight = checker.rows;
+            view.imageWidth = source.cols;
+            view.imageHeight = source.rows;
             view.zoomBase = 1 << 16;
             view.zoom = view.zoomBase / 2;
-
-            cv::Mat reference(canvasSize, CV_8UC4);
-            jark::drawImageToCanvas(checker, reference, view);
-
-            const auto block = jark::resampleVisibleRegion(checker, view, canvasSize);
-            check(block.valid, "1×1 棋盘 0.5x：重采样块生成");
-
+            const auto block = jark::resampleVisibleRegion(source, view, canvasSize);
+            check(block.valid, "透明边缘：缩小重采样块生成");
             if (block.valid) {
-                jark::ViewState blockView = view;
-                blockView.sourcePreRotated = true;
-                blockView.sourceLeft = block.left;
-                blockView.sourceTop = block.top;
-                blockView.sourceWidth = block.width;
-                blockView.sourceHeight = block.height;
-                cv::Mat rendered(canvasSize, CV_8UC4);
-                jark::drawImageToCanvas(block.image, rendered, blockView);
-
-                const cv::Rect area = imageBounds(reference) & imageBounds(rendered);
-                cv::Scalar mean, stddev;
-                cv::meanStdDev(cv::Mat(reference, area), mean, stddev);
-                cv::Scalar renderedMean, renderedStddev;
-                cv::meanStdDev(cv::Mat(rendered, area), renderedMean, renderedStddev);
-                check(renderedStddev[0] < stddev[0] * 0.6,
-                    std::format("1×1 棋盘 0.5x：面积平均后更平（标准差 {:.1f} -> {:.1f}）",
-                        stddev[0], renderedStddev[0]));
-                check(std::abs(renderedMean[0] - mean[0]) < 25.0,
-                    std::format("1×1 棋盘 0.5x：平均亮度不变（{:.1f} -> {:.1f}）",
-                        mean[0], renderedMean[0]));
+                const cv::Mat expected(block.image.size(), CV_8UC4, cv::Scalar(0, 0, 255, 128));
+                check(cv::norm(block.image, expected, cv::NORM_INF) <= 1.0,
+                    "透明边缘：隐藏绿色不污染半透明纯红");
             }
+            check(source.at<cv::Vec4b>(0, 1) == cv::Vec4b(0, 255, 0, 0), "透明边缘：过滤不修改源图");
         }
 
         // 1:1 时不做重采样（最近邻就是精确值）

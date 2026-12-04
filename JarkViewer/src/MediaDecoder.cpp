@@ -12,6 +12,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -19,6 +21,7 @@ extern "C" {
 #include <libavutil/display.h>
 #include <libavutil/error.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/mem.h>
 #include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
@@ -34,7 +37,7 @@ namespace {
 
     // 视频硬件解码只用 D3D11VA：Win10/11 的标准接口，NVIDIA/AMD/Intel 通用，静态库里
     // h264/hevc/av1/vp9/mpeg2/vc1/wmv3 都有对应的硬解器；DXVA2/NVDEC/QSV/AMF 各有各的坑，
-    // 且对本工程（解码后还要回读成 cv::Mat）没有额外收益，不做多后端优先级链。
+    // GPU 播放与 CPU 提帧共用此后端，避免维护多套设备和回退策略。
     constexpr AVHWDeviceType kHwDeviceType = AV_HWDEVICE_TYPE_D3D11VA;
 
     void initFfmpegOnce() {
@@ -146,6 +149,38 @@ namespace {
         // 分发的是引用：调用方各持自己的一份、析构时各自 unref；
         // 共享器里那一份故意不释放，随进程退出一起回收（少一处静态析构顺序的坑）
         return av_buffer_ref(shared);
+    }
+
+    AVBufferRef* createRenderHwDevice(ID3D11Device* device) {
+        Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+        Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter1;
+        DXGI_ADAPTER_DESC1 description{};
+        if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) &&
+            SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter.As(&adapter1)) &&
+            SUCCEEDED(adapter1->GetDesc1(&description)) &&
+            (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            // WARP 有 D3D11 接口但没有视频硬解能力；不能悄悄借用本机另一块显卡。
+            JARK_LOG("D3D11VA 跳过：WARP/software adapter，仅使用 CPU 视频解码");
+            return nullptr;
+        }
+        AVBufferRef* reference = av_hwdevice_ctx_alloc(kHwDeviceType);
+        if (!reference)
+            return nullptr;
+        auto* context = reinterpret_cast<AVHWDeviceContext*>(reference->data);
+        auto* d3d = static_cast<AVD3D11VADeviceContext*>(context->hwctx);
+        // FFmpeg 释放 context 时会 Release；窗口设备与帧池各持独立引用。
+        device->AddRef();
+        d3d->device = device;
+        const int result = av_hwdevice_ctx_init(reference);
+        if (result < 0) {
+            JARK_LOG("渲染设备初始化 D3D11VA 失败，回退软件解码: {}", ffmpegError(result));
+            av_buffer_unref(&reference);
+            return nullptr;
+        }
+        // FFmpeg 自动建立 recursive mutex 保护视频上下文；窗口创建设备时同时开启
+        // ID3D10Multithread，保护 UI 与解码线程共用的 immediate context。
+        return reference;
     }
 
     // 设置页的「视频硬件解码」是取反存储的：旧设置文件里这一字节是 0，默认就是优先硬解
@@ -274,6 +309,10 @@ struct MediaDecoder::Impl {
     bool hardwareFallback = false;                   // 试过硬解但运行期回退到了软解
     int64_t decodedVideoFrames = 0;                  // 收到过的视频帧数（含被丢掉的，用于判断"一帧都没有"）
     bool deliveredVideoFrame = false;                // 已对外交出过视频帧：之后不许再回退重来
+    bool gpuOutput = false;
+    int64_t gpuDeliveredFrames = 0;
+    int64_t cpuDeliveredFrames = 0;
+    int64_t hardwareReadbackFrames = 0;
 
     FramePtr decodeFrame{ av_frame_alloc() };
     FramePtr cpuFrame{ av_frame_alloc() };           // 硬解帧回读到内存后的落脚处
@@ -287,6 +326,7 @@ struct MediaDecoder::Impl {
     int swsDstHeight = 0;
     int swsSrcFormat = -1;
     bool swsSrcFullRange = false;   // 源是全范围（J 格式）：要在 sws 上下文上手工声明
+    int swsSrcColorSpace = -1;
 
     std::unique_ptr<SwrContext, SwrContextDeleter> swrContext;
     int swrInputRate = 0;
@@ -313,7 +353,12 @@ struct MediaDecoder::Impl {
 
 MediaDecoder::MediaDecoder() : impl_(std::make_unique<Impl>()) {}
 
-MediaDecoder::~MediaDecoder() = default;
+MediaDecoder::~MediaDecoder() {
+    if (impl_->videoStreamIndex >= 0)
+        JARK_LOG("media video path: gpu_frames={} cpu_frames={} hw_readbacks={} backend={}",
+            impl_->gpuDeliveredFrames, impl_->cpuDeliveredFrames, impl_->hardwareReadbackFrames,
+            impl_->hardwareDecoding ? "d3d11va" : "software");
+}
 
 // avcodec 的 get_format 回调。挑硬解格式；挑不中就在这个上下文里继续软解
 // （挑不中的两种情况：解码器判断这一档内容不支持硬解，比如 H.264 4:4:4；或者硬解格式
@@ -354,10 +399,18 @@ CodecContextPtr MediaDecoder::Impl::openStream(int streamIndex, bool enableHardw
         return nullptr;
 
     AVStream* stream = formatContext->streams[streamIndex];
-    const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
-    if (!codec) {
+    const AVCodec* softwareCodec = avcodec_find_decoder(stream->codecpar->codec_id);
+    if (!softwareCodec) {
         JARK_LOG("no decoder for codec id {}", static_cast<int>(stream->codecpar->codec_id));
         return nullptr;
+    }
+    const AVCodec* codec = softwareCodec;
+    // FFmpeg 默认 AV1 可能优先 libdav1d（没有 D3D11VA）。原生 av1 解码器
+    // 能走硬解，但未必能软解，因此失败后仍使用默认软件解码器。
+    if (enableHardware && stream->codecpar->codec_id == AV_CODEC_ID_AV1) {
+        const AVCodec* nativeAv1 = avcodec_find_decoder_by_name("av1");
+        if (nativeAv1 && findD3D11VAConfig(nativeAv1))
+            codec = nativeAv1;
     }
 
     const auto fillParameters = [&](AVCodecContext* context) {
@@ -392,6 +445,10 @@ CodecContextPtr MediaDecoder::Impl::openStream(int streamIndex, bool enableHardw
             // 还会引入"每线程多一帧"的解码延迟——和精确 seek 落点、拖动预览只交一帧的语义直接打架。
             // 硬解本来就是 GPU 内部流水，单线程喂它不会掉吞吐
             context->thread_count = 1;
+            // GPU 队列会保留六帧，再加当前画面和 UI 交接中的一帧。旧 CPU 路径
+            // 立即 unref，不需要这部分；没有额外 surface 时大 DPB 片源会耗尽帧池。
+            if (gpuOutput)
+                context->extra_hw_frames = 8;
             const int opened = avcodec_open2(context.get(), codec, nullptr);
             if (opened >= 0)
                 return context;
@@ -403,8 +460,8 @@ CodecContextPtr MediaDecoder::Impl::openStream(int streamIndex, bool enableHardw
         hwPixelFormat = AV_PIX_FMT_NONE;   // 别让后面那一趟还惦记着硬解格式
     }
 
-    // 2) 软件解码（原本这条路，一行没改）
-    CodecContextPtr context(avcodec_alloc_context3(codec));
+    // 2) 软件解码：原生硬解专用 codec 失败后必须恢复默认的软件实现。
+    CodecContextPtr context(avcodec_alloc_context3(softwareCodec));
     if (!context)
         return nullptr;
 
@@ -412,10 +469,10 @@ CodecContextPtr MediaDecoder::Impl::openStream(int streamIndex, bool enableHardw
         return nullptr;
 
     context->thread_count = 8;
-    if (const int opened = avcodec_open2(context.get(), codec, nullptr); opened < 0) {
+    if (const int opened = avcodec_open2(context.get(), softwareCodec, nullptr); opened < 0) {
         // 别在这里静默失败：帧线程上下文初始化出错时 avcodec_open2 会返回错误，
         // 少了这行日志就只能看到"没有可用的解码器"，看不出原因
-        JARK_LOG("avcodec_open2({}) failed: {}", codec->name, ffmpegError(opened));
+        JARK_LOG("avcodec_open2({}) failed: {}", softwareCodec->name, ffmpegError(opened));
         return nullptr;
     }
 
@@ -468,7 +525,7 @@ bool MediaDecoder::fallbackToSoftwareDecode() {
 }
 
 std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, StreamFilter filter,
-    VideoDecodeMode videoDecode) {
+    VideoDecodeMode videoDecode, ID3D11Device* outputDevice) {
     if (data.empty() || data.size() > static_cast<size_t>((std::numeric_limits<int64_t>::max)()))
         return nullptr;
 
@@ -476,6 +533,7 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
 
     auto decoder = std::unique_ptr<MediaDecoder>(new MediaDecoder());
     auto& impl = *decoder->impl_;
+    impl.gpuOutput = outputDevice != nullptr;
 
     impl.bufferContext = BufferContext{ data.data(), data.size(), 0 };
 
@@ -524,7 +582,7 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
     // 视频这一路按需取一份共享的硬解设备（音频没有 D3D11VA 这一档，永远软解；
     // 纯音频文件连设备都不该去要——那是几十 MB 驱动内存加一次初始化，白花的）
     if (impl.videoStreamIndex >= 0 && hardwareDecodeAllowed(videoDecode))
-        impl.hwDevice.reset(acquireSharedHwDevice());
+        impl.hwDevice.reset(outputDevice ? createRenderHwDevice(outputDevice) : acquireSharedHwDevice());
 
     impl.videoCodec = impl.openStream(impl.videoStreamIndex, impl.hwDevice != nullptr);
     impl.audioCodec = impl.openStream(impl.audioStreamIndex, false);
@@ -622,9 +680,46 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                 // 这一路实际喂给 sws 的像素格式是不是全范围（J 格式）。硬解回读出来的是
                 // NV12/P010，范围内涵在回读时丢了，只能问 avctx->sw_pix_fmt——那是"软解会用"
                 // 的那个格式，也正是 sws 判断范围的依据，两条路的范围解释由此保持一致
-                const bool sourceFullRange = isFullRangeFormat(frame->hw_frames_ctx
+                const AVColorRange sourceRange = frame->color_range != AVCOL_RANGE_UNSPECIFIED
+                    ? frame->color_range : impl.videoCodec->color_range;
+                const bool sourceFullRange = sourceRange == AVCOL_RANGE_JPEG ||
+                    (sourceRange == AVCOL_RANGE_UNSPECIFIED && isFullRangeFormat(frame->hw_frames_ctx
                     ? impl.videoCodec->sw_pix_fmt
-                    : static_cast<AVPixelFormat>(frame->format));
+                    : static_cast<AVPixelFormat>(frame->format)));
+
+                const AVColorSpace sourceColorSpace = frame->colorspace != AVCOL_SPC_UNSPECIFIED
+                    ? frame->colorspace : impl.videoCodec->colorspace;
+
+                if (impl.gpuOutput && frame->hw_frames_ctx && frame->format == AV_PIX_FMT_D3D11) {
+                    AVFrame* retained = av_frame_clone(frame);
+                    if (!retained) {
+                        JARK_LOG("无法保留 GPU 视频帧引用");
+                        dropFrame();
+                        continue;
+                    }
+                    chunk = Chunk{};
+                    chunk.type = Chunk::Type::Video;
+                    chunk.ptsMs = framePtsMs;
+                    auto& gpu = chunk.gpuVideo;
+                    gpu.owner = std::shared_ptr<void>(retained, [](void* pointer) {
+                        AVFrame* ownedFrame = static_cast<AVFrame*>(pointer);
+                        av_frame_free(&ownedFrame);
+                    });
+                    gpu.texture = reinterpret_cast<ID3D11Texture2D*>(retained->data[0]);
+                    gpu.arraySlice = static_cast<UINT>(reinterpret_cast<intptr_t>(retained->data[1]));
+                    gpu.width = retained->width;
+                    gpu.height = retained->height;
+                    gpu.rotationDegrees = info_.rotationDegrees;
+                    gpu.fullRange = sourceFullRange;
+                    gpu.colorSpace = static_cast<int>(sourceColorSpace);
+                    impl.hardwareDecoding = true;
+                    if (++impl.gpuDeliveredFrames == 1)
+                        JARK_LOG("media render: GPU direct d3d11va {}x{} rotation={} range={} matrix={}",
+                            gpu.width, gpu.height, gpu.rotationDegrees, gpu.fullRange, gpu.colorSpace);
+                    dropFrame();
+                    impl.deliveredVideoFrame = true;
+                    return true;
+                }
 
                 // 硬解帧先回读到内存（NV12/P010），之后的缩放、旋转、clone 与软解那条路完全一致。
                 // 回读排在丢帧判定之后：精确 seek 要从关键帧向前解上百帧，那些帧不值得白花一次拷贝
@@ -640,6 +735,7 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                         continue;
                     }
                     impl.hardwareDecoding = true;
+                    ++impl.hardwareReadbackFrames;
                     frame = impl.cpuFrame.get();
                 }
 
@@ -653,7 +749,7 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                 int dstWidth = srcWidth;
                 int dstHeight = srcHeight;
                 const int longEdge = (std::max)(srcWidth, srcHeight);
-                if (longEdge > kMaxVideoEdge) {
+                if (!impl.gpuOutput && longEdge > kMaxVideoEdge) {
                     const double scale = static_cast<double>(kMaxVideoEdge) / longEdge;
                     dstWidth = (std::max)(1, static_cast<int>(std::lround(srcWidth * scale)));
                     dstHeight = (std::max)(1, static_cast<int>(std::lround(srcHeight * scale)));
@@ -662,23 +758,27 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                 const bool needNewContext = !impl.swsContext ||
                     impl.swsSrcWidth != srcWidth || impl.swsSrcHeight != srcHeight ||
                     impl.swsDstWidth != dstWidth || impl.swsDstHeight != dstHeight ||
-                    impl.swsSrcFormat != frame->format || impl.swsSrcFullRange != sourceFullRange;
+                    impl.swsSrcFormat != frame->format || impl.swsSrcFullRange != sourceFullRange ||
+                    impl.swsSrcColorSpace != static_cast<int>(sourceColorSpace);
 
                 if (needNewContext) {
                     impl.swsContext.reset(sws_getContext(srcWidth, srcHeight,
                         static_cast<AVPixelFormat>(frame->format), dstWidth, dstHeight, AV_PIX_FMT_BGR24,
                         SWS_BILINEAR, nullptr, nullptr, nullptr));
 
-                    // 全范围片源要手工声明：sws_getContext 是按"有限范围"起头的，
-                    // 只有输入格式本身是 J 格式（软解那条路）它才自己认得出来。
-                    // 这里只改 srcRange 一项，其余（系数表/目标范围/亮度对比度饱和度）原样保留
-                    if (impl.swsContext && sourceFullRange) {
+                    // GPU 与 CPU 输出都使用片源的 range/matrix。未声明 matrix 的旧片源
+                    // 保留 sws 默认值；硬解回读不会替我们传递这两项语义。
+                    if (impl.swsContext) {
                         int* inverseTable = nullptr;
                         int* table = nullptr;
                         int srcRange = 0, dstRange = 0, brightness = 0, contrast = 0, saturation = 0;
                         if (sws_getColorspaceDetails(impl.swsContext.get(), &inverseTable, &srcRange,
                                 &table, &dstRange, &brightness, &contrast, &saturation) >= 0) {
-                            sws_setColorspaceDetails(impl.swsContext.get(), inverseTable, 1,
+                            if (sourceColorSpace == AVCOL_SPC_BT709 || sourceColorSpace == AVCOL_SPC_FCC ||
+                                sourceColorSpace == AVCOL_SPC_BT470BG || sourceColorSpace == AVCOL_SPC_SMPTE170M ||
+                                sourceColorSpace == AVCOL_SPC_SMPTE240M || sourceColorSpace == AVCOL_SPC_BT2020_NCL)
+                                inverseTable = const_cast<int*>(sws_getCoefficients(static_cast<int>(sourceColorSpace)));
+                            sws_setColorspaceDetails(impl.swsContext.get(), inverseTable, sourceFullRange ? 1 : 0,
                                 table, dstRange, brightness, contrast, saturation);
                         }
                     }
@@ -695,6 +795,7 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                     impl.swsDstHeight = dstHeight;
                     impl.swsSrcFormat = frame->format;
                     impl.swsSrcFullRange = sourceFullRange;
+                    impl.swsSrcColorSpace = static_cast<int>(sourceColorSpace);
                 }
 
                 if (impl.swsContext && impl.videoBuffer &&
@@ -708,6 +809,10 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                         chunk.video = cv::Mat(dstHeight, dstWidth, CV_8UC3, impl.rgbFrame->data[0],
                             impl.rgbFrame->linesize[0]).clone();
                         chunk.ptsMs = framePtsMs;
+                        if (++impl.cpuDeliveredFrames == 1)
+                            JARK_LOG("media render: CPU {} {}x{} -> {}x{}",
+                                impl.hardwareDecoding ? "d3d11va-readback" : "software",
+                                srcWidth, srcHeight, dstWidth, dstHeight);
 
                         if (info_.rotationDegrees == 90)
                             cv::rotate(chunk.video, chunk.video, cv::ROTATE_90_CLOCKWISE);

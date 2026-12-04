@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <opencv2/opencv.hpp>
+#include "GpuVideoFrame.h"
 
 namespace jark {
 
@@ -35,9 +36,7 @@ struct MediaInfo {
     int64_t bitRate = 0;         // 容器总码率（bit/s，0 = 未知）
     int64_t audioBitRate = 0;    // 音轨码率（bit/s，0 = 未知）
 
-    // 交给播放端的帧是**按 rotationDegrees 旋转过**的（见 MediaDecoder 里对 Chunk::video
-    // 的 cv::rotate），所以"播放端看到的尺寸"要跟着换：手机竖拍视频的编码尺寸是横的，
-    // 拿 width/height 当显示尺寸就会把竖帧塞进横框里拉伸（实况照片播放时尤其明显）。
+    // CPU 帧已旋转，GPU 帧携带旋转元数据；播放端的显示尺寸均需换轴。
     int displayWidth() const { return rotationDegrees % 180 != 0 ? height : width; }
     int displayHeight() const { return rotationDegrees % 180 != 0 ? width : height; }
 };
@@ -53,15 +52,17 @@ public:
 
     // 视频解码方式。Auto（默认）优先硬件加速（D3D11VA）：本机设备可用、且这一路的编码器
     // 声明了 D3D11VA 时才挂硬解，其它情况（vp8/mpeg4 这类没有硬解的编码、没有显卡、
-    // 驱动解不出来）一律回退同一编码器的软件解码；关掉它的开关在设置页（见
+    // 驱动解不出来）一律回退默认软件解码器；关掉它的开关在设置页（见
     // SettingParameter::disableVideoHardwareDecode）。SoftwareOnly 强制软解，
     // 供自检做"两种解码方式必须解出同一段画面"的对照。
     enum class VideoDecodeMode { Auto, SoftwareOnly };
 
-    // 打开内存中的媒体数据；失败返回 nullptr
+    // 打开内存中的媒体数据；失败返回 nullptr。传入渲染设备时交付原始分辨率 GPU/CPU 帧；
+    // 设备的 immediate context 必须开启多线程保护。省略设备则保留 CPU 预览/探针接口。
     static std::unique_ptr<MediaDecoder> open(std::span<const uint8_t> data,
         StreamFilter filter = StreamFilter::Both,
-        VideoDecodeMode videoDecode = VideoDecodeMode::Auto);
+        VideoDecodeMode videoDecode = VideoDecodeMode::Auto,
+        ID3D11Device* outputDevice = nullptr);
 
     const MediaInfo& info() const noexcept { return info_; }
 
@@ -79,6 +80,7 @@ public:
 
         Type type = Type::End;
         cv::Mat video;                // BGR，已按元数据旋转
+        GpuVideoFrame gpuVideo;       // outputDevice 非空时，硬解帧直接留在 GPU
         std::vector<int16_t> audio;   // 交错立体声（见 kOutputChannels），采样率 kOutputSampleRate
         int64_t ptsMs = 0;            // 该帧/该批样本的显示时间
     };
@@ -105,7 +107,7 @@ public:
     static constexpr int kOutputSampleRate = 48000;
     static constexpr int kOutputChannels = 2;
 
-    // 超过该边长的高分辨率视频会等比缩小（预览用途，控制内存与耗时）
+    // 仅省略 outputDevice 的 CPU 预览/探针输出按该边长等比缩小；窗口输出保留原始分辨率。
     static constexpr int kMaxVideoEdge = 1920;
 
 private:

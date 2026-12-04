@@ -60,7 +60,9 @@ Remove-Item Env:JARKVIEWER_CRASH_DUMP
 
 ## 硬件解码
 
-先看日志 `media opened` 的 `解码=`：是 `硬解(d3d11va)` 还是软件。不能只凭显卡存在认定正在硬解；AV1 当前优先选到 libdav1d，会走软件。用户可在设置中取消“视频硬件解码”排查驱动问题。
+先看日志 `media opened` 的 `解码=`：是 `硬解(d3d11va)` 还是软件。不能只凭显卡存在认定正在硬解；AV1 自动模式优先尝试原生 D3D11VA，失败回退默认软件解码器。用户可在设置中取消“视频硬件解码”排查驱动问题。
+
+窗口播放还需确认 `media render: GPU direct d3d11va` 和 `GPU 视频`，退出时核对 `gpu_frames>0`、`cpu_frames=0`、`hw_readbacks=0`；元数据读取器会打印全零记录，不要把它当作播放路径统计。`player presentation` 记录有效新帧的 Present 提交次数及播放/暂停时长，应同时确认没有 `Present 失败` 日志；解码帧数包含预取，不等于实际呈现帧数。CPU、工作集与像素回归见 [GPU 验证](testing.md#gpu-画质与-cpu-性能对照)。
 
 `--probe --hw-test <视频>` 将硬解优先与强制软解逐帧对照，验证帧数、PTS、尺寸与像素容差。回读故障的开局回退路径平时难覆盖，定向验证可：
 

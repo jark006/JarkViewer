@@ -286,8 +286,8 @@ AudioMetrics audioMetrics(cv::Size size, float scale) {
 // 播放器里的纯音频文件：频谱底板 + 标题 + 文件名 + 路径。
 // 音频文件没有画面可画，窗口又不能空着（否则只剩标题栏和鼠标悬停才出现的条带）。
 //
-// 底板是**静的**（带指纹的缓存位图），跟着声音跳的条由 `VideoPlayerApp` 每帧按
-// `AudioSpectrumAnalyzer` 的电平往这块底板上画——画面一半静态一半逐帧，重画整幅
+// 底板是**静的**（带指纹的缓存位图），跟着声音跳的条由 `VideoPlayerApp` 按节拍经 ImGui
+// 叠加 `AudioSpectrumAnalyzer` 的电平——画面一半静态一半逐帧，重画整幅
 // InfoScreen（含文字排版）没有必要。
 cv::Mat renderAudio(const std::wstring& detail, cv::Size size, float scale) {
     auto context = makeContext(PlaceholderKind::Audio, size, scale);

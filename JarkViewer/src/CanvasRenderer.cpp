@@ -1,4 +1,5 @@
 #include "CanvasRenderer.h"
+#include "ImageResampler.h"
 
 #include "jarkUtils.h"
 
@@ -51,44 +52,18 @@ namespace {
         return GlobalVar::currentTheme.BG;
     }
 
-    uint32_t getSrcPx1(const cv::Mat& srcImg, int srcX, int srcY, bool isLowZoom) {
+    uint32_t getSrcPx1(const cv::Mat& srcImg, int srcX, int srcY) {
         uchar srcPx = srcImg.at<uchar>(srcY, srcX);
-        if (isLowZoom && srcY > 0 && srcX > 0) { // 简单临近像素平均
-            const uchar px0 = srcImg.at<uchar>(srcY - 1, srcX - 1);
-            const uchar px1 = srcImg.at<uchar>(srcY - 1, srcX);
-            const uchar px2 = srcImg.at<uchar>(srcY, srcX - 1);
-            srcPx = (px0 + px1 + px2 + srcPx) >> 2;
-        }
         return srcPx | srcPx << 8 | srcPx << 16 | 255 << 24;
     }
 
-    uint32_t getSrcPx3(const cv::Mat& srcImg, int srcX, int srcY, bool isLowZoom) {
+    uint32_t getSrcPx3(const cv::Mat& srcImg, int srcX, int srcY) {
         cv::Vec3b srcPx = srcImg.at<cv::Vec3b>(srcY, srcX);
-
-        if (isLowZoom && srcY > 0 && srcX > 0) { // 简单临近像素平均
-            const cv::Vec3b px1 = srcImg.at<cv::Vec3b>(srcY - 1, srcX - 1);
-            const cv::Vec3b px2 = srcImg.at<cv::Vec3b>(srcY - 1, srcX);
-            const cv::Vec3b px3 = srcImg.at<cv::Vec3b>(srcY, srcX - 1);
-            for (int i = 0; i < 3; i++)
-                srcPx[i] = (px1[i] + px2[i] + px3[i] + srcPx[i]) >> 2;
-        }
-        return *((uint32_t*)&srcPx) | (255 << 24);
+        return srcPx[0] | srcPx[1] << 8 | srcPx[2] << 16 | 255u << 24;
     }
 
-    // 要求 srcImg 必须是内存紧凑布局，每行像素数据没有填充字节，且每行连接紧凑
-    uint32_t getSrcPx4(const cv::Mat& srcImg, int srcX, int srcY, int mainX, int mainY, bool isLowZoom) {
-        const intUnion* srcPtr = (intUnion*)srcImg.ptr();
-        const int srcW = srcImg.cols;
-
-        intUnion srcPx = srcPtr[srcW * srcY + srcX];
-
-        if (isLowZoom && srcY > 0 && srcX > 0) { // 简单临近像素平均
-            intUnion px1 = srcPtr[srcW * (srcY - 1) + srcX - 1];
-            intUnion px2 = srcPtr[srcW * (srcY - 1) + srcX];
-            intUnion px3 = srcPtr[srcW * srcY + srcX - 1];
-            for (int i = 0; i < 4; i++)
-                srcPx[i] = (px1[i] + px2[i] + px3[i] + srcPx[i]) >> 2;
-        }
+    uint32_t getSrcPx4(const cv::Mat& srcImg, int srcX, int srcY, int mainX, int mainY) {
+        intUnion srcPx = reinterpret_cast<const intUnion*>(srcImg.ptr(srcY))[srcX];
 
         if (srcPx[3] == 255) return srcPx.u32;
 
@@ -196,7 +171,6 @@ namespace {
         // 采样步长：画布像素 -> 名义像素 -> 位图像素
         const float zoomInvertX = zoomInvert * srcScaleX;
         const float zoomInvertY = zoomInvert * srcScaleY;
-        const bool isLowZoom = view.zoom < view.zoomBase;
 
         switch (srcImg.type()) {
         case CV_8UC4: {
@@ -212,28 +186,28 @@ namespace {
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx4(srcImg, srcX, srcY, x, y, isLowZoom);
+                        ptr[x] = getSrcPx4(srcImg, srcX, srcY, x, y);
                     }
                     break;
                 case 1:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx4(srcImg, srcH - 1 - srcY, srcX, x, y, isLowZoom);
+                        ptr[x] = getSrcPx4(srcImg, srcH - 1 - srcY, srcX, x, y);
                     }
                     break;
                 case 2:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx4(srcImg, srcW - 1 - srcX, srcH - 1 - srcY, x, y, isLowZoom);
+                        ptr[x] = getSrcPx4(srcImg, srcW - 1 - srcX, srcH - 1 - srcY, x, y);
                     }
                     break;
                 default:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx4(srcImg, srcY, srcW - 1 - srcX, x, y, isLowZoom);
+                        ptr[x] = getSrcPx4(srcImg, srcY, srcW - 1 - srcX, x, y);
                     }
                     break;
                 }
@@ -253,28 +227,28 @@ namespace {
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx3(srcImg, srcX, srcY, isLowZoom);
+                        ptr[x] = getSrcPx3(srcImg, srcX, srcY);
                     }
                     break;
                 case 1:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx3(srcImg, srcH - 1 - srcY, srcX, isLowZoom);
+                        ptr[x] = getSrcPx3(srcImg, srcH - 1 - srcY, srcX);
                     }
                     break;
                 case 2:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx3(srcImg, srcW - 1 - srcX, srcH - 1 - srcY, isLowZoom);
+                        ptr[x] = getSrcPx3(srcImg, srcW - 1 - srcX, srcH - 1 - srcY);
                     }
                     break;
                 default:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx3(srcImg, srcY, srcW - 1 - srcX, isLowZoom);
+                        ptr[x] = getSrcPx3(srcImg, srcY, srcW - 1 - srcX);
                     }
                     break;
                 }
@@ -294,28 +268,28 @@ namespace {
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx1(srcImg, srcX, srcY, isLowZoom);
+                        ptr[x] = getSrcPx1(srcImg, srcX, srcY);
                     }
                     break;
                 case 1:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx1(srcImg, srcH - 1 - srcY, srcX, isLowZoom);
+                        ptr[x] = getSrcPx1(srcImg, srcH - 1 - srcY, srcX);
                     }
                     break;
                 case 2:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx1(srcImg, srcW - 1 - srcX, srcH - 1 - srcY, isLowZoom);
+                        ptr[x] = getSrcPx1(srcImg, srcW - 1 - srcX, srcH - 1 - srcY);
                     }
                     break;
                 default:
                     for (int x = xStart; x < xEnd; x++) {
                         int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
                         srcX = std::clamp(srcX, 0, srcW - 1);
-                        ptr[x] = getSrcPx1(srcImg, srcY, srcW - 1 - srcX, isLowZoom);
+                        ptr[x] = getSrcPx1(srcImg, srcY, srcW - 1 - srcX);
                     }
                     break;
                 }
@@ -327,6 +301,24 @@ namespace {
 } // namespace
 
 void drawImageToCanvas(const cv::Mat& srcImage, cv::Mat& canvas, const ViewState& view) {
+    if (srcImage.empty() || canvas.empty())
+        return;
+    // GPU 不可用以及离屏导出/切图动画使用此路径。缩小时无条件低通，放大才受设置控制。
+    if (!view.sourcePreRotated && view.sourceLeft == 0.0 && view.sourceTop == 0.0 &&
+        view.sourceWidth == 1.0 && view.sourceHeight == 1.0 &&
+        (view.zoom < view.zoomBase || (view.zoom > view.zoomBase && !GlobalVar::settingParameter.disableZoomSmoothing))) {
+        const auto block = resampleVisibleRegion(srcImage, view, canvas.size());
+        if (block.valid) {
+            ViewState sampled = view;
+            sampled.sourcePreRotated = true;
+            sampled.sourceLeft = block.left;
+            sampled.sourceTop = block.top;
+            sampled.sourceWidth = block.width;
+            sampled.sourceHeight = block.height;
+            drawCanvasImpl(block.image, canvas, sampled);
+            return;
+        }
+    }
     drawCanvasImpl(srcImage, canvas, view);
 }
 

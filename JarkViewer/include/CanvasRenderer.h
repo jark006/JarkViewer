@@ -30,6 +30,8 @@ struct ViewState {
     double sourceHeight = 1.0;
     // 位图已按 rotation 预旋转（区域光栅化时由渲染矩阵一次完成），采样不再套旋转
     bool sourcePreRotated = false;
+
+    bool operator==(const ViewState&) const = default;
 };
 
 // 旋转后的图像几何。visible 为归一化可见区域，位图采样分辨率不参与定位。

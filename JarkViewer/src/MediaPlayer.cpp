@@ -26,7 +26,7 @@ namespace {
     constexpr int64_t kFrameLeadMs = 20;
 
     struct QueuedFrame {
-        cv::Mat image;
+        VideoFrame image;
         int64_t ptsMs = 0;
     };
 
@@ -64,7 +64,7 @@ struct MediaPlayer::Impl {
     std::condition_variable queueSpaceAvailable;
     std::condition_variable queueNotEmpty;
     std::deque<QueuedFrame> videoQueue;
-    cv::Mat currentFrame;
+    VideoFrame currentFrame;
 
     std::atomic<bool> stopRequested{ false };
     std::atomic<bool> videoDecodeFinished{ true };
@@ -265,7 +265,7 @@ struct MediaPlayer::Impl {
                 continue;
             }
 
-            if (chunk.type != MediaDecoder::Chunk::Type::Video || chunk.video.empty())
+            if (chunk.type != MediaDecoder::Chunk::Type::Video || (chunk.video.empty() && !chunk.gpuVideo))
                 continue;
 
             // seek 落点过滤：丢掉"整帧都落在目标之前"的帧，于是队列里的第一帧
@@ -290,7 +290,8 @@ struct MediaPlayer::Impl {
             if (videoSeenSerial != seekSerial.load())
                 continue; // 这一帧作废，回外层处理 seek
 
-            videoQueue.push_back(QueuedFrame{ std::move(chunk.video), chunk.ptsMs });
+            videoQueue.push_back(QueuedFrame{
+                VideoFrame{ std::move(chunk.video), std::move(chunk.gpuVideo) }, chunk.ptsMs });
             decodedFrames.fetch_add(1);
             queueNotEmpty.notify_all();
 
@@ -463,13 +464,16 @@ std::unique_ptr<MediaPlayer> MediaPlayer::create() {
     return std::unique_ptr<MediaPlayer>(new MediaPlayer());
 }
 
-bool MediaPlayer::start(std::span<const uint8_t> data, float volume) {
+bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
+    ID3D11Device* outputDevice, bool softwareOnly, bool startPaused) {
     stop();
 
     // 视频与音频各自探测：**有哪一路就播哪一路**。纯音频文件（mp3/flac/wav…或只有音轨的
     // mp4/mkv）没有视频轨，于是没有视频线程、没有画面，只剩时钟与声音——
     // 播放器窗口照常可用（界面自己画音频占位画面）。
-    auto videoDecoder = MediaDecoder::open(data, MediaDecoder::StreamFilter::VideoOnly);
+    auto videoDecoder = MediaDecoder::open(data, MediaDecoder::StreamFilter::VideoOnly,
+        softwareOnly ? MediaDecoder::VideoDecodeMode::SoftwareOnly : MediaDecoder::VideoDecodeMode::Auto,
+        outputDevice);
     if (!videoDecoder || !videoDecoder->info().hasVideo)
         videoDecoder.reset();
 
@@ -504,7 +508,7 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume) {
     impl_->decodedFrames.store(0);
     impl_->presentedFrames.store(0);
     impl_->lastFramePtsMs.store(0);
-    impl_->paused.store(false);
+    impl_->paused.store(startPaused);
     impl_->videoEof.store(false);
     impl_->landingPending.store(false);
     impl_->dropBeforeMs = -1;
@@ -524,7 +528,7 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume) {
         impl_->clockBaseMs = 0;
         impl_->audioBaseFrames = 0;
         impl_->sysElapsedMs = 0;
-        impl_->sysRunning = true;
+        impl_->sysRunning = !startPaused;
         impl_->sysSegmentStart = std::chrono::steady_clock::now();
     }
 
@@ -536,6 +540,10 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume) {
         }
         else {
             impl_->audio->setVolume(volume);
+            // 回退重开要先 seek 到旧位置。在线程提交首批 PCM 前关闭 autoStart，
+            // 否则 start 返回之后再 pause 会短暂播出文件开头的声音。
+            if (startPaused)
+                impl_->audio->pause();
         }
     }
 
@@ -590,7 +598,7 @@ void MediaPlayer::stop() {
     impl_->videoDecoder.reset();
     impl_->spectrumEnabled.store(false);
     impl_->spectrum.reset();
-    impl_->currentFrame = cv::Mat();
+    impl_->currentFrame = {};
 }
 
 bool MediaPlayer::isRunning() const noexcept {
@@ -640,6 +648,14 @@ bool MediaPlayer::hasAudio() const noexcept {
 }
 
 bool MediaPlayer::acquireFrame(cv::Mat& frame) {
+    VideoFrame acquired;
+    if (!acquireFrame(acquired) || acquired.image.empty())
+        return false;
+    frame = std::move(acquired.image);
+    return true;
+}
+
+bool MediaPlayer::acquireFrame(VideoFrame& frame) {
     if (!impl_->videoDecoder)
         return false;
     const uint64_t serial = impl_->seekSerial.load();

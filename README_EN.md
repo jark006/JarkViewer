@@ -30,7 +30,7 @@
 
 - **Portable**: one standalone executable, no installation; releases from `v2.0` onward need no additional VC++ runtime.
 - **Broad format support**: JPEG / PNG, HEIC / AVIF / JPEG XL, camera RAW, animations and Live Photos.
-- **Large-image browsing**: background decoding, thumbnail and neighbour preloading, and resampling at display resolution once the view settles.
+- **Large-image browsing**: background decoding, thumbnail and neighbour preloading, with GPU scaling, rotation and transparency compositing.
 - **Color and metadata**: ICC color management, EXIF, and AI generation prompts and workflows.
 - **Editing and batch processing**: crop, annotate, convert formats, resize, rotate and rename.
 - **Media playback**: a standalone video / audio player with hardware video decoding, seeking and an audio spectrum display.
@@ -120,6 +120,8 @@ The Help page in Settings (`F3`) also provides a shortcut reference.
 - **Thumbnail strip**: hover near the bottom edge to show thumbnails from the same folder. Use the wheel or arrow keys to browse, or click to switch images; the strip hides when the pointer moves away.
 - **Navigator**: the bottom-right panel shows the whole image and the visible area. Drag the box to move around, hide it with `✕`, or toggle it in Settings.
 - **Display and window**: transparent areas use a checkerboard background. Window position, size, fullscreen / maximized state and monitor are remembered and shared by the image viewer and player.
+- **Software fallback**: when graphics hardware is unavailable, software rendering and CPU video decoding preserve the checkerboard and scaling rules. Playback performance depends on the CPU.
+- **Scaling quality**: images, animations and video always use antialiasing below 100%, and preserve pixel alignment at 100%. Above 100%, **Settings → General → Smooth enlarged images** selects smooth filtering or nearest-neighbour sampling. Transparent images keep their checkerboard background, with filtering that reduces color fringes at transparent edges.
 - **Languages and themes**: Simplified Chinese / Traditional Chinese / English / Japanese / Korean / Russian, following the system or selected manually, with light and dark themes.
 - **Context menu**: copy EXIF / file path / image data, open the file location, and access file management, video export, printing, editing and other common actions.
 
@@ -150,6 +152,7 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 - **Audio playback**: shows the file name, path and live spectrum, with the progress bar always visible.
 - **End of playback**: stops on the last frame; press `Space` to restart from the beginning.
 - **Hardware video decoding**: prefers the GPU and automatically falls back to software when unsupported or decoding fails. If you see corruption or flicker, try disabling "Hardware video decoding" in Settings → General to compare.
+- **Video rendering**: hardware frames can stay on the GPU and scale from their original resolution, reducing CPU readback, conversion and full-window uploads. Paused and static pictures refresh as needed.
 
 ## 🖨️ Printing and editing
 

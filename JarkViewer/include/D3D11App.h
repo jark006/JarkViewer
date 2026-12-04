@@ -1,6 +1,7 @@
 #pragma once
 
 #include "jarkUtils.h"
+#include "GpuCanvasRenderer.h"
 
 
 class D3D11App {
@@ -41,6 +42,11 @@ public:
     // 窗口句柄刚创建、D3D 设备尚未创建时回调：子类可把耗时工作（首图解码）
     // 先派发出去，与随后的设备/交换链创建并行（建 D3D 设备要几十毫秒）。
     virtual void OnWindowCreated() {}
+    // 同设备硬解必须等 UI 的设备就绪，避免另建解码设备造成回读再上传。
+    virtual void OnDeviceCreated() {}
+
+    // 有动画/播放时保持短节拍；静止窗口使用消息等待，输入立即唤醒。
+    virtual DWORD frameWaitMilliseconds() const { return 8; }
 
     // 界面（ImGui）：每帧在 PresentFrame() 里被调用，子类在这里提交窗口与控件
     virtual void DrawUi() {}
@@ -60,6 +66,11 @@ protected:
 
     // CPU 画布数据上传到暂存纹理
     void PresentCanvas(const uint8_t* data, int width, int height, int stride);
+    bool PresentImage(const cv::Mat& source, const jark::ViewState& view, uint64_t sourceToken = 0);
+    bool PresentGpuVideoFrame(const jark::GpuVideoFrame& frame, const jark::ViewState& view);
+    bool BeginCanvasTransition(int direction, bool vertical);
+    bool BeginCanvasRotation(int direction);
+    void CancelCanvasTransition();
 
     // 把最近上传的画布贴到后缓冲，叠加 ImGui 界面后 Present（每帧一次）
     void PresentFrame();
@@ -112,6 +123,9 @@ protected:
     UINT m_stagingHeight = 0;
     // 后缓冲渲染目标（ImGui 需要绑定 RTV 才能绘制）
     ID3D11RenderTargetView* m_pBackBufferRTV = nullptr;
+    std::unique_ptr<jark::GpuCanvasRenderer> m_gpuCanvas;
+    bool m_gpuCanvasActive = false;
+    bool m_framePresented = false;
     mutable bool m_presentRequested = true;
     bool m_processingMouseRelease = false; // 区分 backend 正常释放捕获与异常失捕获
     bool m_destroying = false;             // OnDestroy 只生效一次（DestroyWindow 会同步重入 WM_DESTROY）

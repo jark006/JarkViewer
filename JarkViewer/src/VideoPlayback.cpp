@@ -27,8 +27,11 @@ VideoPlayback::~VideoPlayback() {
     close();
 }
 
-bool VideoPlayback::open(const std::wstring& path) {
+bool VideoPlayback::open(const std::wstring& path, ID3D11Device* outputDevice,
+    bool softwareOnly, bool startPaused) {
     close();
+    outputDevice_ = outputDevice;
+    softwareOnly_ = softwareOnly;
 
     path_ = path;
     fileName_ = std::filesystem::path(path).filename().wstring();
@@ -47,7 +50,7 @@ bool VideoPlayback::open(const std::wstring& path) {
 
     const float volume = static_cast<float>(volumePercent_) / 100.0f;
     auto player = MediaPlayer::create();
-    if (!player || !player->start(mapping_->view(), volume)) {
+    if (!player || !player->start(mapping_->view(), volume, outputDevice, softwareOnly, startPaused)) {
         JARK_LOG("播放器: 没有可播放的视频流 {}", jarkUtils::wstringToUtf8(path));
         error_ = Error::DecodeFailed;
         mapping_.reset();   // 解码器已经不持指针了，映射可以立即释放
@@ -94,6 +97,7 @@ void VideoPlayback::close() {
     resumeAfterScrub_ = false;
     landingMinPtsMs_ = -1;
     lastPreviewAtMs_ = 0;
+    pendingPreview_ = false;
 }
 
 bool VideoPlayback::takeFrame(cv::Mat& frame) {
@@ -101,6 +105,45 @@ bool VideoPlayback::takeFrame(cv::Mat& frame) {
         return false;
 
     const bool updated = player_->acquireFrame(frame);
+    return finishFrameUpdate(updated);
+}
+
+bool VideoPlayback::takeFrame(VideoFrame& frame) {
+    if (!player_)
+        return false;
+    return finishFrameUpdate(player_->acquireFrame(frame));
+}
+
+bool VideoPlayback::waitingForFrame() const noexcept {
+    return player_ && (player_->seekLandingPending() || landingMinPtsMs_ >= 0 ||
+        pendingPreview_ || resumeAfterScrub_);
+}
+
+bool VideoPlayback::fallbackToSoftware() {
+    if (!player_ || softwareOnly_)
+        return false;
+    const int64_t target = scrubbing_ ? scrubTargetMs_ : positionMs();
+    const bool playing = isPlaying();
+    const bool scrubbing = scrubbing_;
+    const bool resumeAfter = resumeAfterScrub_;
+    const std::wstring path = path_;
+    ID3D11Device* device = outputDevice_;
+    JARK_LOG("播放器: GPU 呈现不支持此格式/驱动，回退软件解码，位置 {}ms", target);
+    if (!open(path, device, true, true))
+        return false;
+    // 重开时已在线程启动前暂停音频/系统时钟，等实际落点后才恢复。
+    player_->seek(target, MediaPlayer::SeekMode::Exact);
+    scrubbing_ = scrubbing;
+    scrubTargetMs_ = target;
+    resumeAfterScrub_ = resumeAfter || playing;
+    // -1 表示无需等帧；视频起点的真实阈值不能与这个哨兵碰撞。
+    landingMinPtsMs_ = hasVideo_
+        ? (std::max)(int64_t{ 0 }, target - static_cast<int64_t>(player_->frameDurationMs() * 1.5)) : -1;
+    landingWaitStartedMs_ = steadyNowMs();
+    return true;
+}
+
+bool VideoPlayback::finishFrameUpdate(bool updated) {
 
     // 拖动中被节流挡下的那一下目标：窗口过去了就补发（停手不再发 mousemove 也要落到目标上）
     if (scrubbing_ && pendingPreview_) {
@@ -272,7 +315,7 @@ void VideoPlayback::endScrub(int64_t ms) {
     // 纯音频没有"落点帧"这个概念（音频侧 seek 由 applyAudioSeek 即时重设时钟基线、
     // 解码器丢掉目标之前的样本），等一个永远不来的帧只会白等 4 秒才恢复播放
     landingMinPtsMs_ = hasVideo_
-        ? scrubTargetMs_ - static_cast<int64_t>(player_->frameDurationMs() * 1.5)
+        ? (std::max)(int64_t{ 0 }, scrubTargetMs_ - static_cast<int64_t>(player_->frameDurationMs() * 1.5))
         : -1;
     landingWaitStartedMs_ = steadyNowMs();
     // 拖动前是暂停的：保持暂停，只把画面换到目标位置
@@ -303,7 +346,8 @@ std::string VideoPlayback::buildInfoText() const {
     if (!mapping_)
         return {};
 
-    auto decoder = MediaDecoder::open(mapping_->view(), MediaDecoder::StreamFilter::Both);
+    auto decoder = MediaDecoder::open(mapping_->view(), MediaDecoder::StreamFilter::Both,
+        MediaDecoder::VideoDecodeMode::SoftwareOnly);
     if (!decoder)
         return {};
 

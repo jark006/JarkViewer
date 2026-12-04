@@ -1,0 +1,630 @@
+#include "GpuCanvasRenderer.h"
+
+#include "GpuVideoFrame.h"
+#include "jarkUtils.h"
+
+#include <d3d11_1.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <chrono>
+
+#pragma comment(lib, "d3dcompiler.lib")
+
+namespace jark {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+// 像素中心坐标与 imageGeometry 的整数原点一致，100% 时精确读原像素。
+constexpr char kShader[] = R"hlsl(
+cbuffer Canvas : register(b0) {
+    float4 imageRect;
+    float4 sourceRegion;
+    float4 sampling; // source width/height, rotation, filter (0 point, 1 mip-linear, 2 Lanczos2)
+    float4 background;
+    float4 gridDark;
+    float4 gridLight;
+    float4 options; // mip level, border, inverse rotation cos/sin
+};
+Texture2D image : register(t0);
+SamplerState pointSampler : register(s0);
+SamplerState linearSampler : register(s1);
+float4 vs(uint id : SV_VertexID) : SV_Position {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+float sinc(float x) {
+    x = abs(x);
+    return x < 0.0001 ? 1 : sin(3.14159265359 * x) / (3.14159265359 * x);
+}
+float lanczos(float x) { return abs(x) < 2 ? sinc(x) * sinc(x / 2) : 0; }
+float4 filtered(float2 uv) {
+    if (sampling.w < 0.5)
+        return image.SampleLevel(pointSampler, uv, 0);
+    if (sampling.w < 1.5)
+        return image.SampleLevel(linearSampler, uv, options.x);
+    float2 p = uv * sampling.xy - 0.5;
+    float2 base = floor(p);
+    float4 value = 0;
+    float weights = 0;
+    [unroll] for (int y = -1; y <= 2; ++y) {
+        [unroll] for (int x = -1; x <= 2; ++x) {
+            float2 at = base + float2(x, y);
+            float weight = lanczos(p.x - at.x) * lanczos(p.y - at.y);
+            value += image.SampleLevel(pointSampler, (at + 0.5) / sampling.xy, 0) * weight;
+            weights += weight;
+        }
+    }
+    // 预乘分量不能大于 alpha，Lanczos 的负瓣须夹取，避免透明边缘出亮/暗光环。
+    value = saturate(value / max(weights, 0.00001));
+    value.rgb = min(value.rgb, value.a);
+    return value;
+}
+float4 ps(float4 position : SV_Position) : SV_Target {
+    float2 canvasPosition = position.xy;
+    // 只在动画阶段改变采样坐标；最终0角偏移保持原来的逐像素精确坐标计算。
+    if (abs(options.w) > 0.00001 || options.z < 0.99999) {
+        float2 center = imageRect.xy + imageRect.zw * 0.5;
+        float2 offset = canvasPosition - center;
+        canvasPosition = center + float2(options.z * offset.x - options.w * offset.y,
+            options.w * offset.x + options.z * offset.y);
+    }
+    float2 q = (canvasPosition - imageRect.xy) / imageRect.zw;
+    if (any(q < 0) || any(q >= 1)) {
+        float2 b = canvasPosition - imageRect.xy;
+        if (options.y > 0.5 && all(b >= -1) && all(b < imageRect.zw + 1))
+            return float4(0.5019608, 0.5019608, 0.5019608, 1);
+        return background;
+    }
+    q = (q - sourceRegion.xy) / sourceRegion.zw;
+    if (any(q < 0) || any(q > 1)) return background;
+    float2 uv = q;
+    if (sampling.z > 2.5) uv = float2(q.y, 1 - q.x);
+    else if (sampling.z > 1.5) uv = 1 - q;
+    else if (sampling.z > 0.5) uv = float2(1 - q.y, q.x);
+    float4 color = filtered(uv);
+    float4 grid = (((uint(position.x) / 16 + uint(position.y) / 16) & 1) != 0) ? gridDark : gridLight;
+    return float4(color.rgb + grid.rgb * (1 - color.a), 1);
+}
+)hlsl";
+
+// 两张 GPU 画布快照按屏幕坐标滑动；不下采样或回读 CPU，五次线性采样保留轻量运动模糊。
+constexpr char kTransitionShader[] = R"hlsl(
+cbuffer Canvas : register(b0) {
+    float4 frame; // width, height, eased progress, direction
+    float4 effect; // vertical, blur radius in pixels, unused, unused
+};
+Texture2D previousImage : register(t0);
+Texture2D nextImage : register(t1);
+SamplerState linearSampler : register(s0);
+float4 slideSample(float2 uv) {
+    float2 axis = effect.x > 0.5 ? float2(0, 1) : float2(1, 0);
+    uv = saturate(uv);
+    float2 oldUV = uv + axis * frame.w * frame.z;
+    if (all(oldUV >= 0) && all(oldUV < 1))
+        return previousImage.SampleLevel(linearSampler, oldUV, 0);
+    float2 newUV = uv - axis * frame.w * (1 - frame.z);
+    return nextImage.SampleLevel(linearSampler, newUV, 0);
+}
+float4 ps(float4 position : SV_Position) : SV_Target {
+    float2 uv = position.xy / frame.xy;
+    float2 step = effect.x > 0.5 ? float2(0, effect.y / frame.y) : float2(effect.y / frame.x, 0);
+    float4 result = 0;
+    [unroll] for (int i = -2; i <= 2; ++i)
+        result += slideSample(uv + step * (i * 0.5));
+    return result / 5;
+}
+)hlsl";
+
+struct Constants {
+    std::array<float, 4> imageRect{};
+    std::array<float, 4> sourceRegion{};
+    std::array<float, 4> sampling{};
+    std::array<float, 4> background{};
+    std::array<float, 4> gridDark{};
+    std::array<float, 4> gridLight{};
+    std::array<float, 4> options{};
+};
+
+std::array<float, 4> colorVector(uint32_t color) {
+    return { ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
+        (color & 255) / 255.0f, 1.0f };
+}
+
+} // namespace
+
+struct GpuCanvasRenderer::Impl {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11VertexShader> vertexShader;
+    ComPtr<ID3D11PixelShader> pixelShader;
+    ComPtr<ID3D11PixelShader> transitionShader;
+    ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11SamplerState> pointSampler;
+    ComPtr<ID3D11SamplerState> linearSampler;
+    ComPtr<ID3D11RasterizerState> rasterizer;
+    ComPtr<ID3D11BlendState> blend;
+    ComPtr<ID3D11DepthStencilState> depth;
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> imageView;
+    ComPtr<ID3D11VideoDevice> videoDevice;
+    ComPtr<ID3D11VideoContext> videoContext;
+    ComPtr<ID3D11VideoProcessorEnumerator> videoEnumerator;
+    ComPtr<ID3D11VideoProcessor> videoProcessor;
+    ComPtr<ID3D11VideoProcessorOutputView> videoOutput;
+    cv::Mat retainedSource;
+    uint64_t sourceToken = 0;
+    ViewState view;
+    GpuVideoFrame retainedVideo;
+    int width = 0, height = 0;
+    int videoRotation = 0;
+    bool video = false;
+    bool mipReady = false;
+    bool videoLogged = false;
+    bool dirty = true;
+    ComPtr<ID3D11Texture2D> previousSnapshot, nextSnapshot;
+    ComPtr<ID3D11ShaderResourceView> previousSnapshotView, nextSnapshotView;
+    ComPtr<ID3D11RenderTargetView> nextSnapshotTarget;
+    cv::Size transitionSize;
+    std::chrono::steady_clock::time_point transitionStart{};
+    int transitionDirection = 1;
+    bool transitionVertical = false;
+    bool transitionNewReady = false;
+    bool rotationActive = false;
+    float rotationFrom = 0.0f;
+    cv::Point2d rotationFromCenter;
+    std::chrono::steady_clock::time_point rotationStart{};
+
+    float rotationRemaining() const {
+        const float time = static_cast<float>(std::clamp(std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - rotationStart).count() / 180.0, 0.0, 1.0));
+        return (1.0f - time) * (1.0f - time) * (1.0f - time);
+    }
+
+    bool createSnapshot(cv::Size size, ComPtr<ID3D11Texture2D>& image,
+        ComPtr<ID3D11ShaderResourceView>& view, ComPtr<ID3D11RenderTargetView>& target) {
+        D3D11_TEXTURE2D_DESC description{};
+        description.Width = size.width;
+        description.Height = size.height;
+        description.MipLevels = description.ArraySize = 1;
+        description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        description.SampleDesc.Count = 1;
+        description.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        return SUCCEEDED(device->CreateTexture2D(&description, nullptr, &image)) &&
+            SUCCEEDED(device->CreateShaderResourceView(image.Get(), nullptr, &view)) &&
+            SUCCEEDED(device->CreateRenderTargetView(image.Get(), nullptr, &target));
+    }
+
+    bool allocateImage(int newWidth, int newHeight) {
+        // 超出设备纹理限制交给可视块 CPU 兜底，不删减源图或破坏巨大扫描件支持。
+        const int limit = device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192;
+        if (newWidth <= 0 || newHeight <= 0 || newWidth > limit || newHeight > limit)
+            return false;
+        if (texture && width == newWidth && height == newHeight)
+            return true;
+        ComPtr<ID3D11Texture2D> nextTexture;
+        ComPtr<ID3D11ShaderResourceView> nextView;
+        D3D11_TEXTURE2D_DESC description{};
+        description.Width = newWidth;
+        description.Height = newHeight;
+        description.MipLevels = 0;
+        description.ArraySize = 1;
+        description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        description.SampleDesc.Count = 1;
+        description.Usage = D3D11_USAGE_DEFAULT;
+        description.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        description.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        if (FAILED(device->CreateTexture2D(&description, nullptr, &nextTexture)) ||
+            FAILED(device->CreateShaderResourceView(nextTexture.Get(), nullptr, &nextView)))
+            return false;
+        texture = std::move(nextTexture);
+        imageView = std::move(nextView);
+        videoOutput.Reset();
+        width = newWidth;
+        height = newHeight;
+        mipReady = false;
+        return true;
+    }
+};
+
+GpuCanvasRenderer::GpuCanvasRenderer() : impl_(std::make_unique<Impl>()) {}
+GpuCanvasRenderer::~GpuCanvasRenderer() = default;
+
+bool GpuCanvasRenderer::initialize(ID3D11Device* device, ID3D11DeviceContext* context) {
+    if (!device || !context || device->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_0)
+        return false;
+    auto& state = *impl_;
+    state.device = device;
+    state.context = context;
+    ComPtr<ID3DBlob> vertexCode, pixelCode, errors;
+    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    HRESULT result = D3DCompile(kShader, sizeof(kShader), nullptr, nullptr, nullptr, "vs", "vs_4_0", flags, 0, &vertexCode, &errors);
+    if (SUCCEEDED(result))
+        result = D3DCompile(kShader, sizeof(kShader), nullptr, nullptr, nullptr, "ps", "ps_4_0", flags, 0, &pixelCode, &errors);
+    if (FAILED(result)) {
+        JARK_LOG("GPU 画布着色器失败：{}", errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown");
+        return false;
+    }
+    if (FAILED(device->CreateVertexShader(vertexCode->GetBufferPointer(), vertexCode->GetBufferSize(), nullptr, &state.vertexShader)) ||
+        FAILED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(), nullptr, &state.pixelShader)))
+        return false;
+    ComPtr<ID3DBlob> transitionCode;
+    if (SUCCEEDED(D3DCompile(kTransitionShader, sizeof(kTransitionShader), nullptr, nullptr, nullptr,
+        "ps", "ps_4_0", flags, 0, &transitionCode, &errors)))
+        device->CreatePixelShader(transitionCode->GetBufferPointer(), transitionCode->GetBufferSize(), nullptr, &state.transitionShader);
+    D3D11_BUFFER_DESC buffer{};
+    buffer.ByteWidth = sizeof(Constants);
+    buffer.Usage = D3D11_USAGE_DYNAMIC;
+    buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    buffer.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(device->CreateBuffer(&buffer, nullptr, &state.constants)))
+        return false;
+    D3D11_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler.MaxLOD = D3D11_FLOAT32_MAX;
+    if (FAILED(device->CreateSamplerState(&sampler, &state.pointSampler))) return false;
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    if (FAILED(device->CreateSamplerState(&sampler, &state.linearSampler))) return false;
+    D3D11_RASTERIZER_DESC raster{};
+    raster.FillMode = D3D11_FILL_SOLID;
+    raster.CullMode = D3D11_CULL_NONE;
+    raster.DepthClipEnable = true;
+    if (FAILED(device->CreateRasterizerState(&raster, &state.rasterizer))) return false;
+    D3D11_BLEND_DESC blend{};
+    blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(device->CreateBlendState(&blend, &state.blend))) return false;
+    D3D11_DEPTH_STENCIL_DESC depth{};
+    if (FAILED(device->CreateDepthStencilState(&depth, &state.depth))) return false;
+    return true;
+}
+
+bool GpuCanvasRenderer::setImage(const cv::Mat& source, const ViewState& view, uint64_t sourceToken) {
+    auto& state = *impl_;
+    if (!state.pixelShader || source.empty() || source.depth() != CV_8U ||
+        (source.channels() != 1 && source.channels() != 3 && source.channels() != 4))
+        return false;
+    if (!state.video && state.imageView && source.data == state.retainedSource.data &&
+        source.size() == state.retainedSource.size() && source.type() == state.retainedSource.type() &&
+        sourceToken == state.sourceToken) {
+        state.dirty = state.dirty || !(state.view == view);
+        state.view = view;
+        if (state.previousSnapshot) state.transitionNewReady = true;
+        return true;
+    }
+    if (!state.allocateImage(source.cols, source.rows)) return false;
+    cv::Mat bgra;
+    if (source.channels() == 4) {
+        // 只在源变化时预乘；硬解视频的整个路径不进入这里。
+        bgra = source.clone();
+        for (int y = 0; y < bgra.rows; ++y) {
+            auto* pixels = bgra.ptr<cv::Vec4b>(y);
+            for (int x = 0; x < bgra.cols; ++x)
+                for (int channel = 0; channel < 3; ++channel)
+                    pixels[x][channel] = static_cast<uchar>((pixels[x][channel] * pixels[x][3] + 127) / 255);
+        }
+    }
+    else cv::cvtColor(source, bgra, source.channels() == 3 ? cv::COLOR_BGR2BGRA : cv::COLOR_GRAY2BGRA);
+    state.context->UpdateSubresource(state.texture.Get(), 0, nullptr, bgra.data, static_cast<UINT>(bgra.step), 0);
+    state.context->GenerateMips(state.imageView.Get());
+    state.mipReady = true;
+    state.retainedSource = source; // 保持源生命周期，地址复用不会命中旧纹理。
+    state.sourceToken = sourceToken;
+    state.retainedVideo = {};
+    state.view = view;
+    state.video = false;
+    state.videoRotation = 0;
+    state.dirty = true;
+    if (state.previousSnapshot) state.transitionNewReady = true;
+    JARK_LOG("GPU 画布：上传源图 {}x{}，视图变化复用纹理", source.cols, source.rows);
+    return true;
+}
+
+bool GpuCanvasRenderer::setVideoFrame(const GpuVideoFrame& frame, const ViewState& view) {
+    auto& state = *impl_;
+    if (!state.pixelShader || !frame.texture || !frame.owner) return false;
+    if (state.video && state.retainedVideo.owner == frame.owner) {
+        state.dirty = state.dirty || !(state.view == view);
+        state.view = view;
+        if (state.previousSnapshot) state.transitionNewReady = true;
+        return true;
+    }
+    D3D11_TEXTURE2D_DESC inputDescription{};
+    frame.texture->GetDesc(&inputDescription);
+    if ((inputDescription.Format != DXGI_FORMAT_NV12 && inputDescription.Format != DXGI_FORMAT_P010) ||
+        frame.arraySlice >= inputDescription.ArraySize || frame.width <= 0 || frame.height <= 0)
+        return false;
+    ComPtr<ID3D11Device> inputDevice;
+    frame.texture->GetDevice(&inputDevice);
+    if (inputDevice.Get() != state.device.Get()) return false;
+    if (!state.videoDevice && FAILED(state.device.As(&state.videoDevice))) return false;
+    if (!state.videoContext && FAILED(state.context.As(&state.videoContext))) return false;
+    const bool rebuildProcessor = !state.videoProcessor || state.width != frame.width || state.height != frame.height;
+    if (rebuildProcessor) {
+        D3D11_VIDEO_PROCESSOR_CONTENT_DESC description{};
+        description.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+        description.InputWidth = description.OutputWidth = frame.width;
+        description.InputHeight = description.OutputHeight = frame.height;
+        description.InputFrameRate = description.OutputFrameRate = { 60, 1 };
+        description.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+        state.videoProcessor.Reset();
+        state.videoEnumerator.Reset();
+        if (FAILED(state.videoDevice->CreateVideoProcessorEnumerator(&description, &state.videoEnumerator)) ||
+            FAILED(state.videoDevice->CreateVideoProcessor(state.videoEnumerator.Get(), 0, &state.videoProcessor)))
+            return false;
+    }
+    if (!state.allocateImage(frame.width, frame.height)) return false;
+    if (!state.videoOutput) {
+        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC description{};
+        description.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+        if (FAILED(state.videoDevice->CreateVideoProcessorOutputView(state.texture.Get(), state.videoEnumerator.Get(),
+            &description, &state.videoOutput))) return false;
+    }
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputViewDescription{};
+    inputViewDescription.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    inputViewDescription.Texture2D.ArraySlice = frame.arraySlice;
+    ComPtr<ID3D11VideoProcessorInputView> inputView;
+    if (FAILED(state.videoDevice->CreateVideoProcessorInputView(frame.texture, state.videoEnumerator.Get(),
+        &inputViewDescription, &inputView))) return false;
+    RECT rectangle{ 0, 0, frame.width, frame.height };
+    state.videoContext->VideoProcessorSetStreamFrameFormat(state.videoProcessor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+    state.videoContext->VideoProcessorSetStreamSourceRect(state.videoProcessor.Get(), 0, TRUE, &rectangle);
+    state.videoContext->VideoProcessorSetStreamDestRect(state.videoProcessor.Get(), 0, TRUE, &rectangle);
+    state.videoContext->VideoProcessorSetOutputTargetRect(state.videoProcessor.Get(), TRUE, &rectangle);
+    state.videoContext->VideoProcessorSetStreamAutoProcessingMode(state.videoProcessor.Get(), 0, FALSE);
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE inputColor{};
+    inputColor.YCbCr_Matrix = frame.colorSpace == 1 || frame.colorSpace == 9;
+    inputColor.Nominal_Range = frame.fullRange ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255 : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+    state.videoContext->VideoProcessorSetStreamColorSpace(state.videoProcessor.Get(), 0, &inputColor);
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE outputColor{};
+    outputColor.RGB_Range = 0;
+    outputColor.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
+    state.videoContext->VideoProcessorSetOutputColorSpace(state.videoProcessor.Get(), &outputColor);
+    ComPtr<ID3D11VideoContext1> videoContext1;
+    if (SUCCEEDED(state.videoContext.As(&videoContext1))) {
+        DXGI_COLOR_SPACE_TYPE color = frame.colorSpace == 9
+            ? (frame.fullRange ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020)
+            : (frame.colorSpace == 1
+                ? (frame.fullRange ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709)
+                : (frame.fullRange ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601));
+        videoContext1->VideoProcessorSetStreamColorSpace1(state.videoProcessor.Get(), 0, color);
+        videoContext1->VideoProcessorSetOutputColorSpace1(state.videoProcessor.Get(), DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    }
+    D3D11_VIDEO_PROCESSOR_STREAM stream{};
+    stream.Enable = TRUE;
+    stream.pInputSurface = inputView.Get();
+    if (FAILED(state.videoContext->VideoProcessorBlt(state.videoProcessor.Get(), state.videoOutput.Get(), 0, 1, &stream)))
+        return false;
+    state.retainedSource.release();
+    state.retainedVideo = frame;
+    state.view = view;
+    state.video = true;
+    state.videoRotation = ((360 - frame.rotationDegrees) / 90) & 3;
+    state.mipReady = false;
+    state.dirty = true;
+    if (state.previousSnapshot) state.transitionNewReady = true;
+    if (!state.videoLogged) {
+        state.videoLogged = true;
+        JARK_LOG("GPU 视频：{}x{} format={}，解码纹理直接转换/呈现，无 CPU 回读", frame.width, frame.height, static_cast<int>(inputDescription.Format));
+    }
+    return true;
+}
+
+bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canvasSize) {
+    auto& state = *impl_;
+    if (!target || !state.imageView || canvasSize.empty()) return false;
+    cv::Size sourceSize(state.width, state.height);
+    if (state.videoRotation & 1) std::swap(sourceSize.width, sourceSize.height);
+    const auto geometry = imageGeometry(state.view, canvasSize, sourceSize);
+    if (geometry.scale <= 0) return false;
+    Constants values;
+    values.imageRect = { static_cast<float>(geometry.origin.x), static_cast<float>(geometry.origin.y),
+        static_cast<float>(std::round(geometry.renderedSize.width)), static_cast<float>(std::round(geometry.renderedSize.height)) };
+    float rotationOffset = 0.0f;
+    if (state.rotationActive) {
+        const float remaining = state.rotationRemaining();
+        if (remaining <= 0.0f) {
+            state.rotationActive = false;
+            JARK_LOG("GPU 旋转动画：完成");
+        }
+        else {
+            rotationOffset = state.rotationFrom * remaining;
+            const double finalCenterX = values.imageRect[0] + values.imageRect[2] * 0.5;
+            const double finalCenterY = values.imageRect[1] + values.imageRect[3] * 0.5;
+            values.imageRect[0] = static_cast<float>(finalCenterX + (state.rotationFromCenter.x - finalCenterX) * remaining) - values.imageRect[2] * 0.5f;
+            values.imageRect[1] = static_cast<float>(finalCenterY + (state.rotationFromCenter.y - finalCenterY) * remaining) - values.imageRect[3] * 0.5f;
+        }
+    }
+    values.sourceRegion = { static_cast<float>(state.view.sourceLeft), static_cast<float>(state.view.sourceTop),
+        static_cast<float>(state.view.sourceWidth), static_cast<float>(state.view.sourceHeight) };
+    const int rotation = state.view.sourcePreRotated ? 0 : (state.view.rotation + state.videoRotation) & 3;
+    const int rotatedWidth = rotation & 1 ? state.height : state.width;
+    const int rotatedHeight = rotation & 1 ? state.width : state.height;
+    const double ratio = (std::max)(rotatedWidth / (values.imageRect[2] * values.sourceRegion[2]),
+        rotatedHeight / (values.imageRect[3] * values.sourceRegion[3]));
+    const bool shrinking = state.view.zoom < state.view.zoomBase || ratio > 1.00001;
+    const bool smoothing = state.view.zoom > state.view.zoomBase && !GlobalVar::settingParameter.disableZoomSmoothing;
+    const float filter = shrinking || (state.rotationActive && state.view.zoom == state.view.zoomBase)
+        ? 1.0f : smoothing ? (state.video ? 1.0f : 2.0f) : 0.0f;
+    values.sampling = { static_cast<float>(state.width), static_cast<float>(state.height), static_cast<float>(rotation), filter };
+    values.options = { static_cast<float>((std::max)(0.0, std::log2((std::max)(1.0, ratio)))), state.view.border ? 1.0f : 0.0f,
+        std::cos(rotationOffset), std::sin(rotationOffset) };
+    values.background = colorVector(GlobalVar::settingParameter.blackFullscreenBackground && jarkUtils::IsFullScreen()
+        ? 0xFF000000 : GlobalVar::currentTheme.BG);
+    values.gridDark = colorVector(GlobalVar::currentTheme.BLACK_GRID);
+    values.gridLight = colorVector(GlobalVar::currentTheme.WHITE_GRID);
+    if (shrinking && !state.mipReady) {
+        state.context->GenerateMips(state.imageView.Get());
+        state.mipReady = true;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(state.context->Map(state.constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    memcpy(mapped.pData, &values, sizeof(values));
+    state.context->Unmap(state.constants.Get(), 0);
+    state.context->OMSetRenderTargets(1, &target, nullptr);
+    state.context->OMSetBlendState(state.blend.Get(), nullptr, 0xffffffff);
+    state.context->OMSetDepthStencilState(state.depth.Get(), 0);
+    state.context->RSSetState(state.rasterizer.Get());
+    D3D11_VIEWPORT viewport{ 0, 0, static_cast<float>(canvasSize.width), static_cast<float>(canvasSize.height), 0, 1 };
+    state.context->RSSetViewports(1, &viewport);
+    state.context->IASetInputLayout(nullptr);
+    state.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    state.context->VSSetShader(state.vertexShader.Get(), nullptr, 0);
+    state.context->PSSetShader(state.pixelShader.Get(), nullptr, 0);
+    state.context->GSSetShader(nullptr, nullptr, 0);
+    ID3D11Buffer* constants = state.constants.Get();
+    state.context->PSSetConstantBuffers(0, 1, &constants);
+    ID3D11ShaderResourceView* image = state.imageView.Get();
+    state.context->PSSetShaderResources(0, 1, &image);
+    ID3D11SamplerState* samplers[]{ state.pointSampler.Get(), state.linearSampler.Get() };
+    state.context->PSSetSamplers(0, 2, samplers);
+    state.context->Draw(3, 0);
+    ID3D11ShaderResourceView* empty = nullptr;
+    state.context->PSSetShaderResources(0, 1, &empty);
+    state.dirty = false;
+    return true;
+}
+
+bool GpuCanvasRenderer::hasImage() const { return impl_->imageView != nullptr; }
+bool GpuCanvasRenderer::changed() const { return impl_->dirty || transitioning(); }
+bool GpuCanvasRenderer::transitioning() const { return impl_->previousSnapshot != nullptr || impl_->rotationActive; }
+
+void GpuCanvasRenderer::cancelTransition() {
+    auto& state = *impl_;
+    if (state.previousSnapshot || state.rotationActive) state.dirty = true;
+    state.rotationActive = false;
+    state.previousSnapshot.Reset();
+    state.previousSnapshotView.Reset();
+    state.nextSnapshot.Reset();
+    state.nextSnapshotView.Reset();
+    state.nextSnapshotTarget.Reset();
+    state.transitionNewReady = false;
+    state.transitionSize = {};
+}
+
+bool GpuCanvasRenderer::beginRotation(cv::Size canvasSize, int direction) {
+    auto& state = *impl_;
+    if (!state.imageView || canvasSize.empty())
+        return false;
+    cv::Size sourceSize(state.width, state.height);
+    if (state.videoRotation & 1) std::swap(sourceSize.width, sourceSize.height);
+    const auto geometry = imageGeometry(state.view, canvasSize, sourceSize);
+    if (geometry.scale <= 0.0)
+        return false;
+    cv::Point2d center(geometry.origin.x + std::round(geometry.renderedSize.width) * 0.5,
+        geometry.origin.y + std::round(geometry.renderedSize.height) * 0.5);
+    float previousOffset = 0.0f;
+    if (state.rotationActive) {
+        const float remaining = state.rotationRemaining();
+        previousOffset = state.rotationFrom * remaining;
+        center.x += (state.rotationFromCenter.x - center.x) * remaining;
+        center.y += (state.rotationFromCenter.y - center.y) * remaining;
+    }
+    cancelTransition();
+    // 调用方随后把离散ViewState更新到目标90°；这段逆角偏移在起点还原当前画面。
+    state.rotationFrom = previousOffset - (direction < 0 ? -1.0f : 1.0f) * 1.57079632679f;
+    state.rotationFromCenter = center;
+    state.rotationStart = std::chrono::steady_clock::now();
+    state.rotationActive = true;
+    state.dirty = true;
+    JARK_LOG("GPU 旋转动画：direction={} duration=180ms", direction < 0 ? "right" : "left");
+    return true;
+}
+
+bool GpuCanvasRenderer::beginTransition(cv::Size canvasSize, int direction, bool vertical) {
+    auto& state = *impl_;
+    if (!state.imageView || !state.transitionShader || canvasSize.empty())
+        return false;
+    ComPtr<ID3D11Texture2D> snapshot;
+    ComPtr<ID3D11ShaderResourceView> snapshotView;
+    ComPtr<ID3D11RenderTargetView> snapshotTarget;
+    if (!state.createSnapshot(canvasSize, snapshot, snapshotView, snapshotTarget) ||
+        !draw(snapshotTarget.Get(), canvasSize)) {
+        cancelTransition();
+        return false;
+    }
+    // 连续按键时捕获当前过渡画面，再开始下一段，不跳回最初的旧图。
+    cancelTransition();
+    state.previousSnapshot = std::move(snapshot);
+    state.previousSnapshotView = std::move(snapshotView);
+    state.transitionSize = canvasSize;
+    state.transitionDirection = direction < 0 ? -1 : 1;
+    state.transitionVertical = vertical;
+    state.dirty = true;
+    return true;
+}
+
+bool GpuCanvasRenderer::draw(ID3D11RenderTargetView* target, cv::Size canvasSize) {
+    auto& state = *impl_;
+    if (!state.previousSnapshot)
+        return drawImage(target, canvasSize);
+    if (canvasSize != state.transitionSize || !state.transitionNewReady) {
+        cancelTransition();
+        return drawImage(target, canvasSize);
+    }
+    if (!state.nextSnapshot) {
+        if (!state.createSnapshot(canvasSize, state.nextSnapshot, state.nextSnapshotView, state.nextSnapshotTarget) ||
+            !drawImage(state.nextSnapshotTarget.Get(), canvasSize)) {
+            cancelTransition();
+            return drawImage(target, canvasSize);
+        }
+        state.transitionStart = std::chrono::steady_clock::now();
+        JARK_LOG("GPU 切图动画：axis={} direction={} duration=180ms", state.transitionVertical ? "vertical" : "horizontal", state.transitionDirection);
+    }
+    const double elapsed = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - state.transitionStart).count();
+    if (elapsed >= 180.0) {
+        cancelTransition();
+        JARK_LOG("GPU 切图动画：完成");
+        return drawImage(target, canvasSize);
+    }
+    const float time = static_cast<float>(std::clamp(elapsed / 180.0, 0.0, 1.0));
+    const float progress = 1.0f - (1.0f - time) * (1.0f - time) * (1.0f - time);
+    Constants values;
+    values.imageRect = { static_cast<float>(canvasSize.width), static_cast<float>(canvasSize.height), progress,
+        static_cast<float>(state.transitionDirection) };
+    values.sourceRegion = { state.transitionVertical ? 1.0f : 0.0f, 8.0f * std::sin(progress * 3.14159265f), 0, 0 };
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(state.context->Map(state.constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        cancelTransition();
+        return drawImage(target, canvasSize);
+    }
+    memcpy(mapped.pData, &values, sizeof(values));
+    state.context->Unmap(state.constants.Get(), 0);
+    state.context->OMSetRenderTargets(1, &target, nullptr);
+    state.context->OMSetBlendState(state.blend.Get(), nullptr, 0xffffffff);
+    state.context->OMSetDepthStencilState(state.depth.Get(), 0);
+    state.context->RSSetState(state.rasterizer.Get());
+    D3D11_VIEWPORT viewport{ 0, 0, static_cast<float>(canvasSize.width), static_cast<float>(canvasSize.height), 0, 1 };
+    state.context->RSSetViewports(1, &viewport);
+    state.context->IASetInputLayout(nullptr);
+    state.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    state.context->VSSetShader(state.vertexShader.Get(), nullptr, 0);
+    state.context->PSSetShader(state.transitionShader.Get(), nullptr, 0);
+    state.context->GSSetShader(nullptr, nullptr, 0);
+    ID3D11Buffer* constants = state.constants.Get();
+    state.context->PSSetConstantBuffers(0, 1, &constants);
+    ID3D11ShaderResourceView* images[]{ state.previousSnapshotView.Get(), state.nextSnapshotView.Get() };
+    state.context->PSSetShaderResources(0, 2, images);
+    ID3D11SamplerState* sampler = state.linearSampler.Get();
+    state.context->PSSetSamplers(0, 1, &sampler);
+    state.context->Draw(3, 0);
+    ID3D11ShaderResourceView* empty[]{ nullptr, nullptr };
+    state.context->PSSetShaderResources(0, 2, empty);
+    return true;
+}
+
+void GpuCanvasRenderer::clear() {
+    cancelTransition();
+    impl_->imageView.Reset();
+    impl_->texture.Reset();
+    impl_->videoOutput.Reset();
+    impl_->retainedSource.release();
+    impl_->retainedVideo = {};
+    impl_->width = impl_->height = 0;
+}
+
+} // namespace jark

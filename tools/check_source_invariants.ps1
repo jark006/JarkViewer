@@ -355,7 +355,7 @@ Report ((Read-Source "JarkViewer/src/BatchProcessor.cpp") -match 'thread_local I
 # 16. 缓存命中状态在 move 前记录，不能检查已经移空的 loadedAsset。
 $mainCpp = Read-Source "JarkViewer/src/main.cpp"
 Report (($mainCpp -match 'const bool loaded = loadedAsset != nullptr') -and
-    ($mainCpp -match 'animationMode = \(!loaded \|\| direction == 0\)')) `
+    ($mainCpp -match 'animationMode = \(!loaded \|\| !transitionPrepared\)')) `
     "切图动画使用 move 前记录的缓存命中状态"
 
 # 17. 自检必须尊重脚本的重定向，不能把第三方海量 stderr 诊断强制刷回控制台。

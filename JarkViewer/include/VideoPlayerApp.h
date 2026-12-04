@@ -5,12 +5,12 @@
 // `wWinMain` 按入参在「看图窗口」与它之间**二选一构造**，另一个对象根本不构造——
 // 所以播放器里不可能出现"按 P 进幻灯片""按 Q 旋转图片"这类串味：两边不共享任何输入处理。
 //
-// 它只做三件事：把输入翻译成 VideoPlayback 的调用、把当前帧画到画布（复用 CanvasRenderer）、
+// 它只做三件事：把输入翻译成 VideoPlayback 的调用、把当前帧交给共享 GPU 渲染器、
 // 按状态画底部条带（ImGui 前景绘制列表，只画不用它做输入捕获）。
 // 没有视频帧时退化成 InfoScreen 静态画面：打不开 = 失败占位（不画条带）；
 // 有音轨没视频轨 = 音频画面（静态底板 + 每帧叠上去的实时频谱，条带**常驻**）。
 //
-// 键位与条带规格见 AGENTS.md「简易播放器」一节。
+// 键位与条带规格见 docs/media-playback.md。
 //
 // 窗口几何（位置/大小/最大化/所在显示器）与看图窗口**共用同一份记忆**
 // （SettingParameter::rect/showCmd/monitorDevice）：谁退出谁写、谁启动谁读，
@@ -40,7 +40,8 @@ public:
     bool showsContextMenu() const override { return false; }
 
     HRESULT Initialize(HINSTANCE hInstance) override;
-    void OnWindowCreated() override;
+    void OnDeviceCreated() override;
+    DWORD frameWaitMilliseconds() const override;
     void DrawScene() override;
     void DrawUi() override;
     bool hasVisibleWindows() const override { return false; } // 只用 ImGui 画条带，不做输入捕获
@@ -75,11 +76,13 @@ private:
     // 当前是不是"纯音频画面"（打开了但没有视频轨）：条带是否常驻也看它
     bool showsAudioScreen() const;
     void updateFitView();
-    // 把当前帧按"适应窗口"的屏幕尺寸重采样后画到画布（1:1 采样，见 .cpp 里的说明）
+    // GPU 完成转换、旋转、采样和合成；CPU 帧只上传一次。
     void drawFitFrame();
-    // 纯音频画面：把当前播放位置的实时频谱画到 InfoScreen 画好的底板上（每帧调用）
+    // 纯音频画面：用 ImGui 绘制频谱，静态底板不用重复上传。
     void drawAudioSpectrum();
     void requestExit();
+    void recordPlaybackTime(int64_t now);
+    void logPlaybackStatistics();
 
     // —— 底部条带的几何（客户区坐标，全部按 uiScale 缩放）——
     float barHeight() const;
@@ -94,16 +97,21 @@ private:
 
     jark::VideoPlayback playback_;
 
-    cv::Mat frame_;                  // 当前显示的视频帧（与播放器内部共享像素，浅拷贝即可）
-    cv::Mat displayFrame_;           // frame_ 重采样到屏幕尺寸的副本（只在能 1:1 绘制时存在）
+    jark::VideoFrame frame_;         // 暂停/resize 保留完整 GPU 帧引用或 CPU 像素
+    uint64_t frameToken_ = 0;        // 区分 CPU 像素地址被分配器复用的新帧
     cv::Mat placeholder_;            // 打开失败时的占位画面（Size/DPI 变化才重画）
     uint64_t placeholderStamp_ = 0;
     jark::ViewState view_{};         // 适应窗口：名义尺寸 = 帧尺寸
-    jark::ViewState fitView_{};      // 画 displayFrame_ 用的视图：名义尺寸 = fitSize_，采样 1:1
-    cv::Size fitSize_{};             // 画面在屏幕上的像素尺寸（1:1 时等于帧尺寸）
     cv::Size viewFrameSize_{};       // 视图是按这个帧尺寸算的（换片/窗口变化要重算）
     int viewWinWidth_ = 0;
     int viewWinHeight_ = 0;
+    int64_t lastUiFrameMs_ = 0;
+    bool placeholderDirty_ = true;
+    int64_t videoFramesPresented_ = 0;
+    int64_t playingTimeMs_ = 0;
+    int64_t pausedTimeMs_ = 0;
+    int64_t timingAtMs_ = 0;
+    bool timingPlaying_ = false;
 
     // 媒体信息面板：是否打开、面板矩形（客户区坐标，不画时清空）与滚动位置
     bool showInfo_ = false;
