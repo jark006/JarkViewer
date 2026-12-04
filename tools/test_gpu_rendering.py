@@ -179,13 +179,13 @@ def settings(path, smooth=True, hardware=True, one_to_one=False, switch_animatio
     data[:17] = b"JarkViewerSetting"
     struct.pack_into("<4iI3I", data, 32, 30, 30, 830, 630, 1, 100, 100, 1)
     data[66] = one_to_one
-    data[67] = 1  # hide navigator, leave image pixels unobstructed
+    data[67] = 0  # showNavigator: hide navigator, leave image pixels unobstructed
     data[68] = rotate_animation
     data[71] = 1
     struct.pack_into("<I", data, 72, switch_animation)
     struct.pack_into("<III", data, 80, 5, 2, 2)  # slideshow seconds, dark theme, English
-    data[1210] = not smooth
-    data[1211] = not hardware
+    data[1210] = smooth
+    data[1211] = hardware
     extensions = b"png,bmp,gif,svg"
     data[3296:3296 + len(extensions)] = extensions
     path.write_bytes(data)

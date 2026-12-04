@@ -146,9 +146,6 @@ private:
 
         // 勾选项排成 2 列（偶数下标在左列）。ImGui 没有等宽列：第二列起点取第一列
         // （偶数下标项）中最长文本的宽度，再补上勾选框本身（框宽 + 框与文本间距）和一个列间距。
-        bool showNavigator = !parameter.hideNavigator;
-        bool smoothZoom = !parameter.disableZoomSmoothing;
-        bool videoHardwareDecode = !parameter.disableVideoHardwareDecode;
         bool reverseWasdPan = parameter.reverseWasdPan != 0;
         struct CheckItem {
             const char* label;
@@ -160,12 +157,12 @@ private:
             { getUIString(14), &parameter.isNoteBeforeDelete },
             { getUIString(15), &parameter.enableColorManagement },
             { getUIString(54), &parameter.isOneToOnePreferred },
-            { getUIString(kStrShowNavigator), &showNavigator }, // 界面上是"显示"，存储取反
+            { getUIString(kStrShowNavigator), &parameter.showNavigator },
             { getUIString(171), &parameter.livePhotoAutoPlaySound }, // 实况自动播放声音（默认静音）
             { getUIString(kStrStopAtLast), &parameter.stopAtListEnd },          // 到最后一张停住
             { getUIString(kStrBlackFullscreen), &parameter.blackFullscreenBackground }, // 全屏纯黑背景
-            { getUIString(kStrSmoothZoom), &smoothZoom }, // 界面上是"平滑"，存储取反
-            { getUIString(kStrVideoHardwareDecode), &videoHardwareDecode }, // 视频硬解（默认开，存储取反）
+            { getUIString(kStrSmoothZoom), &parameter.enableZoomSmoothing },
+            { getUIString(kStrVideoHardwareDecode), &parameter.allowVideoHardwareDecode }, // 视频硬解（默认开）
             { getUIString(kStrReverseWasdPan), &reverseWasdPan },
         };
         float secondColumn = 0.0f;
@@ -179,9 +176,6 @@ private:
                 ImGui::SameLine(secondColumn);
             ImGui::Checkbox(checkItems[index].label, checkItems[index].value);
         }
-        parameter.hideNavigator = !showNavigator; // 循环后同步回存储（✕ 收起鸟瞰也是写这个字段）
-        parameter.disableZoomSmoothing = !smoothZoom;
-        parameter.disableVideoHardwareDecode = !videoHardwareDecode;
         parameter.reverseWasdPan = reverseWasdPan ? 1u : 0u;
 
         ImGui::Spacing();
@@ -613,8 +607,8 @@ private:
     static constexpr uint32_t kStrSortSize = 186;
     static constexpr uint32_t kStrStopAtLast = 187;
     static constexpr uint32_t kStrBlackFullscreen = 188;
-    static constexpr uint32_t kStrSmoothZoom = 189; // 放大时平滑插值（存储字段取反：disableZoomSmoothing）
-    static constexpr uint32_t kStrVideoHardwareDecode = 195; // 视频硬件解码（存储字段取反：disableVideoHardwareDecode）
+    static constexpr uint32_t kStrSmoothZoom = 189; // 放大时平滑插值
+    static constexpr uint32_t kStrVideoHardwareDecode = 195; // 视频硬件解码
     static constexpr uint32_t kStrReverseWasdPan = 213;
     static constexpr uint32_t kStrNetdiskHint = 166;
     static constexpr uint32_t kStrAboutLinks = 167;

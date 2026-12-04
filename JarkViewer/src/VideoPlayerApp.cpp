@@ -232,7 +232,7 @@ void VideoPlayerApp::drawFitFrame() {
         (std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.height))));
     cv::Mat scaled;
     const bool shrinking = view_.zoom < ZOOM_BASE;
-    const bool smooth = shrinking || !GlobalVar::settingParameter.disableZoomSmoothing;
+    const bool smooth = shrinking || GlobalVar::settingParameter.enableZoomSmoothing;
     if (size == frame_.image.size())
         scaled = frame_.image;
     else

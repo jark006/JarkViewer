@@ -38,10 +38,11 @@ def main():
     settings[:17] = b"JarkViewerSetting"
     struct.pack_into("<4iI", settings, 32, 0, 0, 1000, 800, 1)
     struct.pack_into("<III", settings, 52, 100, 100, 1)
-    settings[67] = 1  # 关闭鸟瞰，避免红色缩略图参与像素定位。
+    settings[67] = 0  # showNavigator：关闭鸟瞰，避免红色缩略图参与像素定位。
     settings[70:72] = bytes([1, 1])
     struct.pack_into("<IIII", settings, 72, 0, 0, 5, 2)
-    settings[1210] = 1  # 避免静止重采样影响红色标记的位置测量。
+    settings[1210] = 0  # enableZoomSmoothing：避免静止重采样影响红色标记的位置测量。
+    settings[1211] = 1  # 维持默认允许视频硬解。
     # 只改原 reserve 第一个 uint32，其余保留字节和关联清单必须原样往返。
     settings[1216:3296] = bytes((index * 13 + 7) % 256 for index in range(2080))
     settings[3296:3304] = b"png,jpg\0"

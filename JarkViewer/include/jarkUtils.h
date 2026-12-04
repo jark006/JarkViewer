@@ -126,6 +126,7 @@ inline constexpr ThemeColor lightTheme{
 
 // 不要随意更改此结构体的成员顺序或大小，否则会导致设置文件无法兼容
 // 设置文件大小固定为4096字节
+// 显示/启用开关按正向值读写；旧版取反的三个字节按新含义读取，不做迁移。
 struct SettingParameter {
     // 常见格式
     static inline std::string_view defaultExtList{ 
@@ -142,7 +143,7 @@ struct SettingParameter {
     bool printerBalancedBrightness = false;// 是否均衡亮度 文档优化
 
     bool isOneToOnePreferred = false;      // 打开图片时优先1:1
-    bool hideNavigator = false;            // 原 reserve2，原位复用：旧设置默认显示鸟瞰图
+    bool showNavigator = true;             // 显示鸟瞰图；原 reserve2 原位复用
 
     bool isAllowRotateAnimation = true;
     bool isAllowZoomAnimation = true;
@@ -175,14 +176,12 @@ struct SettingParameter {
     uint32_t sortMode = 0;                  // 文件列表排序 0:名称(自然序) 1:修改时间(新→旧) 2:文件大小(大→小)
     bool stopAtListEnd = false;             // 浏览到最后/第一张时停住，不首尾循环（幻灯片同理）
     bool blackFullscreenBackground = false; // 全屏时画布用纯黑背景（默认为当前主题背景色）
-    // 关掉超过 100% 放大时的平滑插值；缩小始终抗锯齿，100% 保持像素对齐。
-    // 取反命名：旧设置文件里这一字节是 0，默认就是开启平滑；勾选框显示 !disableZoomSmoothing。
-    // 占的是 blackFullscreenBackground 之后的原对齐填充字节，已有字段偏移不变。
-    bool disableZoomSmoothing = false;
-    // 关掉视频硬件解码（D3D11VA），同样取反命名：旧设置文件里这一字节是 0，默认就是优先硬解，
-    // 取消勾选才强制软解——给"某块显卡驱动解出来花屏/闪屏"的用户一个逃生开关。
-    // 同样占原对齐填充字节，不挪动已有字段。
-    bool disableVideoHardwareDecode = false;
+    // 超过 100% 放大时使用平滑插值；缩小始终抗锯齿，100% 保持像素对齐。
+    // 占原对齐填充字节，保持已有字段偏移；正向存储，首次启动默认开启。
+    bool enableZoomSmoothing = true;
+    // 允许优先尝试视频硬件解码（D3D11VA），不可用或失败时仍回退软解。
+    // 取消勾选可强制软解以绕开驱动花屏；同样占原对齐填充字节。
+    bool allowVideoHardwareDecode = true;
 
     // 从原 reserve 首项划出，旧设置为 0 时维持既有键盘平移方向；不影响播放器或鼠标拖动。
     uint32_t reverseWasdPan = 0;
@@ -270,7 +269,7 @@ struct SettingParameter {
 };
 
 static_assert(sizeof(SettingParameter) == 4096, "sizeof(SettingParameter) != 4096");
-static_assert(offsetof(SettingParameter, hideNavigator) == 67);
+static_assert(offsetof(SettingParameter, showNavigator) == 67);
 static_assert(offsetof(SettingParameter, legacyRightClickAction) == 92);
 static_assert(offsetof(SettingParameter, monitorDevice) == 96);
 static_assert(offsetof(SettingParameter, livePhotoAutoPlaySound) == 160);
@@ -279,8 +278,8 @@ static_assert(offsetof(SettingParameter, externalEditor) == 682);
 static_assert(offsetof(SettingParameter, sortMode) == 1204);
 static_assert(offsetof(SettingParameter, stopAtListEnd) == 1208);
 static_assert(offsetof(SettingParameter, blackFullscreenBackground) == 1209);
-static_assert(offsetof(SettingParameter, disableZoomSmoothing) == 1210); // 占原对齐填充
-static_assert(offsetof(SettingParameter, disableVideoHardwareDecode) == 1211); // 同上，也是对齐填充
+static_assert(offsetof(SettingParameter, enableZoomSmoothing) == 1210); // 占原对齐填充
+static_assert(offsetof(SettingParameter, allowVideoHardwareDecode) == 1211); // 同上，也是对齐填充
 static_assert(offsetof(SettingParameter, reverseWasdPan) == 1212);
 static_assert(offsetof(SettingParameter, reserve) == 1216);
 static_assert(offsetof(SettingParameter, extCheckedListStr) == 3296);

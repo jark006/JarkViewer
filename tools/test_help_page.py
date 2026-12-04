@@ -44,7 +44,8 @@ def main():
     check(process.returncode == 0, "语言自检正常结束")
     blocks = re.findall(r"\[help:(\d+)\]\n(.*?)\n\[/help\]", report.read_text(encoding="utf-8"), re.S)
     check(len(blocks) == 30, "六种语言均包含五组操作", groups=len(blocks))
-    counts = {205: 8, 206: 9, 207: 11, 208: 4, 209: 10}
+    # 包含看图的幻灯片快捷键，以及播放器独立的 Ctrl+W 退出条目。
+    counts = {205: 8, 206: 10, 207: 11, 208: 4, 209: 11}
     catalogs = []
     for language in range(6):
         catalog = {}
@@ -63,7 +64,7 @@ def main():
     check(all([row.split("\t")[1] for row in catalog[206]] ==
               [row.split("\t")[1] for row in catalogs[0][206]] for catalog in catalogs),
           "六种语言的看图快捷键一致")
-    print("PASS language catalogs: 6 x 42 actions", flush=True)
+    print(f"PASS language catalogs: 6 x {sum(counts.values())} actions", flush=True)
 
     user, gdi, kernel = ct.windll.user32, ct.windll.gdi32, ct.windll.kernel32
     user.SetProcessDpiAwarenessContext.argtypes = [ct.c_void_p]
@@ -123,7 +124,7 @@ def main():
         time.sleep(0.06)
         user.mouse_event(4, 0, 0, 0, 0)
         time.sleep(0.22)
-        move(hwnd, 20, 20)
+        move(hwnd, *idle_pointer)
 
     def capture(hwnd, name):
         rect = wt.RECT()
@@ -148,13 +149,27 @@ def main():
             gdi.DeleteDC(memory)
             user.ReleaseDC(hwnd, screen)
 
+    def category_geometry(image, left, top, width, scale):
+        # 首个分类默认选中；比较按钮左侧的填充色，定位完整按钮行，避开文字和翻译折行。
+        first = round(left + 14 * scale + 4)
+        second = round(first + (width - 28 * scale) / 3)
+        start, end = round(top + 120 * scale), min(image.shape[0], round(top + 245 * scale))
+        different = np.flatnonzero(np.any(image[start:end, first] != image[start:end, second], axis=1))
+        runs = np.split(different, np.flatnonzero(np.diff(different) > 1) + 1)
+        row = max(runs, key=len)
+        check(len(row) >= 24 * scale, "定位帮助分类按钮行")
+        button_top, button_bottom = start + row[0], start + row[-1] + 1
+        centers = [left + (width - 28 * scale) * (index + 0.5) / 3 + 14 * scale for index in range(3)]
+        return centers, (button_top + button_bottom) / 2, button_top + 4 * scale, button_bottom
+
     for language in map(int, args.languages.split(",")):
         for mode in (1, 2):
             settings = bytearray(4096)
-            settings[:16] = b"JarkViewerSetting"
+            settings[:17] = b"JarkViewerSetting"
             struct.pack_into("<4iI", settings, 32, 0, 0, 1100, 850, 1)
             struct.pack_into("<III", settings, 52, 100, 100, 1)
-            settings[68:72] = bytes([1, 1, 1, 1])
+            settings[67:72] = bytes([1, 1, 1, 1, 1])
+            settings[1210:1212] = bytes([1, 1])  # 平滑与视频硬解的正向默认值。
             struct.pack_into("<IIII", settings, 72, 0, 0, 5, mode)
             (root / "JarkViewer.db").write_bytes(settings)
             process = subprocess.Popen([exe, "--lang", str(language)], cwd=root,
@@ -177,39 +192,45 @@ def main():
                 time.sleep(0.08)
                 user.keybd_event(0x72, 0, 2, 0)
                 time.sleep(0.4)
-                move(hwnd, 20, 20)
                 rect = wt.RECT()
                 user.GetClientRect(hwnd, ct.byref(rect))
                 scale = user.GetDpiForWindow(hwnd) / 96
                 width, height = min(680 * scale, rect.right - 8 * scale), min(640 * scale, rect.bottom - 8 * scale)
                 left, top = (rect.right - width) / 2, (rect.bottom - height) / 2
-                content = np.s_[round(top + 196 * scale):round(top + height - 14 * scale),
-                                round(left + 14 * scale):round(left + width - 30 * scale)]
-                navigation = np.s_[round(top + 72 * scale):round(top + 182 * scale),
-                                   round(left + 14 * scale):round(left + width - 14 * scale)]
+                # 停在设置标题栏，避免主画面的悬停图标进入固定导航区域的截图。
+                idle_pointer = (left + width / 2, top + 16 * scale)
+                move(hwnd, *idle_pointer)
                 prefix = f"lang-{language}-theme-{mode}"
-                initial, last = None, None
+                initial = capture(hwnd, f"{prefix}-category-0")
+                centers, button_y, probe_y, button_bottom = category_geometry(initial, left, top, width, scale)
+                selected_fill = initial[round(probe_y), round(centers[0])]
+                content = np.s_[round(button_bottom + 12 * scale):round(top + height - 14 * scale),
+                                round(left + 14 * scale):round(left + width - 30 * scale)]
+                navigation = np.s_[round(top + 72 * scale):round(button_bottom + 8 * scale),
+                                   round(left + 14 * scale):round(left + width - 14 * scale)]
+                last = None
                 for category in range(3):
                     if category:
-                        click(hwnd, left + (width - 28 * scale) * (category + 0.5) / 3 + 14 * scale,
-                              top + 162 * scale)
-                    image = capture(hwnd, f"{prefix}-category-{category}")
-                    if initial is None:
-                        initial = image
+                        click(hwnd, centers[category], button_y)
+                    image = capture(hwnd, f"{prefix}-category-{category}") if category else initial
+                    selected = [np.array_equal(image[round(probe_y), round(center)], selected_fill) for center in centers]
+                    check(selected == [index == category for index in range(3)], "只有当前分类按钮选中",
+                          language=language, theme=mode, category=category)
                     if last is not None:
                         diff = np.mean(np.any(image[content] != last[content], axis=2))
-                        check(diff > 0.05, "分类切换显示不同正文", language=language, theme=mode, category=category)
+                        # 按钮状态与正文同时验证；稀疏文本的不同内容不要求占满正文面积的 5%。
+                        check(diff > 0.01, "分类切换显示不同正文", language=language, theme=mode, category=category)
                     point = move(hwnd, left + width / 2, top + height / 2)
                     user.PostMessageW(hwnd, 0x020A, ((-120 * 50) & 0xFFFF) << 16,
                                       (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16))
                     time.sleep(0.25)
-                    move(hwnd, 20, 20)
+                    move(hwnd, *idle_pointer)
                     bottom = capture(hwnd, f"{prefix}-category-{category}-bottom")
                     check(np.mean(np.any(bottom[content] != image[content], axis=2)) > 0.05,
                           "帮助正文可以滚动至后续内容", language=language, category=category)
                     check(np.array_equal(bottom[navigation], image[navigation]), "滚动不移动标题和分类导航")
                     last = image
-                click(hwnd, left + 100 * scale, top + 162 * scale)
+                click(hwnd, centers[0], button_y)
                 returned = capture(hwnd, f"{prefix}-returned")
                 check(np.array_equal(returned[content], initial[content]), "切回分类恢复页首内容")
                 # 通过右下角抓手缩至设置窗口最小尺寸，覆盖长翻译的纵向折行。
@@ -220,7 +241,7 @@ def main():
                          top + height - 2 - 60 * scale * step / 6)
                 user.mouse_event(4, 0, 0, 0, 0)
                 time.sleep(0.2)
-                move(hwnd, 20, 20)
+                move(hwnd, *idle_pointer)
                 narrow = capture(hwnd, f"{prefix}-narrow")
                 check(np.mean(np.any(narrow[content] != returned[content], axis=2)) > 0.05,
                       "窄窗口重新排版", language=language, theme=mode)

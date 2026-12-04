@@ -642,7 +642,7 @@ public:
         // blocked=true 会把浮层整个停用（不画、也不吃鼠标）：幻灯片播放期间与"有二级窗口/
         // 没图"同一种状态
         navigation.sync(viewState(), { winWidth, winHeight }, uiScale(),
-            !GlobalVar::settingParameter.hideNavigator,
+            GlobalVar::settingParameter.showNavigator,
             anyWindowVisible() || !hasImage || hidesOverlayUi(),
             navigationImageVersion, curFileIdx);
     }
@@ -670,7 +670,7 @@ public:
         }
         // 鸟瞰面板右上角的 ✕：收起鸟瞰图，等同取消设置里的「显示鸟瞰图」勾选（随退出统一写盘）
         if (event.closeNavigator)
-            GlobalVar::settingParameter.hideNavigator = true;
+            GlobalVar::settingParameter.showNavigator = false;
         if (event.selected >= 0 && event.selected != curFileIdx)
             operateQueue.push({ ActionENUM::jumpToImage, event.selected, 0, directoryVersion });
         if (event.slide)
@@ -1576,7 +1576,7 @@ public:
         if (m_gpuCanvas && !source.empty() && !view.sourcePreRotated) {
             cv::Mat blockImage;
             jark::ViewState blockView = view;
-            if (view.zoom < view.zoomBase || (view.zoom > view.zoomBase && !GlobalVar::settingParameter.disableZoomSmoothing)) {
+            if (view.zoom < view.zoomBase || (view.zoom > view.zoomBase && GlobalVar::settingParameter.enableZoomSmoothing)) {
                 const auto block = jark::resampleVisibleRegion(source, view, canvasSize);
                 if (block.valid) {
                     blockImage = block.image;
@@ -1658,7 +1658,7 @@ public:
     mutable bool smoothBlockWakeup_ = false;
 
     const jark::ResampledView* activeSmoothBlock(const cv::Mat& srcImg, cv::Size canvasSize) const {
-        if (GlobalVar::settingParameter.disableZoomSmoothing && curPar.zoomCur >= curPar.ZOOM_BASE)
+        if (!GlobalVar::settingParameter.enableZoomSmoothing && curPar.zoomCur >= curPar.ZOOM_BASE)
             return nullptr;
         if (srcImg.empty() || srcImg.depth() != CV_8U || srcImg.channels() == 2)
             return nullptr;
@@ -1783,7 +1783,7 @@ public:
             auto start_clock = steady_clock::now();
             auto view = rotateImage(tmpCanvas, i)(cv::Rect((maxEdge - winWidth) / 4, (maxEdge - winHeight) / 4, winWidth / 2, winHeight / 2));
             cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0,
-                curPar.zoomCur > curPar.ZOOM_BASE && GlobalVar::settingParameter.disableZoomSmoothing ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+                curPar.zoomCur > curPar.ZOOM_BASE && !GlobalVar::settingParameter.enableZoomSmoothing ? cv::INTER_NEAREST : cv::INTER_LINEAR);
 
             updateMainCanvas();
 
@@ -1814,7 +1814,7 @@ public:
             auto start_clock = steady_clock::now();
             auto view = rotateImage(tmpCanvas, i)(cv::Rect((maxEdge - winWidth) / 4, (maxEdge - winHeight) / 4, winWidth / 2, winHeight / 2));
             cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0,
-                curPar.zoomCur > curPar.ZOOM_BASE && GlobalVar::settingParameter.disableZoomSmoothing ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+                curPar.zoomCur > curPar.ZOOM_BASE && !GlobalVar::settingParameter.enableZoomSmoothing ? cv::INTER_NEAREST : cv::INTER_LINEAR);
 
             updateMainCanvas();
 

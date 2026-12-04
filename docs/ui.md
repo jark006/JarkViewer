@@ -38,14 +38,17 @@ vendored ImGui 有 `[JarkViewer 本地修改]`：`imgui.cpp::RenderWindowTitleBa
 
 ## 设置与多语言
 
-设置布局与覆盖顺序见 [持久设置](architecture.md#持久设置)。兼容字段的语义包括：
+设置布局与覆盖顺序见 [持久设置](architecture.md#持久设置)。持久字段的布局与语义包括：
 
-| 字段 | 兼容约定 |
+| 字段 | 布局与语义 |
 | --- | --- |
 | `legacyRightClickAction` | 旧右键动作字段保留占位；右键当前只打开菜单 |
-| `hideNavigator` | 原 `reserve2` 原位复用，旧值 0 表示显示 |
-| `disableZoomSmoothing` / `disableVideoHardwareDecode` | 取反存储，旧值 0 默认开启 |
+| `showNavigator` | 偏移 67，原 `reserve2` 原位复用；1 表示显示，首次启动默认开启 |
+| `enableZoomSmoothing` | 偏移 1210，复用原对齐填充；1 表示放大时平滑，首次启动默认开启 |
+| `allowVideoHardwareDecode` | 偏移 1211，复用原对齐填充；1 表示允许优先硬解，失败仍回退软解，首次启动默认开启 |
 | `reverseWasdPan` | 使用原 reserve 的首个 uint32（偏移 1212），reserve 后移至 1216；关联清单仍在 3296，总长 4096。读到大于 1 的值回落为 0 |
+
+鸟瞰、放大平滑和视频硬解按正向值直接绑定勾选框，不再使用临时取反变量。旧设置文件的这三个字节按新语义读取，原选择会反转，不做版本迁移；结构大小和字段偏移保持不变。
 
 WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋转后尺寸夹取的规则保留。回归 `test_wasd_pan.py`。
 
@@ -63,7 +66,7 @@ WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋
 - 预览带展开区域与触发区域一致，鸟瞰区域豁免；当前图严格水平居中，两侧不足留空且不可点。滚轮/按钮/点击命中后拦截画布操作。
 - `navigateImage` 是绝对位置，同 generation 覆盖合并，不按 slide 增量相加；动作带图像/目录版本，换图、旋转或改尺寸使旧坐标失效。
 - 浮层按下后的移动/抬起由它收尾，出控件也不转交画布；失焦后吞掉残余抬起。开工具窗或切图 cancel 手势。
-- 直接点缩略图使用 `direction=0`，不准备滑动动画；切换前停止旧媒体。鸟瞰的关闭按钮只改变 `hideNavigator`，不影响预览带。
+- 直接点缩略图使用 `direction=0`，不准备滑动动画；切换前停止旧媒体。鸟瞰的关闭按钮把 `showNavigator` 设为 false，不影响预览带。
 - 幻灯片期间隐藏导航、EXIF、按钮、播放条、角标和加载提示，同时禁用对应命中；左右边缘换图保留。停止后恢复，临时显隐不落盘。
 
 `ThumbnailService` 取图顺序为内存 → `JarkViewer.thumbnail` → Shell 仅查缓存 → Shell 正常提取 → 私有 `ImageDatabase` 本地解码。Shell 经系统 surrogate，禁止 `WTS_EXTRACTINPROC` 和直接加载 provider DLL。

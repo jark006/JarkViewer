@@ -174,7 +174,7 @@ finally {
 if($CheckSettings) {
     $settings=Join-Path (Split-Path $Exe) 'JarkViewer.db'
     $bytes=[IO.File]::ReadAllBytes($settings)
-    if($bytes.Length -ne 4096 -or $bytes[67] -ne 1){ throw 'Navigator preference was not persisted' }
+    if($bytes.Length -ne 4096 -or $bytes[67] -ne 0){ throw 'Navigator preference was not persisted' }
     $proc=Start-Process -FilePath $Exe -ArgumentList ('"'+$Image+'"') -PassThru
     try {
         Start-Sleep -Seconds 3

@@ -87,16 +87,20 @@ def main():
 
     def capture(name, mode=1, hover=None, click=None):
         # 固定布局的测试设置：header[32]/RECT[16]/showCmd，UI_Mode 位于偏移 84。
+        # RECT 是物理像素，随 DPI 放大窗口，确保底部语言行也在可见区域内。
+        window_width, window_height = round(1000 * scale), round(800 * scale)
         settings = bytearray(4096)
-        settings[:16] = b"JarkViewerSetting"
-        struct.pack_into("<4iI", settings, 32, 0, 0, 1000, 800, 1)
+        settings[:17] = b"JarkViewerSetting"
+        struct.pack_into("<4iI", settings, 32, 0, 0, window_width, window_height, 1)
         struct.pack_into("<III", settings, 52, 100, 100, 1)
-        settings[68:72] = bytes([1, 1, 1, 1])
+        settings[67:72] = bytes([1, 1, 1, 1, 1])
+        settings[1210:1212] = bytes([1, 1])  # 平滑与视频硬解的正向默认值。
         struct.pack_into("<IIII", settings, 72, 0, 0, 5, mode)
         (root / "JarkViewer.db").write_bytes(settings)
         command = ["pwsh", "-NoProfile", "-File", str(capture_script), "-Exe", str(exe),
                    "-Argument", "--lang 0", "-Keys", "{F1}", "-Out", str(root / f"{name}.png"),
-                   "-WaitMs", "800", "-AfterKeysMs", "400", "-LogicWidth", "1000"]
+                   "-WaitMs", "800", "-AfterKeysMs", "400", "-LogicWidth", str(window_width)]
+        # 控件定位来自截图的物理像素；让捕获脚本按物理窗口宽度换算，避免二次 DPI 缩放。
         if click:
             command.extend(["-Click", f"{click[0] - frame},{click[1] - title}"])
         command.extend(["-Hover", f"{hover[0] - frame},{hover[1] - title}" if hover else "20,20"])

@@ -814,7 +814,7 @@ namespace {
         overlay.cancel();
         check(!overlay.ownsGesture() && overlay.mouseUp(1).handled, "失捕获取消后吞掉残余抬起");
         check(!overlay.mouseDown({ 500, 400 }, 1).handled, "非浮层区域不拦截主图");
-        // 面板右上角的 ✕：按下即请求收起（上层写进 settingParameter.hideNavigator），且不进入拖动
+        // 面板右上角的 ✕：按下即请求收起（上层将 settingParameter.showNavigator 设为 false），且不进入拖动
         const cv::Rect2f closeRect = overlay.closeRect();
         const cv::Point closeCenter{
             static_cast<int>(closeRect.x + closeRect.width / 2),
@@ -2164,17 +2164,17 @@ namespace {
                     checker.at<cv::Vec3b>(y, x) = cv::Vec3b(((x + y) & 1) ? 235 : 20,
                         ((x + y) & 1) ? 235 : 20, ((x + y) & 1) ? 235 : 20);
 
-            const bool savedSmoothingDisabled = GlobalVar::settingParameter.disableZoomSmoothing;
+            const bool savedSmoothingEnabled = GlobalVar::settingParameter.enableZoomSmoothing;
             for (const double scale : { 0.5, 0.137 }) {
-                for (const bool smoothingDisabled : { false, true }) {
-                    GlobalVar::settingParameter.disableZoomSmoothing = smoothingDisabled;
+                for (const bool smoothingEnabled : { false, true }) {
+                    GlobalVar::settingParameter.enableZoomSmoothing = smoothingEnabled;
                     jark::ViewState view;
                     view.imageWidth = checker.cols;
                     view.imageHeight = checker.rows;
                     view.zoomBase = 1 << 16;
                     view.zoom = static_cast<int64_t>(std::llround(view.zoomBase * scale));
                     view.border = false;
-                    const std::string tag = std::format("1×1 棋盘 {:.3f}x 平滑={}：", scale, !smoothingDisabled);
+                    const std::string tag = std::format("1×1 棋盘 {:.3f}x 平滑={}：", scale, smoothingEnabled);
 
                     cv::Mat reference(canvasSize, CV_8UC4);
                     jark::drawImageToCanvas(checker, reference, view);
@@ -2205,7 +2205,7 @@ namespace {
                         std::format("{}平均亮度接近128（{:.2f} / {:.2f}）", tag, mean[0], renderedMean[0]));
                 }
             }
-            GlobalVar::settingParameter.disableZoomSmoothing = savedSmoothingDisabled;
+            GlobalVar::settingParameter.enableZoomSmoothing = savedSmoothingEnabled;
         }
 
         // 透明像素的隐藏绿色不得参与颜色平均：红/透明相间缩半后应为半透明纯红。

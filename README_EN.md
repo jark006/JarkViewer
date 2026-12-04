@@ -127,6 +127,8 @@ The Help page in Settings (`F3`) also provides a shortcut reference.
 - **Languages and themes**: Simplified Chinese / Traditional Chinese / English / Japanese / Korean / Russian, following the system or selected manually, with light and dark themes.
 - **Context menu**: copy EXIF / file path / image data, open the file location, and access file management, video export, printing, editing and other common actions.
 
+Upgrade note: the navigator, smooth enlargement and hardware video decoding remain enabled by default. When using a settings file from an older version, the three saved switch states will be reversed; review them in **Settings → General**.
+
 ## 🎬 Player (video / audio)
 
 Open a video or audio file from the command line, drag-and-drop or the Open dialog to enter the standalone player window. Video and audio files are excluded from image browsing in the same folder.

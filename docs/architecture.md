@@ -56,6 +56,8 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 
 `SettingParameter` 按固定 4096 字节整体持久化。保留成员偏移和旧字段占位，新增设置复用明确预留空间并验证旧设置兼容；不要随意重排、删除或扩张布局。
 
+`showNavigator`、`enableZoomSmoothing`、`allowVideoHardwareDecode` 原位改为正向开关（1=显示/启用），首次启动默认 true；旧配置中的这三项直接按新含义读取，接受选择反转，不做语义迁移。
+
 `loadSettings()` 整体赋值，命令行/环境变量临时覆盖要在读盘后应用。`--lang` 经 `pendingLanguageOverride` 传递，保存时恢复原语言，临时覆盖不落盘。
 
 查看器与播放器共用 `rect` / `showCmd` / `monitorDevice`，窗口几何互相继承。全屏退出保存进入全屏前的 `WINDOWPLACEMENT`，包含最大化状态；不能保存无边框满屏矩形，也不能简单跳过保存而丢掉进全屏前的调整。

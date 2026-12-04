@@ -183,11 +183,11 @@ namespace {
         return reference;
     }
 
-    // 设置页的「视频硬件解码」是取反存储的：旧设置文件里这一字节是 0，默认就是优先硬解
+    // 设置允许优先尝试硬解；显式强制软解的调用仍优先于持久设置。
     bool hardwareDecodeAllowed(const MediaDecoder::VideoDecodeMode mode) {
         if (mode == MediaDecoder::VideoDecodeMode::SoftwareOnly)
             return false;
-        return !GlobalVar::settingParameter.disableVideoHardwareDecode;
+        return GlobalVar::settingParameter.allowVideoHardwareDecode;
     }
 
     // "J 格式"（yuvj*）的语义就是全范围（JPEG/PC range）：libswscale 自己也是这么认的

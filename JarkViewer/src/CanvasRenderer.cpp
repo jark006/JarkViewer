@@ -306,7 +306,7 @@ void drawImageToCanvas(const cv::Mat& srcImage, cv::Mat& canvas, const ViewState
     // GPU 不可用以及离屏导出/切图动画使用此路径。缩小时无条件低通，放大才受设置控制。
     if (!view.sourcePreRotated && view.sourceLeft == 0.0 && view.sourceTop == 0.0 &&
         view.sourceWidth == 1.0 && view.sourceHeight == 1.0 &&
-        (view.zoom < view.zoomBase || (view.zoom > view.zoomBase && !GlobalVar::settingParameter.disableZoomSmoothing))) {
+        (view.zoom < view.zoomBase || (view.zoom > view.zoomBase && GlobalVar::settingParameter.enableZoomSmoothing))) {
         const auto block = resampleVisibleRegion(srcImage, view, canvas.size());
         if (block.valid) {
             ViewState sampled = view;

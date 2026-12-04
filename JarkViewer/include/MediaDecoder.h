@@ -54,8 +54,8 @@ public:
 
     // 视频解码方式。Auto（默认）优先硬件加速（D3D11VA）：本机设备可用、且这一路的编码器
     // 声明了 D3D11VA 时才挂硬解，其它情况（vp8/mpeg4 这类没有硬解的编码、没有显卡、
-    // 驱动解不出来）一律回退默认软件解码器；关掉它的开关在设置页（见
-    // SettingParameter::disableVideoHardwareDecode）。SoftwareOnly 强制软解，
+    // 驱动解不出来）一律回退默认软件解码器；设置页的
+    // SettingParameter::allowVideoHardwareDecode 控制是否尝试硬解。SoftwareOnly 强制软解，
     // 供自检做"两种解码方式必须解出同一段画面"的对照。
     enum class VideoDecodeMode { Auto, SoftwareOnly };
 
