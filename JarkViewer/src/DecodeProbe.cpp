@@ -2229,6 +2229,57 @@ namespace {
             check(source.at<cv::Vec4b>(0, 1) == cv::Vec4b(0, 255, 0, 0), "透明边缘：过滤不修改源图");
         }
 
+        // 巨幅显示层级：奇数边界、面积滤波、100% 原像素和缓存预算都必须保持正确。
+        {
+            cv::Mat source(17, 16385, CV_8UC3);
+            for (int y = 0; y < source.rows; ++y)
+                for (int x = 0; x < source.cols; ++x)
+                    source.at<cv::Vec3b>(y, x) = cv::Vec3b(x & 1 ? 255 : 0, y * 15, x % 251);
+            const auto pyramid = jark::buildDisplayPyramid(source);
+            check(!pyramid.empty(), "巨幅位图：后台生成显示层级");
+            if (!pyramid.empty()) {
+                cv::Mat reference;
+                cv::resize(source, reference, { 4097, 5 }, 0, 0, cv::INTER_AREA);
+                check(pyramid.front().size() == reference.size() &&
+                    cv::norm(pyramid.front(), reference, cv::NORM_INF) == 0,
+                    "巨幅位图：奇数尺寸的面积平均保留末行末列");
+                check(jark::selectDisplaySource(source, pyramid, 0.1).data == pyramid.front().data,
+                    "巨幅位图：缩小时选择足够清晰的层级");
+                check(jark::selectDisplaySource(source, pyramid, 1.0).data == source.data &&
+                    jark::selectDisplaySource(source, pyramid, 2.0).data == source.data,
+                    "巨幅位图：100% 及放大始终保留原像素");
+                ImageAsset asset{ ImageFormat::Still, source };
+                const auto before = asset.memoryBytes();
+                asset.displayPyramid = pyramid;
+                size_t pixels = 0;
+                for (const auto& level : pyramid)
+                    pixels += level.total() * level.elemSize();
+                check(asset.memoryBytes() >= before + pixels, "巨幅位图：显示层级计入缓存字节预算");
+            }
+            check(source.at<cv::Vec3b>(16, 16384) == cv::Vec3b(0, 240, 16384 % 251),
+                "巨幅位图：准备层级不修改原图像素");
+        }
+
+        // 软件画布的显示层级必须保留原图名义尺寸和四种朝向，不能按层级尺寸缩小几何。
+        {
+            cv::Mat source(129, 16385, CV_8UC3, cv::Scalar(17, 83, 209));
+            const auto pyramid = jark::buildDisplayPyramid(source);
+            for (int rotation = 0; rotation < 4; ++rotation) {
+                jark::ViewState view;
+                view.imageWidth = source.cols;
+                view.imageHeight = source.rows;
+                view.zoomBase = 1 << 16;
+                view.zoom = view.zoomBase / 8;
+                view.rotation = rotation;
+                cv::Mat reference(96, 128, CV_8UC4), rendered(96, 128, CV_8UC4);
+                jark::drawImageToCanvas(source, reference, view);
+                const auto& level = jark::selectDisplaySource(source, pyramid, 0.125);
+                jark::drawImageToCanvas(level, rendered, view);
+                check(level.data != source.data && cv::norm(reference, rendered, cv::NORM_INF) == 0,
+                    std::format("CPU 显示层级：旋转 {} 的原图几何和实色像素一致", rotation));
+            }
+        }
+
         // 1:1 时不做重采样（最近邻就是精确值）
         {
             jark::ViewState view;

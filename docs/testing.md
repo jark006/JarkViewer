@@ -12,6 +12,7 @@
 | 几何、旋转、缩放 | `--navigation-test`、`--resample-test` |
 | WASD 平移与反向设置 | `test_wasd_pan.py` |
 | 图像缓存、预读、内存 | `--cache-test`、`test_cache_budget.ps1` |
+| 超大不透明位图、JXL 显示层级 | `--resample-test`、`--cache-test`、`--thumbnail-test`、`test_large_image.py`、`test_jxl_decode.py`；对照原图接管、缩放耗时、平移像素和工作集，核验 RGB/灰度/alpha |
 | ICC、SVG、文件排序 | 分别跑 `--color-test`、`--svg-test`、`--sort-test` |
 | 缩略图服务、Shell 链路 | `--thumbnail-test`、`--shell-thumbnail`、导航 GUI 回归 |
 | MediaPlayer / MediaDecoder / VideoPlayback / AudioOutput | `--video-test`（含纯音频）、`--playback-test`、`--audio-test`、`--hw-test` |
@@ -62,6 +63,8 @@ pwsh tools/verify_source_invariant_checks.ps1
 反向验证会原地改写再按原字节还原源码，不与编译或其它编辑并行；运行后确认工作区没有残留。用脚本计算实际用例数，不硬编码总数。
 
 ## 无界面探针
+
+超大图实机对照使用 `python -I tools/test_large_image.py --exe <原版或新版.exe> --image <只读原图> --size 43890x38875 --out <TEMP报告目录>`。脚本把输入复制到隔离目录，避免邻图预读干扰；以标题末尾的实际尺寸确认原图接管（文件名含尺寸不能算就绪），记录逐次缩放、平移像素变化、工作集和原图 SHA-256。新版可追加 `--expect-single-decode` 验证缩略图没有重复完整解码。计时含稳定等待和截图，不代表单帧 GPU 时间。`python -I tools/test_jxl_decode.py --exe <新版.exe> --out <TEMP报告目录>` 用 FFmpeg/libjxl 生成无损 RGB、灰度和透明样本，并在 100% 下比对实际窗口像素。GUI 串行执行。
 
 入口是 `JarkViewer.exe --probe`。显式传 `--out`，否则报告默认落在工作目录的 `decode-probe.txt`。GUI 子系统输出不适合依赖终端；在交互式 PowerShell 中管道可确保等待进程退出，报告写完后再读取：
 
@@ -194,6 +197,8 @@ python -I tools/test_display_pacing.py --presentmon <PresentMon.exe路径> --res
 `JARKVIEWER_TEST_REFRESH_RATE` 是仅用于验证的进程级覆盖，不写设置、不修改显示器模式。模拟320Hz可验证3.125ms调度；若实屏为100Hz，可见更新仍最多约100fps。跨物理屏幕与320Hz真机验证需要对应设备；捕获权限/工具缺失记为未验证。
 
 ## 无图形硬件模拟
+
+真实超大位图可运行 `python -I tools/test_large_image.py --exe <新版.exe> --image <只读原图> --size <宽x高> --warp --enlarge --out <TEMP报告目录>`，覆盖缩小、100%、200%/400% 放大及放大后平移。省略 `--warp` 对照硬件路径，追加 `--no-smoothing` 对照最近邻；`--enlarge-only` 可定向覆盖 100% 以上。报告核对保存的平滑开关，以及实际 WARP、硬件失败模拟和 CPU 画布日志。
 
 ```powershell
 python -I tools/test_software_rendering.py --exe x64/Release/JarkViewer.exe --out "$env:TEMP/jv-warp-test" --pipelines auto

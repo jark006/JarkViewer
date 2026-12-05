@@ -16,6 +16,7 @@
 #include "MediaDecoder.h"
 #include "MediaPlayer.h"
 #include "PsdDecoder.h"
+#include "ImageResampler.h"
 #include "VectorImage.h"
 
 #include <intrin.h>
@@ -282,6 +283,10 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
             }
             got_basic_info = true;
 
+            // 不透明图不输出恒定为 255 的 alpha：17 亿像素的扫描件可少分配约 1.6 GiB。
+            // 仍请求 RGB，让灰度源由 libjxl 扩展；带 alpha 的图保持四通道及直通 alpha 语义。
+            format.num_channels = basic_info.alpha_bits ? 4 : 3;
+
             JxlResizableParallelRunnerSetThreads(
                 runner.get(),
                 JxlResizableParallelRunnerSuggestThreads(basic_info.xsize, basic_info.ysize));
@@ -325,7 +330,7 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                     jxlStatusCode2String(status));
                 break;
             }
-            auto byteSizeRequire = 4ULL * basic_info.xsize * basic_info.ysize;
+            auto byteSizeRequire = uint64_t(format.num_channels) * basic_info.xsize * basic_info.ysize;
             if (buffer_size != byteSizeRequire) {
                 JARK_LOG("Invalid out buffer size {} {}\n{}\n{}",
                     buffer_size, byteSizeRequire,
@@ -333,7 +338,7 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                     jxlStatusCode2String(status));
                 break;
             }
-            image = cv::Mat(basic_info.ysize, basic_info.xsize, CV_8UC4);
+            image = cv::Mat(basic_info.ysize, basic_info.xsize, CV_MAKETYPE(CV_8U, format.num_channels));
             status = JxlDecoderSetImageOutBuffer(decoder.get(), &format, image.ptr(), byteSizeRequire);
             if (JXL_DEC_SUCCESS != status) {
                 JARK_LOG("JxlDecoderSetImageOutBuffer failed\n{}\n{}",
@@ -345,15 +350,15 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
         else if (status == JXL_DEC_FULL_IMAGE) {
             // cv::cvtColor(image, image, cv::COLOR_BGRA2RGBA); // 会额外分配内存，影响性能
 
-            const int height = image.rows;
-            const int width = image.cols;
-            for (int y = 0; y < height; ++y) {
-                cv::Vec4b* rowPtr = image.ptr<cv::Vec4b>(y);
-                for (int x = 0; x < width; ++x) {
-                    cv::Vec4b& pixel = rowPtr[x];
-                    std::swap(pixel[0], pixel[2]);  // B<->R
+            // 原地转换避免另分配整图，按行并行避免巨幅图的串行 B/R 交换占住一个核心。
+            const int channels = image.channels();
+            cv::parallel_for_(cv::Range(0, image.rows), [&](const cv::Range& rows) {
+                for (int y = rows.start; y < rows.end; ++y) {
+                    auto* row = image.ptr(y);
+                    for (int x = 0; x < image.cols; ++x)
+                        std::swap(row[x * channels], row[x * channels + 2]);
                 }
-            }
+            });
 
             imageAsset.frames.emplace_back(image);
             imageAsset.frameDurations.emplace_back(duration_ms);
@@ -3636,6 +3641,16 @@ ImageAsset ImageDatabase::loader(const wstring& path) {
         if (imageAsset.iccProfile.empty())
             imageAsset.iccProfile = readIccProfile(path);
         colorManager.applyToImageAsset(imageAsset);
+    }
+
+    // 解码线程在发布 asset 前准备显示层级；UI 只选择/裁剪，缩放和平移不再扫描十几亿像素。
+    // 放在 ICC 后，所有层级保持同一目标色彩；编辑、打印及导出仍取 primaryFrame。
+    if (imageAsset.format == ImageFormat::Still && !imageAsset.vectorSource && !imageAsset.videoSource) {
+        const auto begin = std::chrono::steady_clock::now();
+        imageAsset.displayPyramid = jark::buildDisplayPyramid(imageAsset.primaryFrame);
+        if (!imageAsset.displayPyramid.empty())
+            JARK_LOG("巨幅显示层级：{} 层，准备 {} ms", imageAsset.displayPyramid.size(),
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
     }
 
     return imageAsset;

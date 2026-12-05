@@ -300,6 +300,7 @@ public:
     jark::ViewState gpuFallbackInputView_, gpuFallbackView_;
     cv::Size gpuFallbackCanvas_;
     uint64_t gpuFallbackToken_ = 0;
+    bool gpuFallbackNative_ = false;
     const ImageAsset* playedAsset = nullptr;        // 已播放过的资源（每张图只自动播一次）
     const ImageAsset* lastSeenAsset = nullptr;      // 用于检测切图
     int lastSeenFileIndex = -1;
@@ -1513,8 +1514,14 @@ public:
             jark::drawImageToCanvas(detail->detailFrame, canvas, view);
             return;
         }
+        // 软件设备也复用后台显示层级，避免缩小/平移时在 UI 上反复扫描十几亿原像素。
+        // 名义几何仍取原图尺寸，100% 及以上由选层函数返回原图，不降低细节分辨率。
+        const auto& samplingSource = curPar.imageAssetPtr &&
+            srcImg.data == curPar.imageAssetPtr->primaryFrame.data
+            ? jark::selectDisplaySource(srcImg, curPar.imageAssetPtr->displayPyramid,
+                static_cast<double>(view.zoom) / view.zoomBase) : srcImg;
         // 画面静止时用平滑重采样块（放大 Lanczos / 缩小面积平均）
-        if (const jark::ResampledView* block = activeSmoothBlock(srcImg, canvas.size())) {
+        if (const jark::ResampledView* block = activeSmoothBlock(samplingSource, canvas.size())) {
             view.sourcePreRotated = true;
             view.sourceLeft = block->left;
             view.sourceTop = block->top;
@@ -1523,7 +1530,62 @@ public:
             jark::drawImageToCanvas(block->image, canvas, view);
             return;
         }
-        jark::drawImageToCanvas(srcImg, canvas, view);
+        jark::drawImageToCanvas(samplingSource, canvas, view);
+    }
+
+    bool presentLargeImage(const cv::Mat& source, const jark::ViewState& view, cv::Size canvasSize) {
+        const auto geometry = jark::imageGeometry(view, canvasSize, source.size());
+        if (geometry.scale <= 0.0 || geometry.visible.empty())
+            return false;
+        const bool sameSource = gpuFallbackNative_ && curPar.sourceToken == gpuFallbackToken_ &&
+            source.data == gpuFallbackSource_.data && source.size() == gpuFallbackSource_.size() &&
+            source.type() == gpuFallbackSource_.type() && view.rotation == gpuFallbackView_.rotation;
+        const auto& region = gpuFallbackView_;
+        constexpr double tolerance = 1e-9;
+        const bool covered = sameSource && geometry.visible.x >= region.sourceLeft - tolerance &&
+            geometry.visible.y >= region.sourceTop - tolerance &&
+            geometry.visible.x + geometry.visible.width <= region.sourceLeft + region.sourceWidth + tolerance &&
+            geometry.visible.y + geometry.visible.height <= region.sourceTop + region.sourceHeight + tolerance;
+        jark::ViewState blockView = view;
+        cv::Mat blockImage;
+        if (covered) {
+            blockImage = gpuFallbackImage_;
+            blockView.sourceLeft = region.sourceLeft;
+            blockView.sourceTop = region.sourceTop;
+            blockView.sourceWidth = region.sourceWidth;
+            blockView.sourceHeight = region.sourceHeight;
+        }
+        else {
+            // 裁原像素，不在 UI 线程做 resize/旋转；余量让连续平移及小幅缩放复用同一纹理。
+            const int rotatedWidth = view.rotation & 1 ? source.rows : source.cols;
+            const int rotatedHeight = view.rotation & 1 ? source.cols : source.rows;
+            const double marginX = (std::max)(8.0, geometry.visible.width * rotatedWidth * 0.25);
+            const double marginY = (std::max)(8.0, geometry.visible.height * rotatedHeight * 0.25);
+            const int left = std::clamp(static_cast<int>(std::floor(geometry.visible.x * rotatedWidth - marginX)), 0, rotatedWidth - 1);
+            const int top = std::clamp(static_cast<int>(std::floor(geometry.visible.y * rotatedHeight - marginY)), 0, rotatedHeight - 1);
+            const int right = std::clamp(static_cast<int>(std::ceil((geometry.visible.x + geometry.visible.width) * rotatedWidth + marginX)), left + 1, rotatedWidth);
+            const int bottom = std::clamp(static_cast<int>(std::ceil((geometry.visible.y + geometry.visible.height) * rotatedHeight + marginY)), top + 1, rotatedHeight);
+            cv::Rect crop(left, top, right - left, bottom - top);
+            switch (view.rotation & 3) {
+            case 1: crop = { source.cols - bottom, left, bottom - top, right - left }; break;
+            case 2: crop = { source.cols - right, source.rows - bottom, right - left, bottom - top }; break;
+            case 3: crop = { top, source.rows - right, bottom - top, right - left }; break;
+            default: break;
+            }
+            blockImage = source(crop);
+            blockView.sourceLeft = static_cast<double>(left) / rotatedWidth;
+            blockView.sourceTop = static_cast<double>(top) / rotatedHeight;
+            blockView.sourceWidth = static_cast<double>(right - left) / rotatedWidth;
+            blockView.sourceHeight = static_cast<double>(bottom - top) / rotatedHeight;
+        }
+        if (!PresentImage(blockImage, blockView, curPar.sourceToken))
+            return false;
+        gpuFallbackNative_ = true;
+        gpuFallbackSource_ = source;
+        gpuFallbackImage_ = blockImage;
+        gpuFallbackView_ = blockView;
+        gpuFallbackToken_ = curPar.sourceToken;
+        return true;
     }
 
     bool presentCurrentImage() {
@@ -1560,13 +1622,21 @@ public:
             view.sourceWidth = detail->detailWidth;
             view.sourceHeight = detail->detailHeight;
         }
+        const cv::Size canvasSize(winWidth, winHeight);
+        if (m_gpuCanvas && curPar.imageAssetPtr && !curPar.imageAssetPtr->displayPyramid.empty() &&
+            source.data == curPar.imageAssetPtr->primaryFrame.data && !view.sourcePreRotated) {
+            const double scale = static_cast<double>(view.zoom) / view.zoomBase;
+            const auto& displaySource = jark::selectDisplaySource(source, curPar.imageAssetPtr->displayPyramid, scale);
+            if (presentLargeImage(displaySource, view, canvasSize))
+                return true;
+        }
         if (PresentImage(source, view, curPar.sourceToken)) {
             gpuFallbackSource_.release();
             gpuFallbackImage_.release();
+            gpuFallbackNative_ = false;
             return true;
         }
-        const cv::Size canvasSize(winWidth, winHeight);
-        if (source.data == gpuFallbackSource_.data && source.size() == gpuFallbackSource_.size() &&
+        if (!gpuFallbackNative_ && source.data == gpuFallbackSource_.data && source.size() == gpuFallbackSource_.size() &&
             source.type() == gpuFallbackSource_.type() && view == gpuFallbackInputView_ &&
             canvasSize == gpuFallbackCanvas_ && curPar.sourceToken == gpuFallbackToken_ && !gpuFallbackImage_.empty()) {
             if (PresentImage(gpuFallbackImage_, gpuFallbackView_, curPar.sourceToken))
@@ -1615,6 +1685,7 @@ public:
                 gpuFallbackView_ = blockView;
                 gpuFallbackCanvas_ = canvasSize;
                 gpuFallbackToken_ = curPar.sourceToken;
+                gpuFallbackNative_ = false;
                 return true;
             }
         }
@@ -2265,6 +2336,12 @@ public:
         curPar.imageAssetPtr = std::move(asset);
         updatePlaceholderImage();
         curPar.Init(winWidth, winHeight);
+        if (!curPar.imageAssetPtr->displayPyramid.empty() && curFileIdx >= 0 &&
+            curFileIdx < static_cast<int>(imgFileList.size())) {
+            if (jark::ThumbnailService::instance().provideDecodedThumbnail(imgFileList[curFileIdx],
+                curPar.imageAssetPtr->displayPyramid.back()))
+                JARK_LOG("巨幅缩略图：复用已解码显示层级");
+        }
         operateQueue.push({ ActionENUM::refresh });
         jarkUtils::startupTraceMark("image adopted"); // 每次切图/加载完成都留点，便于对照首帧时刻
         JARK_LOG("progressive: 原图接管");

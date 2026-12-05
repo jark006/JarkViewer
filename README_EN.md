@@ -30,7 +30,7 @@
 
 - **Portable**: one standalone executable, no installation; releases from `v2.0` onward need no additional VC++ runtime.
 - **Broad format support**: JPEG / PNG, HEIC / AVIF / JPEG XL, camera RAW, animations and Live Photos.
-- **Large-image browsing**: background decoding, thumbnail and neighbour preloading, with GPU scaling, rotation and transparency compositing.
+- **Large-image browsing**: background decoding, thumbnail and neighbour preloading, with GPU scaling, rotation and transparency compositing. Oversized opaque bitmaps prepare display levels in the background and reuse cropped textures during zooming and panning; software rendering also reuses these levels for faster downscaling. Viewing at 100% preserves original pixels. Thumbnails for very large opaque JXL files reuse decoded images, avoiding a second full decode.
 - **Color and metadata**: ICC color management, EXIF, and AI generation prompts and workflows.
 - **Editing and batch processing**: crop, annotate, convert formats, resize, rotate and rename.
 - **Media playback**: a standalone video / audio player with hardware video decoding, seeking and an audio spectrum display.

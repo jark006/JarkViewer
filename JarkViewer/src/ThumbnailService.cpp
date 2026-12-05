@@ -12,6 +12,8 @@
 #include <wrl/client.h>
 #include <opencv2/opencv.hpp>
 #include "ImageDatabase.h"
+#include "MappedFileReader.h"
+#include "FormatSniffer.h"
 
 #include <algorithm>
 #include <array>
@@ -679,20 +681,43 @@ cv::Mat thumbnailImage(cv::Mat image) {
         return {};
     try {
         ImageDatabase::convertMatToCV_8U(image); // 与查看器显示同一套深度语义
-        if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGRA);
-        else if (image.channels() == 3) cv::cvtColor(image, image, cv::COLOR_BGR2BGRA);
         const double edge = (std::max)(image.cols, image.rows);
         if (edge > double(kEdge)) {
             const double scale = double(kEdge) / edge;
             cv::resize(image, image, cv::Size(), scale, scale, cv::INTER_AREA);
         }
+        // 缩小后再补 alpha，避免为一次缩略图分配整幅巨图的四通道副本。
+        if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGRA);
+        else if (image.channels() == 3) cv::cvtColor(image, image, cv::COLOR_BGR2BGRA);
         if (image.type() != CV_8UC4 || image.cols < 1 || image.rows < 1
             || image.cols > int(kEdge) || image.rows > int(kEdge)) return {};
         return image;
     } catch (...) { return {}; }
 }
 
+bool oversizedOpaqueJxl(const std::wstring& path) {
+    // 只解析 JXL 基本信息，不分配像素缓冲。当前图的完整解码结束后可提供显示层级缩略图。
+    MappedFileReader reader(path);
+    const auto bytes = reader.view();
+    if (sniffFileFormat(bytes) != FileFormat::Jxl)
+        return false;
+    auto decoder = JxlDecoderMake(nullptr);
+    if (!decoder || JxlDecoderSubscribeEvents(decoder.get(), JXL_DEC_BASIC_INFO) != JXL_DEC_SUCCESS ||
+        JxlDecoderSetInput(decoder.get(), bytes.data(), bytes.size()) != JXL_DEC_SUCCESS)
+        return false;
+    JxlDecoderCloseInput(decoder.get());
+    JxlBasicInfo info{};
+    return JxlDecoderProcessInput(decoder.get()) == JXL_DEC_BASIC_INFO &&
+        JxlDecoderGetBasicInfo(decoder.get(), &info) == JXL_DEC_SUCCESS && !info.alpha_bits &&
+        !info.have_animation && (info.xsize > 16384 || info.ysize > 16384) &&
+        uint64_t(info.xsize) * info.ysize > (uint64_t(64) << 20);
+}
+
 cv::Mat decodeLocalThumbnail(ImageDatabase& database, const std::wstring& path) {
+    if (oversizedOpaqueJxl(path)) {
+        JARK_LOG("巨幅 JXL 缩略图：跳过重复完整解码，等待已解码显示层级");
+        return {};
+    }
     ImageAsset asset;
     try { asset = database.myLoader(path); } catch (...) { return {}; }
     if (ImageDatabase::isDecodeFailed(asset)) return {};
@@ -862,6 +887,28 @@ struct ServiceState {
         return !epochChanged;
     }
 };
+
+bool provideDecodedThumbnail(const std::shared_ptr<ServiceState>& state, const std::wstring& key,
+    const cv::Mat& smallImage) {
+    if (!state || smallImage.empty() || smallImage.cols > 1024 || smallImage.rows > 1024)
+        return false;
+    cv::Mat image = thumbnailImage(smallImage);
+    if (image.empty()) return false;
+    std::lock_guard lock(state->mutex);
+    const auto found = state->memory.find(key);
+    // 只补已有失败记录：沿用核验过的元数据，不复活被 clear/invalidate 删除的旧条目。
+    if (state->stop || found == state->memory.end() || !found->second.thumbnail.failed)
+        return false;
+    auto& item = found->second;
+    item.thumbnail.image = std::move(image);
+    item.thumbnail.failed = false;
+    item.thumbnail.version = state->versions->fetch_add(1) + 1;
+    item.persisted = false; // 后续可见请求由缓存工作线程按当前 epoch 持久化。
+    item.use = ++state->memoryUse;
+    state->confirmed.insert(key);
+    state->publishLocked();
+    return true;
+}
 
 void workerFinished(const std::shared_ptr<ServiceState>& state) {
     std::lock_guard lock(state->mutex);
@@ -1207,6 +1254,9 @@ Thumbnail ThumbnailService::get(const std::wstring& path) const {
     const auto found = snapshot->find(pathKey(path));
     return found == snapshot->end() ? Thumbnail{} : found->second;
 }
+bool ThumbnailService::provideDecodedThumbnail(const std::wstring& path, const cv::Mat& smallImage) {
+    return jark::provideDecodedThumbnail(impl_->state.load(), pathKey(path), smallImage);
+}
 void ThumbnailService::invalidate(const std::wstring& path) {
     auto state = impl_->state.load();
     const auto key = pathKey(path);
@@ -1282,6 +1332,24 @@ bool runThumbnailCacheTests(std::ostream& output, const std::filesystem::path& t
         const Metadata metadata{ 12345678, 54321, true };
         const auto png = encodeCachePng(cv::Mat(12, 16, CV_8UC4, cv::Scalar(25, 50, 100, 128)));
         check(!png.empty() && !decodeCachePng(png).empty(), "bounded BGRA PNG round trip");
+        {
+            auto versions = std::make_shared<std::atomic<uint64_t>>(0);
+            auto supplied = std::make_shared<ServiceState>(root / L"supplied.thumbnail", versions);
+            MemoryItem item;
+            item.metadata = metadata;
+            item.thumbnail.failed = true;
+            supplied->memory.emplace(L"decoded", item);
+            const cv::Mat smallImage(8, 12, CV_8UC3, cv::Scalar(25, 50, 100));
+            check(provideDecodedThumbnail(supplied, L"decoded", smallImage) &&
+                !supplied->published.load()->at(L"decoded").failed &&
+                supplied->published.load()->at(L"decoded").image.at<cv::Vec4b>(0, 0) == cv::Vec4b(25, 50, 100, 255),
+                "decoded display level replaces failed thumbnail without file I/O");
+            supplied->memory.clear(); supplied->confirmed.clear(); supplied->publishLocked();
+            check(!provideDecodedThumbnail(supplied, L"decoded", smallImage) && supplied->published.load()->empty(),
+                "provided thumbnail cannot resurrect a cleared or invalidated entry");
+            check(!provideDecodedThumbnail(supplied, L"decoded", cv::Mat(1, 1025, CV_8UC3)),
+                "UI thumbnail supply rejects full-resolution input");
+        }
         auto key = [](size_t i) { return L"C:\\thumbnail-test\\image-" + std::to_wstring(i) + L".png"; };
         const auto lruPath = root / L"lru.thumbnail";
         DiskCache first(lruPath);

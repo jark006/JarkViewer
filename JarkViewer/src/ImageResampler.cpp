@@ -84,6 +84,50 @@ bool shouldResample(const ViewState& view) {
     return view.zoom != view.zoomBase; // 1:1 时最近邻采到的就是原像素，没有重采样的余地
 }
 
+std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source) {
+    std::vector<cv::Mat> pyramid;
+    if (source.empty() || source.depth() != CV_8U ||
+        (source.channels() != 1 && source.channels() != 3) ||
+        (source.cols <= 16384 && source.rows <= 16384))
+        return pyramid;
+    try {
+        cv::Mat current = source;
+        while ((std::max)(current.cols, current.rows) > 1024) {
+            cv::Mat level;
+            const cv::Size size((current.cols + 3) / 4, (current.rows + 3) / 4);
+            cv::resize(current, level, size, 0.0, 0.0, cv::INTER_AREA);
+            pyramid.push_back(level);
+            current = std::move(level);
+        }
+    }
+    catch (const cv::Exception& error) {
+        // 显示优化失败不能把已成功解码的原图变成失败占位；已有层级仍可使用。
+        JARK_LOG("巨幅显示层级生成失败：{}", error.what());
+    }
+    catch (const std::bad_alloc&) {
+        JARK_LOG("巨幅显示层级内存不足，保留原图兼容路径");
+    }
+    return pyramid;
+}
+
+const cv::Mat& selectDisplaySource(const cv::Mat& source, const std::vector<cv::Mat>& pyramid,
+    double scale) {
+    const cv::Mat* selected = &source;
+    if (source.empty() || scale <= 0.0 || scale >= 1.0)
+        return *selected;
+    for (const auto& level : pyramid) {
+        if (level.empty())
+            continue;
+        // 使用实际尺寸比，奇数尺寸/超长薄图的最后几行也不能在选层时过早丢失细节。
+        const double density = (std::max)(static_cast<double>(source.cols) / level.cols,
+            static_cast<double>(source.rows) / level.rows) * scale;
+        if (density > 1.0)
+            break;
+        selected = &level;
+    }
+    return *selected;
+}
+
 ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view,
     cv::Size canvasSize, double margin) {
     ResampledView result;

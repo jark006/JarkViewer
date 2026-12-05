@@ -51,6 +51,8 @@ public:
         const std::vector<std::wstring>& prefetch = {});
     // 纯内存快照查询，不做文件/COM I/O，也不获取工作队列互斥锁。
     Thumbnail get(const std::wstring& path) const;
+    // 用已解码的 <=1024 边长位图补上失败的缩略图；不读取文件或同步写缓存。
+    bool provideDecodedThumbnail(const std::wstring& path, const cv::Mat& smallImage);
     void invalidate(const std::wstring& path);
     void clear();
     bool consumeChanged();

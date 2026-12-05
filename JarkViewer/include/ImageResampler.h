@@ -9,6 +9,7 @@
 #include "CanvasRenderer.h"
 
 #include <opencv2/opencv.hpp>
+#include <vector>
 
 namespace jark {
 
@@ -38,6 +39,14 @@ struct ResampledView {
 
 // 该视图状态下重采样是否有意义：缩放不是 1:1（1:1 时最近邻就是精确值）。
 bool shouldResample(const ViewState& view);
+
+// 在解码工作线程生成巨幅不透明位图的 1/4、1/16…层级（额外像素约为原图的 1/15）。
+// 四通道图沿用预乘 alpha 的兼容路径，避免直接平均直通 alpha 引入彩边。
+std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source);
+
+// 选择仍保留至少一个源像素/屏幕像素的最小层级；100% 及以上始终返回原图。
+const cv::Mat& selectDisplaySource(const cv::Mat& source, const std::vector<cv::Mat>& pyramid,
+    double scale);
 
 // source：**未旋转**的整幅位图（8 位，CV_8UC1/3/4）；view：视图参数；
 // margin：可视区域外多留的余量比例（便于视图微动时复用）。

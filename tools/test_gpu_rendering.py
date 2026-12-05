@@ -336,6 +336,13 @@ def corpus(root):
     wide = np.zeros((40, 33000, 3), dtype=np.uint8)
     wide[:] = (220, 70, 40)
     Image.fromarray(wide).save(root / "wide.png")
+    # Exceed the single-texture limit with distinct quadrants, including odd dimensions.
+    large = np.empty((1201, 17001, 3), dtype=np.uint8)
+    large[:600, :8500] = (255, 0, 0)
+    large[:600, 8500:] = (0, 255, 0)
+    large[600:, :8500] = (0, 0, 255)
+    large[600:, 8500:] = (255, 255, 0)
+    Image.fromarray(large).save(root / "oversize-quadrants.png")
     video = root / "4k60.mp4"
     if not video.exists():
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
@@ -453,6 +460,26 @@ def main():
                       center_rgb=center.tolist())
 
             pages = root / "transition-corpus"
+            with Session(exe, data / "oversize-quadrants.png", root, "oversize-rotations", one_to_one=True) as s:
+                resize(s.hwnd, 640, 480)
+                if not title(s.hwnd).endswith("100%"):
+                    key(s.hwnd, ord("5"))
+                colors = np.array([[[255, 0, 0], [0, 255, 0]], [[0, 0, 255], [255, 255, 0]]])
+                for rotation in range(4):
+                    shot = s.shot(f"rotation-{rotation}")
+                    samples = np.array([[shot[180, 260], shot[180, 380]],
+                                        [shot[300, 260], shot[300, 380]]])
+                    error = int(np.max(np.abs(samples.astype(int) - np.rot90(colors, -rotation))))
+                    check(f"oversize crop rotation {rotation * 90} degrees", error <= 2, max_rgb_error=error)
+                    key(s.hwnd, ord("E"))
+                before_uploads = (s.directory / "JarkViewer.log").read_text(encoding="utf-8").count("GPU 画布：上传源图")
+                key(s.hwnd, ord("D"))
+                shot = s.shot("pan-inside-margin")
+                after_uploads = (s.directory / "JarkViewer.log").read_text(encoding="utf-8").count("GPU 画布：上传源图")
+                check("oversize small pan reuses texture", before_uploads == after_uploads,
+                      uploads_before=before_uploads, uploads_after=after_uploads)
+                check("oversize pan exposes original pixels", np.max(np.abs(shot[180, 260].astype(int) - [0, 255, 0])) <= 2)
+
             pages.mkdir()
             Image.new("RGB", (256, 192), (255, 0, 0)).save(pages / "a.png")
             Image.new("RGB", (256, 192), (0, 0, 255)).save(pages / "b.png")
