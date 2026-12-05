@@ -1200,7 +1200,7 @@ public:
             }break;
 
             case VK_UP: {
-                // 键盘缩放不带锚点坐标：保持当前视野中心（滚轮才锚光标）
+                // 方向键以窗口客户区中心为锚点，由绘制时的视图状态计算偏移。
                 operateQueue.push({ ActionENUM::zoomIn, kActionPointNone, kActionPointNone });
             }break;
 
@@ -1210,7 +1210,7 @@ public:
 
             case '5':
             case VK_NUMPAD5: {
-                operateQueue.push({ ActionENUM::zoomFix, kActionPointNone, kActionPointNone });
+                operateQueue.push({ ActionENUM::zoomFix });
             }break;
 
             case VK_PRIOR:
@@ -3200,9 +3200,18 @@ public:
             return slide;
         };
 
-        // 缩放锚点：滚轮带鼠标坐标（锚在光标下那一点），键盘缩放不带坐标——
-        // 保持当前视野中心不动（锚在"鼠标最后停的位置"会很意外）。两种都不越界。
         auto computeZoomSlide = [&](int64_t zoomNext, int anchorX, int anchorY) {
+            Cood slideNext = curPar.slideCur;
+            if (anchorX == kActionPointNone || anchorY == kActionPointNone) {
+                // 平移量相对客户区中心，按同一比例缩放可固定中心下的图像位置。
+                if (curPar.zoomCur > 0) {
+                    const double ratio = static_cast<double>(zoomNext) / curPar.zoomCur;
+                    slideNext.x = static_cast<int>(std::round(slideNext.x * ratio));
+                    slideNext.y = static_cast<int>(std::round(slideNext.y * ratio));
+                }
+                return clampSlideForZoom(slideNext, zoomNext);
+            }
+
             const int srcW = (curPar.rotation == 0 || curPar.rotation == 2) ? curPar.width : curPar.height;
             const int srcH = (curPar.rotation == 0 || curPar.rotation == 2) ? curPar.height : curPar.width;
             const double halfDiffW_old = (winWidth - (double)srcW * curPar.zoomCur / curPar.ZOOM_BASE) / 2.0;
@@ -3213,9 +3222,7 @@ public:
             const int imgRight = (int)std::round(imgLeft + (double)srcW * curPar.zoomCur / curPar.ZOOM_BASE);
             const int imgBottom = (int)std::round(imgTop + (double)srcH * curPar.zoomCur / curPar.ZOOM_BASE);
 
-            Cood slideNext = curPar.slideCur;
-            if (anchorX != kActionPointNone && anchorY != kActionPointNone &&
-                anchorX >= imgLeft && anchorX < imgRight && anchorY >= imgTop && anchorY < imgBottom) {
+            if (anchorX >= imgLeft && anchorX < imgRight && anchorY >= imgTop && anchorY < imgBottom) {
                 const double halfDiffW_new = (winWidth - (double)srcW * zoomNext / curPar.ZOOM_BASE) / 2.0;
                 const double halfDiffH_new = (winHeight - (double)srcH * zoomNext / curPar.ZOOM_BASE) / 2.0;
                 const double srcX = ((double)anchorX - curPar.slideCur.x - halfDiffW_old) * curPar.ZOOM_BASE / curPar.zoomCur;
@@ -3223,7 +3230,7 @@ public:
                 slideNext.x = (int)std::round(anchorX - halfDiffW_new - srcX * zoomNext / curPar.ZOOM_BASE);
                 slideNext.y = (int)std::round(anchorY - halfDiffH_new - srcY * zoomNext / curPar.ZOOM_BASE);
             }
-            curPar.slideTarget = clampSlideForZoom(slideNext, zoomNext);
+            return clampSlideForZoom(slideNext, zoomNext);
         };
 
         switch (operateAction.action) {
@@ -3297,7 +3304,7 @@ public:
 
                 auto zoomNext = curPar.zoomList[curPar.zoomIndex];
                 if (curPar.zoomTarget && zoomNext != curPar.zoomTarget) {
-                    computeZoomSlide(zoomNext, operateAction.x, operateAction.y);
+                    curPar.slideTarget = computeZoomSlide(zoomNext, operateAction.x, operateAction.y);
                 }
                 curPar.zoomTarget = zoomNext;
                 smoothShift = true;
@@ -3314,7 +3321,7 @@ public:
 
                 auto zoomNext = curPar.zoomList[curPar.zoomIndex];
                 if (curPar.zoomTarget && zoomNext != curPar.zoomTarget) {
-                    computeZoomSlide(zoomNext, operateAction.x, operateAction.y);
+                    curPar.slideTarget = computeZoomSlide(zoomNext, operateAction.x, operateAction.y);
                 }
                 curPar.zoomTarget = zoomNext;
                 smoothShift = true;
@@ -3329,7 +3336,7 @@ public:
 
             auto zoomNext = curPar.zoomList[curPar.zoomIndex];
             if (curPar.zoomTarget && zoomNext != curPar.zoomTarget) {
-                computeZoomSlide(zoomNext, operateAction.x, operateAction.y);
+                curPar.slideTarget = clampSlideForZoom(curPar.slideCur, zoomNext);
             }
             curPar.zoomTarget = zoomNext;
             smoothShift = true;

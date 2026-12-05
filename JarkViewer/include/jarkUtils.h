@@ -444,7 +444,7 @@ enum class ContextMenu :int {
     exportVideo
 };
 
-// Action 里"这个动作没有附带坐标"的哨兵值（键盘缩放不锚鼠标，保持当前视野中心）
+// Action 未附带坐标的哨兵值，逐级缩放时表示以窗口客户区中心为锚点。
 inline constexpr int kActionPointNone = INT32_MIN;
 
 struct Action {

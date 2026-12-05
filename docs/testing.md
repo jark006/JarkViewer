@@ -10,7 +10,7 @@
 | --- | --- |
 | 解码路由、格式、EXIF、方向 | 生成语料的 `--probe --full`；EXIF 编码另跑 `--exif-test`；实开相关格式确认原图接管 |
 | 几何、旋转、缩放 | `--navigation-test`、`--resample-test` |
-| WASD 平移与反向设置 | `test_wasd_pan.py` |
+| WASD 平移、反向设置、方向键缩放锚点 | `test_wasd_pan.py` |
 | 图像缓存、预读、内存 | `--cache-test`、`test_cache_budget.ps1` |
 | 超大不透明位图、JXL 显示层级 | `--resample-test`、`--cache-test`、`--thumbnail-test`、`test_large_image.py`、`test_jxl_decode.py`；对照原图接管、缩放耗时、平移像素和工作集，核验 RGB/灰度/alpha |
 | ICC、SVG、文件排序 | 分别跑 `--color-test`、`--svg-test`、`--sort-test` |

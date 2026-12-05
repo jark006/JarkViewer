@@ -1,4 +1,4 @@
-"""WASD 反向平移实机回归：四个方向、旋转后方向、鼠标拖动、设置切换与重启兼容。
+"""WASD 反向平移与方向键缩放实机回归，包含旋转、鼠标拖动和设置持久化。
 
 python -I tools/test_wasd_pan.py --exe x64/Release/JarkViewer.exe
 依赖 Pillow/numpy；操作鼠标键盘，所有语料、设置、截图与报告使用独立 TEMP 目录。
@@ -155,12 +155,37 @@ def main():
             gdi.DeleteDC(memory)
             user.ReleaseDC(hwnd, screen)
 
-    def marker(hwnd, name):
+    def marker_pixels(hwnd, name):
         image = capture(hwnd, name)
         red = (image[:, :, 0] > 220) & (image[:, :, 1] < 40) & (image[:, :, 2] < 40)
         ys, xs = np.where(red)
         check(len(xs) >= 1000, "原图标记已放大可见", screenshot=name, pixels=len(xs))
-        return np.array([np.mean(xs), np.mean(ys)])
+        return np.array([xs, ys])
+
+    def marker(hwnd, name):
+        return marker_pixels(hwnd, name).mean(axis=1)
+
+    def keyboard_zoom(hwnd):
+        rect = wt.RECT()
+        user.GetClientRect(hwnd, ct.byref(rect))
+        center = (np.array([rect.right, rect.bottom]) - 1) / 2
+        key("A")
+        key("S")
+        before = marker_pixels(hwnd, "zoom-panned")
+        check(np.all(np.abs(before.mean(axis=1) - center) > 40), "缩放前已沿两轴平移")
+        for code, direction, name in [(0x26, 1, "up"), (0x28, -1, "down")]:
+            key(code)
+            after = marker_pixels(hwnd, f"zoom-{name}")
+            old_size = np.ptp(before, axis=1) + 1
+            new_size = np.ptp(after, axis=1) + 1
+            expected = center + (before.mean(axis=1) - center) * new_size / old_size
+            error = float(np.max(np.abs(after.mean(axis=1) - expected)))
+            check(np.all((new_size - old_size) * direction > 0) and error <= 4,
+                  f"平移后方向键 {name} 以客户区中心缩放", max_error=error,
+                  old_size=old_size.tolist(), new_size=new_size.tolist())
+            before = after
+        key("D")
+        key("W")
 
     def toggle(hwnd):
         key(0x70)  # F1
@@ -241,6 +266,7 @@ def main():
             key("5")  # 初始适应窗口 -> 1:1
             if phase == "initial":
                 directions(hwnd, "default", False)
+                keyboard_zoom(hwnd)
                 toggle(hwnd)
                 directions(hwnd, "reversed", True)
             elif phase == "restart":

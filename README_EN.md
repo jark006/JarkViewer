@@ -92,7 +92,7 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 | Action | How |
 | --- | --- |
 | Next / previous image | `Click/Wheel` on the left/right window edge, `←` `→`, `PgUp` `PgDn`, `Space` (next image when a still image is shown) |
-| Zoom | `Wheel` in the window center, `↑` `↓`; `5` (numpad `5`) toggles between 1:1 and fit-to-window |
+| Zoom | `Wheel` in the window center. `↑` and `↓` zoom in and out around the window center. `5` (numpad `5`) toggles between 1:1 and fit-to-window |
 | Rotate | `Click/Wheel` on the top-left or top-right corner, `Q` `E` |
 | Pan | Mouse drag, `W` `A` `S` `D`; enable **Settings → General → Reverse WASD panning** to reverse keyboard panning |
 | Image info (EXIF) | `Middle click`, `TAB` or `I` |

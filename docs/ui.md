@@ -54,6 +54,8 @@ vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和
 
 WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋转后尺寸夹取的规则保留。回归 `test_wasd_pan.py`。
 
+看图窗口的 `↑`／`↓` 以客户区中心逐级缩放。平移量随倍率成比例变化，固定窗口中心对应的图像位置。滚轮在图片上时以光标位置为锚点。回归 `test_wasd_pan.py`。
+
 `UIStringTable`（ImGui/画布）与 `UIStringTableWide`（Win32 标题/菜单/消息框）有独立 ID，同编号不保证同文案。新文案追加到相应表尾，使用处以具名 `kStr*` 常量引用；不得在中间插入导致旧 ID 错位。
 
 `getUIStringW()` 返回自带缓冲的 `UIStringWide`。需要跨语句保留文本时用 `.str()` 存 `std::wstring`；传给 `std::format` / `wstring_view` 等场合按接口显式 `.c_str()`。不能重新改成共用 thread_local 转换缓冲，否则同语句多次调用互相覆盖。
