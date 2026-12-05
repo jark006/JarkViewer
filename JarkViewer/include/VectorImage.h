@@ -1,6 +1,6 @@
 #pragma once
 
-// 矢量图（SVG）按需光栅化。
+// 矢量图（SVG / WMF / EMF）按需光栅化。
 //
 // 旧实现把 SVG 预渲染成固定 4000px 位图：一枚 32x32 的图标也要占 64MB 内存，
 // 而放大超过该分辨率后又依旧模糊。现在只保留矢量文档本身，按当前缩放真正
@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include <lunasvg.h>
 #include <opencv2/opencv.hpp>
@@ -18,6 +19,7 @@ namespace jark {
 
 struct VectorImage {
     std::unique_ptr<lunasvg::Document> document;
+    std::vector<uint8_t> metafileData; // WMF/EMF 原始矢量记录，同样按倍率/可视区域重绘。
     int intrinsicWidth = 0;   // 文档声明的尺寸，作为 100% 缩放的基准
     int intrinsicHeight = 0;
     int rasterWidth = 0;      // 当前位图的分辨率

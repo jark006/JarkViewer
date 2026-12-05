@@ -1,4 +1,5 @@
 #include "FormatSniffer.h"
+#include "AdditionalImageFormats.h"
 
 #include <algorithm>
 #include <array>
@@ -133,6 +134,16 @@ bool looksLikeMpegTs(std::span<const uint8_t> data) noexcept {
 } // namespace
 
 FileFormat sniffFileFormat(std::span<const uint8_t> data) noexcept {
+    switch (formats::sniff(data)) {
+    case formats::Kind::Gzip: return FileFormat::Gzip;
+    case formats::Kind::PaintZip: return FileFormat::PaintZip;
+    case formats::Kind::Xcf: return FileFormat::Xcf;
+    case formats::Kind::Aseprite: return FileFormat::Aseprite;
+    case formats::Kind::Ktx: return FileFormat::Ktx;
+    case formats::Kind::Vtf: return FileFormat::Vtf;
+    case formats::Kind::Metafile: return FileFormat::Metafile;
+    default: break;
+    }
     if (data.size() < 8)
         return FileFormat::Unknown;
 
@@ -305,6 +316,21 @@ FileFormat fileFormatFromExtension(std::wstring_view ext) noexcept {
 
     // 仅列出扩展名与格式不完全同名（或需要分支）的项，其余由下面的通用规则覆盖
     static constexpr ExtEntry table[] = {
+        { L"svgz", FileFormat::Gzip },
+        { L"emz", FileFormat::Gzip },
+        { L"wmz", FileFormat::Gzip },
+        { L"kra", FileFormat::PaintZip },
+        { L"ora", FileFormat::PaintZip },
+        { L"xcf", FileFormat::Xcf },
+        { L"aseprite", FileFormat::Aseprite },
+        { L"ase", FileFormat::Aseprite },
+        { L"ktx", FileFormat::Ktx },
+        { L"vtf", FileFormat::Vtf },
+        { L"wmf", FileFormat::Metafile },
+        { L"emf", FileFormat::Metafile },
+        { L"wdp", FileFormat::Jxr },
+        { L"hdp", FileFormat::Jxr },
+        { L"hif", FileFormat::Heif },
         { L"apng", FileFormat::Png },
         { L"jfif", FileFormat::Jpeg },
         { L"jpe", FileFormat::Jpeg },
@@ -470,6 +496,13 @@ std::string_view fileFormatName(FileFormat format) noexcept {
     case FileFormat::Wp2:     return "WebP2";
     case FileFormat::Psd:     return "PSD";
     case FileFormat::Svg:     return "SVG";
+    case FileFormat::Gzip: return "Gzip";
+    case FileFormat::PaintZip: return "Krita/OpenRaster";
+    case FileFormat::Xcf: return "XCF";
+    case FileFormat::Aseprite: return "Aseprite";
+    case FileFormat::Ktx: return "KTX";
+    case FileFormat::Vtf: return "VTF";
+    case FileFormat::Metafile: return "WMF/EMF";
     case FileFormat::Dds:     return "DDS";
     case FileFormat::Qoi:     return "QOI";
     case FileFormat::Blp:     return "BLP";

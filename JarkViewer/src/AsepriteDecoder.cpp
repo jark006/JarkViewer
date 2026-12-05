@@ -1,0 +1,275 @@
+#include "AdditionalImageFormats.h"
+#include "ImageBinaryReader.h"
+#include "LayerCompositor.h"
+
+#include <memory>
+#include <map>
+#include <string>
+
+namespace jark::formats {
+using namespace detail;
+namespace {
+
+// 按 aseprite/docs/ase-file-specs.md 实现；保存原始索引像素，关联 cel 使用当前帧调色板。
+struct RawCel {
+    uint32_t width = 0, height = 0, type = 0, tileBits = 0;
+    uint32_t idMask = 0, xMask = 0, yMask = 0, dMask = 0;
+    std::vector<uint8_t> pixels;
+};
+struct Cel {
+    int32_t x = 0, y = 0, z = 0;
+    double opacity = 1;
+    std::shared_ptr<RawCel> raw;
+};
+struct SpriteLayer {
+    uint16_t flags = 0, type = 0, level = 0, blend = 0;
+    uint32_t tileset = 0;
+    double opacity = 1;
+    size_t parent = SIZE_MAX;
+    std::vector<size_t> children;
+};
+struct Tileset {
+    uint32_t flags = 0, count = 0, width = 0, height = 0;
+    std::vector<uint8_t> pixels;
+};
+
+void skipString(Reader& r) { r.skip(r.u16()); }
+
+struct Sprite {
+    std::span<const uint8_t> data;
+    uint32_t width = 0, height = 0, depth = 0, flags = 0, transparent = 0;
+    size_t work = 0;
+    size_t chunkCount = 0;
+    double gamma = 0;
+    std::vector<uint8_t> profile;
+    std::vector<SpriteLayer> layers;
+    std::vector<size_t> stack, roots;
+    std::vector<Tileset> tilesets;
+    std::vector<std::map<size_t, Cel>> frames;
+    std::array<std::array<uint8_t, 4>, 256> palette{};
+    std::array<bool, 256> paletteValid{};
+
+    void charge(size_t bytes) { require(bytes <= (256u << 20) && work <= (512u << 20) - bytes); work += bytes; }
+
+    void layer(Reader& r, size_t frame) {
+        require(frame == 0 && layers.size() < 8192);
+        SpriteLayer layer; layer.flags = r.u16(); layer.type = r.u16(); layer.level = r.u16(); r.skip(4);
+        layer.blend = r.u16(); layer.opacity = r.u8() / 255.0; r.skip(3); skipString(r);
+        require(layer.type <= 2 && layer.level <= 64 && layer.blend <= 18);
+        if (!(flags & 1) || (layer.type == 1 && !(flags & 2))) layer.opacity = 1;
+        if (layer.type == 2) layer.tileset = r.u32();
+        if (flags & 4) r.skip(16);
+        size_t index = layers.size();
+        if (layer.level == 0) roots.push_back(index);
+        else {
+            require(stack.size() >= layer.level && layers[stack[layer.level - 1]].type == 1);
+            layer.parent = stack[layer.level - 1]; layers[layer.parent].children.push_back(index);
+        }
+        stack.resize(layer.level + 1); stack[layer.level] = index; layers.push_back(std::move(layer));
+    }
+
+    void colors(Reader& r, uint16_t type) {
+        if (type == 0x2019) {
+            uint32_t count = r.u32(), first = r.u32(), last = r.u32(); r.skip(8);
+            require(count && count <= 256 && first <= last && last < count);
+            for (uint32_t i = first; i <= last; ++i) {
+                uint16_t entryFlags = r.u16(); auto color = r.take(4);
+                std::copy(color.begin(), color.end(), palette[i].begin()); paletteValid[i] = true;
+                if (entryFlags & 1) skipString(r);
+            }
+        }
+        else {
+            uint32_t packets = r.u16(), index = 0;
+            for (uint32_t packet = 0; packet < packets; ++packet) {
+                index += r.u8(); uint32_t count = r.u8(); if (!count) count = 256;
+                require(index + count <= 256);
+                for (uint32_t i = 0; i < count; ++i) {
+                    for (int c = 0; c < 3; ++c) { unsigned value = r.u8(); if (type == 0x11) { require(value <= 63); value = (value * 255 + 31) / 63; } palette[index][c] = uint8_t(value); }
+                    palette[index][3] = 255; paletteValid[index++] = true;
+                }
+            }
+        }
+    }
+
+    void cel(Reader& r, size_t frame, std::map<size_t, Cel>& cels) {
+        size_t index = r.u16(); require(index < layers.size() && layers[index].type != 1 && !cels.contains(index));
+        Cel cel; cel.x = r.i16(); cel.y = r.i16(); cel.opacity = r.u8() / 255.0;
+        uint16_t type = r.u16(); cel.z = r.i16(); r.skip(5); require(type <= 3);
+        if (type == 1) {
+            size_t linked = r.u16(); require(linked < frame);
+            auto found = frames[linked].find(index); require(found != frames[linked].end()); cel.raw = found->second.raw;
+        }
+        else {
+            cel.raw = std::make_shared<RawCel>(); auto& raw = *cel.raw;
+            raw.width = r.u16(); raw.height = r.u16(); raw.type = type;
+            size_t count = pixelBytes(raw.width, raw.height, depth / 8);
+            if (type == 3) {
+                require(layers[index].type == 2);
+                raw.tileBits = r.u16(); require(raw.tileBits == 8 || raw.tileBits == 16 || raw.tileBits == 32);
+                raw.idMask = r.u32(); raw.xMask = r.u32(); raw.yMask = r.u32(); raw.dMask = r.u32(); r.skip(10);
+                require(raw.idMask && !(raw.idMask & (raw.xMask | raw.yMask | raw.dMask)));
+                count = pixelBytes(raw.width, raw.height, raw.tileBits / 8);
+            }
+            else require(layers[index].type == 0);
+            charge(count); raw.pixels.resize(count);
+            auto pixels = r.take(r.remaining());
+            if (type == 0) { require(pixels.size() == count); std::copy(pixels.begin(), pixels.end(), raw.pixels.begin()); }
+            else require(inflateExact(pixels, raw.pixels));
+        }
+        cels.emplace(index, std::move(cel));
+    }
+
+    void tileset(Reader& r, size_t frame) {
+        require(frame == 0 && tilesets.size() < 4096); r.skip(4);
+        Tileset set; set.flags = r.u32(); set.count = r.u32(); set.width = r.u16(); set.height = r.u16(); r.skip(16); skipString(r);
+        require(set.count && set.count <= 65536 && set.width && set.height);
+        if (set.flags & 1) r.skip(8);
+        if (set.flags & 2) {
+            require(uint64_t(set.height) * set.count <= 65536);
+            size_t count = pixelBytes(set.width, set.height * set.count, depth / 8); charge(count); set.pixels.resize(count);
+            auto source = r.take(r.u32()); require(inflateExact(source, set.pixels));
+        }
+        tilesets.push_back(std::move(set));
+    }
+
+    void colorProfile(Reader& r, size_t frame) {
+        require(frame == 0); uint16_t type = r.u16(), profileFlags = r.u16(); uint32_t fixedGamma = r.u32(); r.skip(8);
+        require(type <= 2);
+        if (type == 2) { require(!(profileFlags & 1)); auto value = r.take(r.u32()); require(value.size() <= (4u << 20)); profile.assign(value.begin(), value.end()); }
+        else if (profileFlags & 1) { require(fixedGamma && fixedGamma <= 10 * 65536); gamma = fixedGamma / 65536.0; }
+    }
+
+    void pixel(uint8_t* out, const uint8_t* in, bool background) const {
+        if (depth == 32) { for (int c = 0; c < 3; ++c) out[2 - c] = in[c]; out[3] = in[3]; }
+        else if (depth == 16) { out[0] = out[1] = out[2] = in[0]; out[3] = in[1]; }
+        else {
+            uint8_t index = in[0]; require(paletteValid[index]);
+            for (int c = 0; c < 3; ++c) out[2 - c] = palette[index][c];
+            out[3] = index == transparent && !background ? 0 : palette[index][3];
+        }
+        if (gamma) for (int c = 0; c < 3; ++c) out[c] = byte(nonlinear(std::pow(out[c] / 255.0, gamma)));
+    }
+
+    Bitmap bitmap(const RawCel& raw, const SpriteLayer& layer) {
+        bool background = (layer.flags & 8) != 0;
+        if (raw.type != 3) {
+            auto result = canvas(raw.width, raw.height);
+            for (size_t i = 0; i < size_t(raw.width) * raw.height; ++i) pixel(result.bgra.data() + i * 4, raw.pixels.data() + i * depth / 8, background);
+            return result;
+        }
+        require(layer.tileset < tilesets.size()); const auto& set = tilesets[layer.tileset]; require(!set.pixels.empty());
+        uint64_t w = uint64_t(raw.width) * set.width, h = uint64_t(raw.height) * set.height; require(w <= 65536 && h <= 65536);
+        auto result = canvas(uint32_t(w), uint32_t(h)); Reader indices(raw.pixels);
+        for (uint32_t y = 0; y < raw.height; ++y) for (uint32_t x = 0; x < raw.width; ++x) {
+            uint32_t tile = raw.tileBits == 8 ? indices.u8() : raw.tileBits == 16 ? indices.u16() : indices.u32();
+            uint32_t id = tile & raw.idMask;
+            if ((set.flags & 4) ? id == 0 : tile == UINT32_MAX) continue;
+            require(id < set.count); bool diagonal = (tile & raw.dMask) != 0;
+            if (diagonal) require(set.width == set.height);
+            for (uint32_t ty = 0; ty < set.height; ++ty) for (uint32_t tx = 0; tx < set.width; ++tx) {
+                uint32_t sx = tx, sy = ty;
+                if (diagonal) std::swap(sx, sy);
+                if (tile & raw.xMask) sx = set.width - sx - 1;
+                if (tile & raw.yMask) sy = set.height - sy - 1;
+                auto in = set.pixels.data() + ((size_t(id) * set.height + sy) * set.width + sx) * depth / 8;
+                auto out = result.bgra.data() + ((size_t(y) * set.height + ty) * result.width + size_t(x) * set.width + tx) * 4;
+                pixel(out, in, background);
+            }
+        }
+        return result;
+    }
+
+    void render(Bitmap& target, const std::vector<size_t>& indices, const std::map<size_t, Cel>& cels, size_t level = 0) {
+        require(level <= 64 && uint64_t(target.bgra.size()) * (level + 2) <= (512ull << 20));
+        auto ordered = indices;
+        std::stable_sort(ordered.begin(), ordered.end(), [&](size_t a, size_t b) {
+            auto ca = cels.find(a), cb = cels.find(b);
+            return int64_t(a) + (ca == cels.end() ? 0 : ca->second.z) < int64_t(b) + (cb == cels.end() ? 0 : cb->second.z);
+        });
+        for (size_t index : ordered) {
+            const auto& layer = layers[index]; if (!(layer.flags & 1) || (layer.flags & 64) || layer.opacity == 0) continue;
+            Blend mode = Blend(layer.blend);
+            if (layer.type == 1) {
+                if (!(flags & 2)) render(target, layer.children, cels, level + 1);
+                else { auto group = canvas(width, height); render(group, layer.children, cels, level + 1); composite(target, group, 0, 0, layer.opacity, mode); }
+            }
+            else {
+                auto found = cels.find(index); if (found == cels.end()) continue;
+                const auto& cel = found->second;
+                auto image = bitmap(*cel.raw, layer); composite(target, image, cel.x, cel.y, layer.opacity * cel.opacity, mode);
+            }
+        }
+    }
+
+    bool visible(size_t index) const {
+        for (size_t depth = 0; index != SIZE_MAX; ++depth) {
+            require(depth <= 64); const auto& layer = layers[index];
+            if (!(layer.flags & 1) || (layer.flags & 64) || layer.opacity == 0) return false;
+            index = layer.parent;
+        }
+        return true;
+    }
+
+    Animation decode(bool firstOnly) {
+        Reader r(data); require(r.u32() == data.size() && r.u16() == 0xa5e0); uint32_t count = r.u16();
+        width = r.u16(); height = r.u16(); depth = r.u16(); flags = r.u32(); uint32_t speed = r.u16();
+        require(count && count <= 8192 && (depth == 8 || depth == 16 || depth == 32));
+        size_t bytes = pixelBytes(width, height); require(firstOnly || bytes * count <= (512ull << 20));
+        r.skip(8); transparent = r.u8(); r.seek(128);
+        Animation out;
+        for (uint32_t frame = 0; frame < count; ++frame) {
+            size_t start = r.pos, size = r.u32(); require(size >= 16 && size - 4 <= r.remaining());
+            require(r.u16() == 0xf1fa); uint32_t chunks = r.u16(), duration = r.u16(); r.skip(2);
+            uint32_t newChunks = r.u32(); if (newChunks) chunks = newChunks;
+            require(chunks <= 65536 && chunkCount <= 1000000 - chunks); chunkCount += chunks;
+            Reader frameData(r.take(size - 16));
+            std::vector<std::pair<uint16_t, std::span<const uint8_t>>> values;
+            bool newPalette = false;
+            for (uint32_t i = 0; i < chunks; ++i) {
+                size_t chunkSize = frameData.u32(); require(chunkSize >= 6); uint16_t type = frameData.u16();
+                auto bytes = frameData.take(chunkSize - 6); values.emplace_back(type, bytes); if (type == 0x2019) newPalette = true;
+            }
+            require(frameData.remaining() == 0 && r.pos == start + size);
+            std::map<size_t, Cel> cels; size_t lastCel = SIZE_MAX;
+            for (auto [type, value] : values) {
+                Reader payload(value);
+                switch (type) {
+                case 0x2004: layer(payload, frame); break;
+                case 0x2005: { Reader peek(value); lastCel = peek.u16(); cel(payload, frame, cels); break; }
+                case 0x2006: {
+                    if (payload.u32() & 1) {
+                        require(lastCel != SIZE_MAX); const auto& cel = cels.at(lastCel);
+                        require(payload.i32() == int64_t(cel.x) * 65536 && payload.i32() == int64_t(cel.y) * 65536 &&
+                            payload.u32() == uint64_t(cel.raw->width) * 65536 && payload.u32() == uint64_t(cel.raw->height) * 65536);
+                    }
+                    break;
+                }
+                case 0x2007: colorProfile(payload, frame); break;
+                case 0x2019: colors(payload, type); break;
+                case 4: case 0x11: if (!newPalette) colors(payload, type); break;
+                case 0x2023: tileset(payload, frame); break;
+                default: break; // 标签、切片、用户数据是编辑元数据，不改变合成像素。
+                }
+            }
+            require(!layers.empty());
+            // 每帧都校验可见 tilemap 的资源，缩略图不能因首帧成功而吞掉缺失外部资源。
+            for (auto [index, cel] : cels) if (layers[index].type == 2 && visible(index))
+                require(layers[index].tileset < tilesets.size() && !tilesets[layers[index].tileset].pixels.empty());
+            if (!firstOnly || frame == 0) {
+                auto image = canvas(width, height); render(image, roots, cels); image.iccProfile = profile;
+                require(normalizeGrayProfile(image));
+                out.frames.push_back(std::move(image)); out.durations.push_back(int(duration ? duration : speed ? speed : 100));
+            }
+            frames.push_back(std::move(cels));
+        }
+        require(r.remaining() == 0); return out;
+    }
+};
+}
+
+bool decodeAseprite(std::span<const uint8_t> data, Animation& out, bool firstFrameOnly) {
+    out = {};
+    try { require(sniff(data) == Kind::Aseprite); out = Sprite{ data }.decode(firstFrameOnly); return true; }
+    catch (const InvalidImage&) { return false; }
+}
+}

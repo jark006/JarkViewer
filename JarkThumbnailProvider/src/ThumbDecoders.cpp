@@ -4,6 +4,7 @@
 
 #include "FormatSniffer.h"
 #include "PsdDecoder.h"
+#include "AdditionalImageFormats.h"
 
 #include <algorithm>
 #include <array>
@@ -544,19 +545,27 @@ bool decodeDds(std::span<const uint8_t> data, ThumbBitmap& out) {
     }
 
     DirectX::ScratchImage workspace;
+    DirectX::ScratchImage converted;
+    const DXGI_FORMAT displayFormat = DirectX::IsSRGB(metadata.format) ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_B8G8R8A8_UNORM;
     const DirectX::ScratchImage* finalScratch = &scratch;
 
     if (DirectX::IsCompressed(metadata.format)) {
         hr = DirectX::Decompress(scratch.GetImages(), scratch.GetImageCount(), metadata,
-            DXGI_FORMAT_B8G8R8A8_UNORM, workspace);
+            DXGI_FORMAT_UNKNOWN, workspace);
         if (FAILED(hr)) {
             return false;
         }
         finalScratch = &workspace;
+        if (workspace.GetMetadata().format != displayFormat) {
+            hr = DirectX::Convert(workspace.GetImages(), workspace.GetImageCount(), workspace.GetMetadata(),
+                displayFormat, DirectX::TEX_FILTER_DEFAULT, 0.0f, converted);
+            if (FAILED(hr)) return false;
+            finalScratch = &converted;
+        }
     }
     else if (metadata.format != DXGI_FORMAT_B8G8R8A8_UNORM && metadata.format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) {
         hr = DirectX::Convert(scratch.GetImages(), scratch.GetImageCount(), metadata,
-            DXGI_FORMAT_B8G8R8A8_UNORM, DirectX::TEX_FILTER_DEFAULT, 0.0f, workspace);
+            displayFormat, DirectX::TEX_FILTER_DEFAULT, 0.0f, workspace);
         if (FAILED(hr)) {
             return false;
         }
@@ -1439,6 +1448,37 @@ bool decodeThumbnail(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitma
 
     try {
         switch (sniffFormat(data)) {
+        case Format::Gzip: {
+            std::vector<uint8_t> decoded;
+            if (!jark::formats::inflateGzip(data, decoded)) return false;
+            auto inner = sniffFormat(decoded);
+            if (inner != Format::Svg && inner != Format::Metafile) return false;
+            return decodeThumbnail(decoded, maxEdge, out);
+        }
+        case Format::PaintZip: {
+            std::vector<uint8_t> png;
+            return jark::formats::extractPaintComposite(data, png) && decodeWic(png, out);
+        }
+        case Format::Xcf:
+        case Format::Metafile: {
+            jark::formats::Bitmap bitmap;
+            bool ok = sniffFormat(data) == Format::Xcf ? jark::formats::decodeXcf(data, bitmap) : jark::formats::decodeMetafile(data, bitmap, maxEdge);
+            if (!ok) return false;
+            out.width = bitmap.width; out.height = bitmap.height; out.hasAlpha = true; out.bgra = std::move(bitmap.bgra);
+            return true;
+        }
+        case Format::Aseprite: {
+            jark::formats::Animation animation;
+            if (!jark::formats::decodeAseprite(data, animation, true)) return false;
+            auto& frame = animation.frames.front();
+            out.width = frame.width; out.height = frame.height; out.hasAlpha = true; out.bgra = std::move(frame.bgra);
+            return true;
+        }
+        case Format::Ktx:
+        case Format::Vtf: {
+            std::vector<uint8_t> dds;
+            return jark::formats::textureToDds(data, dds) && decodeDds(dds, out);
+        }
         case Format::Cur: {
             std::vector<uint8_t> ico(data.begin(), data.end());
             ico[2] = 1;

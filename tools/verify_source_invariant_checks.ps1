@@ -122,7 +122,7 @@ Test-Break "FormatSniffer 把音频扩展名判成视频（音频清单两处不
 }
 
 Test-Break "英文 README 静态清单缺一个格式" @{
-    "README_EN.md" = @("tiff webp wp2", "tiff wp2")
+    "README_EN.md" = @("vtf wdp webp wmf", "vtf wdp wmf")
 }
 
 Test-Break "英文 README 音频清单缺一个格式" @{
@@ -143,8 +143,10 @@ Test-Break "菜单加速键新增重复" @{
     "JarkViewer/src/stringRes.cpp" = @("移动到目标文件夹 (&M)", "移动到目标文件夹 (&T)")
 }
 
+$resourceSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../JarkViewer/JarkViewer.rc') -Raw -Encoding UTF8
+$numericVersion = [regex]::Match($resourceSource, 'FILEVERSION\s+\d+,\d+,\d+,\d+').Value
 Test-Break "版本号数字版与字符串版不一致" @{
-    "JarkViewer/JarkViewer.rc" = @("FILEVERSION 2,0,0,0", "FILEVERSION 1,35,0,0")
+    "JarkViewer/JarkViewer.rc" = @($numericVersion, "FILEVERSION 0,0,0,0")
 }
 
 Test-Break "VS 工程漏收录一个源文件" @{
@@ -201,6 +203,13 @@ Test-Break "自检 stdout 忽略重定向" @{
 Test-Break "自检 stderr 被强制接到控制台" @{
     "JarkViewer/src/DecodeProbe.cpp" = @('freopen_s(&stream, "CONOUT$", "w", stdout);',
         ('freopen_s(&stream, "CONOUT$", "w", stdout);' + "`n" + '            freopen_s(&stream, "CONOUT$", "w", stderr);'))
+}
+
+Test-Break "新增图像格式遗漏扩展名路由" @{
+    "JarkViewer/src/FormatSniffer.cpp" = @('{ L"vtf", FileFormat::Vtf },', '{ L"vtf2", FileFormat::Vtf },')
+}
+Test-Break "缩略图工程遗漏共享 Aseprite 解码源" @{
+    "JarkThumbnailProvider/JarkThumbnailProvider.vcxproj" = @('ClCompile Include="..\JarkViewer\src\AsepriteDecoder.cpp"', 'None Include="..\JarkViewer\src\AsepriteDecoder.cpp"')
 }
 
 & pwsh -NoProfile -File $checkScript *> $null

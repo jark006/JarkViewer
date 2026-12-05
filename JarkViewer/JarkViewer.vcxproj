@@ -161,6 +161,7 @@
       <EnableDpiAwareness>PerMonitorHighDPIAware</EnableDpiAwareness>
     </Manifest>
   </ItemDefinitionGroup>
+
   <ItemGroup>
     <ClCompile Include="src\D3D11App.cpp" />
     <ClCompile Include="src\DecodeProbe.cpp" />
@@ -169,6 +170,8 @@
     <ClCompile Include="src\UiHost.cpp" />
     <ClCompile Include="src\VideoPlayerApp.cpp" />
     <ClCompile Include="src\NavigationOverlay.cpp" />
+    <ClCompile Include="src\AdditionalImageFormats.cpp" />
+    <ClCompile Include="src\AsepriteDecoder.cpp" />
     <ClCompile Include="src\blpDecoder.cpp" />
     <ClCompile Include="src\CanvasRenderer.cpp" />
     <ClCompile Include="src\ColorManager.cpp" />
@@ -180,8 +183,10 @@
     <ClCompile Include="src\ImageResampler.cpp" />
     <ClCompile Include="src\PsdDecoder.cpp" />
     <ClCompile Include="src\TextRenderer.cpp" />
+    <ClCompile Include="src\TextureContainers.cpp" />
     <ClCompile Include="src\VectorImage.cpp" />
     <ClCompile Include="src\videoDecoder.cpp" />
+    <ClCompile Include="src\XcfDecoder.cpp" />
     <ClCompile Include="src\AudioOutput.cpp" />
     <ClCompile Include="src\AudioSpectrumAnalyzer.cpp" />
     <ClCompile Include="src\MediaDecoder.cpp" />
@@ -216,6 +221,7 @@
     <ClInclude Include="include\PrintWindow.h" />
     <ClInclude Include="include\RenameWindow.h" />
     <ClInclude Include="include\SettingWindow.h" />
+    <ClInclude Include="include\AdditionalImageFormats.h" />
     <ClInclude Include="include\blpDecoder.h" />
     <ClInclude Include="include\CanvasRenderer.h" />
     <ClInclude Include="include\ColorManager.h" />
@@ -223,8 +229,10 @@
     <ClInclude Include="include\GpuCanvasRenderer.h" />
     <ClInclude Include="include\ImageAdjust.h" />
     <ClInclude Include="include\ImageAnnotator.h" />
+    <ClInclude Include="include\ImageBinaryReader.h" />
     <ClInclude Include="include\ImageDatabase.h" />
     <ClInclude Include="include\ImageResampler.h" />
+    <ClInclude Include="include\LayerCompositor.h" />
     <ClInclude Include="include\PsdDecoder.h" />
     <ClInclude Include="include\SVGPreprocessor.h" />
     <ClInclude Include="include\TextRenderer.h" />
@@ -1150,7 +1158,6 @@
     <ClInclude Include="include\zconf.h" />
     <ClInclude Include="include\zlib.h" />
     <ClInclude Include="include\zlib_name_mangling.h" />
-    <ClInclude Include="resource.h" />
     <ClInclude Include="vendor\imgui\backends\imgui_impl_dx11.h" />
     <ClInclude Include="vendor\imgui\backends\imgui_impl_win32.h" />
     <ClInclude Include="vendor\imgui\imconfig.h" />
@@ -1170,6 +1177,7 @@
     <Image Include="JarkViewer.ico" />
     <Image Include="small.ico" />
   </ItemGroup>
+
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

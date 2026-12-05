@@ -126,7 +126,9 @@ private:
         L"pcx", L"pef", L"pfm", L"pgm", L"pic", L"pnm", L"ppm", L"psb", L"psd",
         L"psdt", L"ptx", L"pxm", L"qoi", L"r3d", L"raf", L"ras", L"raw",
         L"rw2", L"rwl", L"rwz", L"sr", L"sr2", L"srf", L"srw", L"svg",
-        L"tga", L"wp2", L"x3f"
+        L"tga", L"wp2", L"x3f",
+        L"svgz", L"kra", L"ora", L"wdp", L"hdp", L"hif", L"xcf",
+        L"aseprite", L"ase", L"ktx", L"vtf", L"wmf", L"emf", L"emz", L"wmz"
     });
 
     static std::wstring BuildProviderClsidKey() {

@@ -1,4 +1,5 @@
 #include "FormatSniffer.h"
+#include "AdditionalImageFormats.h"
 
 #include <algorithm>
 #include <array>
@@ -89,6 +90,16 @@ bool looksLikeSvg(std::span<const uint8_t> data) noexcept {
 }
 
 Format sniffFormat(std::span<const uint8_t> data) noexcept {
+    switch (jark::formats::sniff(data)) {
+    case jark::formats::Kind::Gzip: return Format::Gzip;
+    case jark::formats::Kind::PaintZip: return Format::PaintZip;
+    case jark::formats::Kind::Xcf: return Format::Xcf;
+    case jark::formats::Kind::Aseprite: return Format::Aseprite;
+    case jark::formats::Kind::Ktx: return Format::Ktx;
+    case jark::formats::Kind::Vtf: return Format::Vtf;
+    case jark::formats::Kind::Metafile: return Format::Metafile;
+    default: break;
+    }
     if (data.size() < 2) {
         return Format::Unknown;
     }

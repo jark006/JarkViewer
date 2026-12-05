@@ -37,6 +37,13 @@ enum class FileFormat : uint8_t {
     Wp2,
     Psd,
     Svg,
+    Gzip,   // SVGZ / EMZ / WMZ，解压后再识别内容
+    PaintZip, // Krita / OpenRaster 的完整合成图
+    Xcf,
+    Aseprite,
+    Ktx,
+    Vtf,
+    Metafile,
     Dds,
     Qoi,
     Blp,

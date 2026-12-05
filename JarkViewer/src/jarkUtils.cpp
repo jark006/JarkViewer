@@ -32,8 +32,10 @@ size_t ImageAsset::memoryBytes() const noexcept {
     total += displayPyramid.capacity() * sizeof(cv::Mat);
     for (const auto& level : displayPyramid)
         addMat(level);
-    if (vectorSource)
+    if (vectorSource) {
+        total += vectorSource->metafileData.capacity();
         addMat(vectorSource->detailFrame); // lunasvg 的文档内存没法估，不计
+    }
     if (videoSource)
         total += videoSource->data.capacity() + videoSource->extension.capacity() * sizeof(wchar_t);
     return total;

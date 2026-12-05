@@ -16,6 +16,7 @@
 #include "MediaDecoder.h"
 #include "MediaPlayer.h"
 #include "PsdDecoder.h"
+#include "AdditionalImageFormats.h"
 #include "ImageResampler.h"
 #include "VectorImage.h"
 
@@ -913,23 +914,34 @@ ImageAsset ImageDatabase::loadDDS(wstring_view path, std::span<const uint8_t> bu
     // 一次性把所有 mip/array/slice 转成 BGRA8。
     // 失败回退到 R8G8B8A8 通道交换路径，与原实现保持一致。
     ScratchImage workspace;
+    ScratchImage converted;
+    // 画布把 BGRA8 当显示编码；sRGB 输入不能在线性 UNORM 目标中变成更暗的数值。
+    const DXGI_FORMAT displayFormat = IsSRGB(metadata.format) ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_B8G8R8A8_UNORM;
     const ScratchImage* finalScratch = &scratchImage;
     bool needChannelSwap = false;
 
     if (IsCompressed(metadata.format)) {
         hr = Decompress(scratchImage.GetImages(), scratchImage.GetImageCount(), metadata,
-                        DXGI_FORMAT_B8G8R8A8_UNORM, workspace);
+                        DXGI_FORMAT_UNKNOWN, workspace);
         if (FAILED(hr)) {
             JARK_LOG("DDS Decompress(all) failed: {:08X}", static_cast<unsigned>(hr));
             return makeError();
         }
         finalScratch = &workspace;
+        // BC6H 先解为浮点，再转显示像素；直接要求解压到 BGRA8 会拒绝合法 HDR 块。
+        if (workspace.GetMetadata().format != displayFormat) {
+            ScopedComApartment com;
+            hr = Convert(workspace.GetImages(), workspace.GetImageCount(), workspace.GetMetadata(),
+                displayFormat, TEX_FILTER_DEFAULT, 0.f, converted);
+            if (FAILED(hr)) return makeError();
+            finalScratch = &converted;
+        }
     }
-    else if (metadata.format != DXGI_FORMAT_B8G8R8A8_UNORM) {
+    else if (metadata.format != displayFormat) {
         // 基于 WIC 的 Convert 需要调用线程已初始化 COM
         ScopedComApartment com;
         hr = Convert(scratchImage.GetImages(), scratchImage.GetImageCount(), metadata,
-                     DXGI_FORMAT_B8G8R8A8_UNORM, TEX_FILTER_DEFAULT, 0.f, workspace);
+                     displayFormat, TEX_FILTER_DEFAULT, 0.f, workspace);
         if (SUCCEEDED(hr)) {
             finalScratch = &workspace;
         }
@@ -3193,6 +3205,61 @@ void ImageDatabase::applyExifInfo(ImageAsset& imageAsset, const wstring& path, s
 // 以便 myLoader 继续尝试后续路由。
 ImageAsset ImageDatabase::decodeByFormat(jark::FileFormat format, const wstring& path, std::span<const uint8_t> buf) {
     switch (format) {
+    case jark::FileFormat::Gzip: {
+        std::vector<uint8_t> decoded;
+        if (!jark::formats::inflateGzip(buf, decoded)) return {};
+        auto inner = jark::sniffFileFormat(decoded);
+        if (inner != jark::FileFormat::Svg && inner != jark::FileFormat::Metafile) return {};
+        return decodeByFormat(inner, path, decoded);
+    }
+    case jark::FileFormat::PaintZip: {
+        std::vector<uint8_t> png;
+        if (!jark::formats::extractPaintComposite(buf, png)) return {};
+        auto image = loadImageOpenCV(path, png); if (image.empty()) return {};
+        ImageAsset asset{ ImageFormat::Still, std::move(image) };
+        applyExifInfo(asset, path, png, ExifPolicy::FullWithOrientation);
+        return asset;
+    }
+    case jark::FileFormat::Xcf:
+    case jark::FileFormat::Metafile: {
+        jark::formats::Bitmap bitmap;
+        bool ok = format == jark::FileFormat::Xcf ? jark::formats::decodeXcf(buf, bitmap) : jark::formats::decodeMetafile(buf, bitmap, jark::VECTOR_RASTER_INITIAL_EDGE);
+        if (!ok) return {};
+        ImageAsset asset{ ImageFormat::Still, cv::Mat(bitmap.height, bitmap.width, CV_8UC4, bitmap.bgra.data()).clone() };
+        asset.iccProfile = std::move(bitmap.iccProfile);
+        if (format == jark::FileFormat::Metafile) {
+            auto vector = std::make_shared<jark::VectorImage>();
+            vector->metafileData.assign(buf.begin(), buf.end());
+            vector->intrinsicWidth = bitmap.intrinsicWidth; vector->intrinsicHeight = bitmap.intrinsicHeight;
+            vector->rasterWidth = bitmap.width; vector->rasterHeight = bitmap.height;
+            asset.vectorSource = std::move(vector);
+        }
+        applyExifInfo(asset, path, buf, ExifPolicy::SimpleOnly);
+        return asset;
+    }
+    case jark::FileFormat::Aseprite: {
+        jark::formats::Animation animation;
+        if (!jark::formats::decodeAseprite(buf, animation)) return {};
+        ImageAsset asset;
+        asset.iccProfile = std::move(animation.frames.front().iccProfile);
+        if (animation.frames.size() == 1) {
+            asset.format = ImageFormat::Still;
+            auto& frame = animation.frames.front(); asset.primaryFrame = cv::Mat(frame.height, frame.width, CV_8UC4, frame.bgra.data()).clone();
+        }
+        else {
+            asset.format = ImageFormat::Animated;
+            for (auto& frame : animation.frames) asset.frames.push_back(cv::Mat(frame.height, frame.width, CV_8UC4, frame.bgra.data()).clone());
+            asset.frameDurations = std::move(animation.durations);
+        }
+        applyExifInfo(asset, path, buf, ExifPolicy::SimpleOnly);
+        return asset;
+    }
+    case jark::FileFormat::Ktx:
+    case jark::FileFormat::Vtf: {
+        std::vector<uint8_t> dds;
+        if (!jark::formats::textureToDds(buf, dds)) return {};
+        return loadDDS(path, dds);
+    }
     case jark::FileFormat::Video: {
         // 视频按实时播放处理：首帧作静态图，视频字节交给 MediaPlayer（含声音）
         if (buf.size() <= MAX_PLAYABLE_VIDEO_BYTES) {
@@ -3573,6 +3640,12 @@ ImageAsset ImageDatabase::myLoader(const wstring& path) try {
     // RAW / 视频 / 实况等格式的扩展名携带文件头无法表达的信息，优先按扩展名路由
     if (jark::isExtensionAuthoritative(extFormat))
         pushCandidate(extFormat);
+    // KRA/ORA 必须取其合成图；失败后不能被通用 ZIP→LIVP 路由误取包内的其它图片。
+    if (sniffedFormat == jark::FileFormat::PaintZip ||
+        (sniffedFormat == jark::FileFormat::Livp && extFormat == jark::FileFormat::PaintZip)) {
+        auto asset = decodeByFormat(jark::FileFormat::PaintZip, path, fileBuf);
+        return isDecodeFailed(asset) ? failedAsset(PlaceholderKind::DecodeFailed) : asset;
+    }
     pushCandidate(sniffedFormat);
     pushCandidate(extFormat);
 

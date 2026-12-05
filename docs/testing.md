@@ -116,6 +116,8 @@ Get-Content -LiteralPath "$corpus/decode.txt" -Encoding utf8
 
 CUR/ANI/ICNS 专项回归：`python -I tools/test_icon_decode.py`。生成 PNG/DIB 光标、ANI 重复序列与时长、ICNS PNG/JPEG 2000、RGB 原始/RLE 与黑白掩码样本，核对查看器批量 PNG 导出和本轮缩略图 DLL 像素；拒绝截断、坏索引与坏长度。程序副本、设置、语料和报告均在 TEMP。
 
+新增绘画/纹理/矢量格式专项回归：`python -I tools/test_additional_formats.py`。需要构建所用的 MSVC、Windows SDK、Pillow / numpy；在 TEMP 编译一个测试桥接 DLL，验证完整 Aseprite 动画各帧，再核对查看器、Shell DLL 与批量 PNG 输出。涵盖 SVGZ、KRA/ORA、XCF 分块与压缩/高位深/蒙版/组/空图层、Aseprite 关联 cel、KTX/VTF、WMF/EMF/EMZ/WMZ、BC6H 与损坏输入；报告位置由脚本打印。
+
 PSD/PSB 专项回归（Pillow / numpy）：生成不同位深、颜色模式、透明/专色通道和压缩组合，直接加载本轮缩略图 DLL 检查像素，同时验证探针、批量导出与坏输入拒绝。无兼容性合成图的生成样本另覆盖层叠顺序、隐藏、负坐标、越界裁剪、opacity/fill opacity、直通 alpha 和 16 位 `Lr16`；真实纯白合成图必须保持纯白。指定真实样本目录时，合成图按内嵌 ICC 与 Pillow 的独立解码结果比对，无合成图的样本使用同名 PNG 参考，并核对原文件哈希和修改时间；PSB 只在内存重包装合成图供 Pillow 读取。全部输出放在命令打印的 TEMP 目录。
 
 ```powershell

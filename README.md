@@ -211,8 +211,8 @@ scoop install extras/jarkviewer
 
 | 类型 | 常见格式 |
 | --- | --- |
-| 图片 | JPEG、PNG、WebP、HEIC、AVIF、JPEG XL、SVG、PSD / PSB 等 |
-| 动图 | ANI、GIF、WebP、APNG、JPEG XL、AVIF |
+| 图片 | JPEG、PNG、WebP、HEIC、AVIF、JPEG XL、SVG / SVGZ、PSD / PSB、Krita、OpenRaster、XCF、Aseprite、KTX / VTF、WMF / EMF 等 |
+| 动图 | Aseprite、ANI、GIF、WebP、APNG、JPEG XL、AVIF |
 | 图标与光标 | ICO、CUR、ANI、macOS ICNS |
 | 实况 | iOS LIVP、Android MotionPhoto / MicroVideo |
 | RAW | Canon CR2 / CR3、Nikon NEF、Sony ARW、DNG 等 |
@@ -221,8 +221,8 @@ scoop install extras/jarkviewer
 <details>
 <summary>📋 完整扩展名列表</summary>
 
-- **静态**：`ani apng avif avifs blp bmp cur dds dib exr gif hdr heic heif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr lep livp pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg tga tif tiff webp wp2`
-- **动态**：`ani gif webp png apng jxl avif`
+- **静态**：`ani apng ase aseprite avif avifs blp bmp cur dds dib emf emz exr gif hdp hdr heic heif hif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr kra ktx lep livp ora pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg svgz tga tif tiff vtf wdp webp wmf wmz wp2 xcf`
+- **动态**：`ani ase aseprite gif webp png apng jxl avif`
 - **实况**：`livp (iOS Live Photo) jpg/heic/heif (Android MicroVideo/MotionPhoto)`
 - **视频**：`3gp avi evo flv m2ts m4v mkv mov mp4 mts mxf ts vob webm wmv`
 - **音频**：`aac ac3 aif aiff amr ape au caf dsf dts flac m4a m4b mka mp2 mp3 mpc oga ogg opus tak tta w64 wav wma wv`
@@ -236,6 +236,18 @@ scoop install extras/jarkviewer
 PSD / PSB 优先读取兼容性合成图，支持 8/16 位 RGB、灰度与 CMYK（使用内嵌 ICC 转换颜色），以及 Raw、RLE、ZIP 和 ZIP prediction 压缩。
 
 未保存合成图时，可合成普通 RGB 图层，保留隐藏状态、位置偏移、透明度及图层不透明度；含组、蒙版、调整层、图层效果或特殊混合模式的文件仍需在 Photoshop 中启用「最大兼容性」后保存。
+
+</details>
+
+<details>
+<summary>🎨 绘画、纹理与矢量格式说明</summary>
+
+- **Krita / OpenRaster**：读取 `.kra` / `.ora` 内的完整合成图；缺少合成图时提示解码失败，不用低分辨率缩略图代替原图。
+- **GIMP XCF**：支持常见 RGB、灰度、索引色，Raw / RLE / zlib 压缩，以及稳定版本的整数与浮点高位深图像；保留图层隐藏、偏移、不透明度、蒙版、组和常用 RGB 混合模式。支持 XCF v0–3、v7–13；开发版的不确定像素端序、LCh 混合和非破坏滤镜等尚未支持的效果会明确失败。带不透明度或蒙版的穿透组暂不支持。
+- **Aseprite**：支持 `.aseprite` / `.ase` 的 RGB、灰度、索引色、完整动画与帧时长、关联 cel、调色板变化、组、19 种混合模式和内嵌 tilemap。缺失的外部 tileset、带缩放或小数坐标的 cel 暂不支持。
+- **KTX / VTF**：支持 KTX 1 的常用未压缩像素和 BC1–BC7，以及 VTF 7.0–7.5 的常用像素格式与 DXT 压缩；显示最高分辨率，立方体纹理显示展开图，VTF 多帧按纹理数组展示。KTX2、ETC / ASTC、体纹理和 KTX 数组暂不支持。HDR 纹理沿用 DDS 的 SDR 显示转换。
+- **WMF / EMF**：使用 Windows 原生 GDI 与系统字体，在白底上绘制，并随缩放重新光栅化；支持压缩的 `.emz` / `.wmz`，暂不支持 EMF+ 记录。SVGZ 复用完整 SVG 渲染链路。
+- **扩展名补齐**：`.wdp` / `.hdp` 使用 JPEG XR 解码，`.hif` 使用 HEIF 解码。
 
 </details>
 

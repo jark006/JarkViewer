@@ -98,6 +98,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\JarkViewer\include\PsdDecoder.h" />
+    <ClInclude Include="..\JarkViewer\include\AdditionalImageFormats.h" />
+    <ClInclude Include="..\JarkViewer\include\ImageBinaryReader.h" />
+    <ClInclude Include="..\JarkViewer\include\LayerCompositor.h" />
     <ClInclude Include="..\JarkViewer\include\IconContainers.h" />
     <ClInclude Include="include\BitmapOut.h" />
     <ClInclude Include="include\ClassFactory.h" />
@@ -108,6 +111,10 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\JarkViewer\src\PsdDecoder.cpp" />
+    <ClCompile Include="..\JarkViewer\src\AdditionalImageFormats.cpp" />
+    <ClCompile Include="..\JarkViewer\src\TextureContainers.cpp" />
+    <ClCompile Include="..\JarkViewer\src\XcfDecoder.cpp" />
+    <ClCompile Include="..\JarkViewer\src\AsepriteDecoder.cpp" />
     <ClCompile Include="src\BitmapOut.cpp" />
     <ClCompile Include="src\ClassFactory.cpp" />
     <ClCompile Include="src\dllmain.cpp" />

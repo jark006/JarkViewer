@@ -17,6 +17,7 @@
 #   12.  所有 .ps1 带 UTF-8 BOM 且含 PowerShell 7 守卫（无 BOM 时 5.1 会在跑到守卫前就语法报错）
 #   13.  两个工程的每个配置都开了多处理器编译 /MP（丢了它全量重编退回单核，且不会有任何报错）
 #   14.  视频解码是"先试硬解（D3D11VA）、不行再回退软解"（硬解段被删掉只是静默变慢，不报错）
+#   18.  新图像格式同步导航/嗅探/Shell 关联，两个工程编译同一套解码源码
 #
 # 只支持 PowerShell 7（pwsh）：下面的守卫会拒绝 Windows PowerShell 5.1，并提示怎么装 pwsh。
 # 本文件必须保留 UTF-8 BOM——5.1 会把无 BOM 的 .ps1 按 ANSI 解码，脚本在跑到守卫之前就已经
@@ -365,6 +366,22 @@ Report ($probeConsole -match '(?s)if \(!outputRedirected\).*?freopen_s\([^\r\n]*
     "自检仅在 stdout 未重定向时连接控制台"
 Report ($probeConsole -notmatch 'freopen_s\([^\r\n]*CONOUT\$[^\r\n]*stderr') `
     "自检不把 stderr 重定向覆盖成 CONOUT$（避免诊断输出污染计时）"
+
+# 18. 新格式必须同步导航、嗅探、Shell 关联，并由两个工程编译同一套实现。
+$thumbnailRegistrar = Read-Source "JarkViewer/include/ThumbnailRegistrar.h"
+$additionalExtensions = @('svgz', 'kra', 'ora', 'wdp', 'hdp', 'hif', 'xcf', 'aseprite', 'ase', 'ktx', 'vtf', 'wmf', 'emf', 'emz', 'wmz')
+$additionalMissing = @($additionalExtensions | Where-Object {
+    -not $supportExt.Contains($_) -or $snifferCpp -notmatch ('L"' + $_ + '",\s*FileFormat::') -or
+    $thumbnailRegistrar -notmatch ('L"' + $_ + '"')
+})
+Report ($additionalMissing.Count -eq 0) "新增图像格式同步导航、嗅探和缩略图关联"
+$viewerProject = Read-Source "JarkViewer/JarkViewer.vcxproj"
+$thumbnailProject = Read-Source "JarkThumbnailProvider/JarkThumbnailProvider.vcxproj"
+$sharedMissing = @(@('AdditionalImageFormats', 'TextureContainers', 'XcfDecoder', 'AsepriteDecoder') | Where-Object {
+    $viewerProject -notmatch ('ClCompile Include="src\\' + $_ + '\.cpp"') -or
+    $thumbnailProject -notmatch ('ClCompile Include="\.\.\\JarkViewer\\src\\' + $_ + '\.cpp"')
+})
+Report ($sharedMissing.Count -eq 0) "查看器与缩略图工程共用新增格式解码源码"
 
 Write-Host ""
 if ($script:failed) {

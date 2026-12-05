@@ -393,6 +393,12 @@
     <ClCompile Include="src\NavigationOverlay.cpp">
       <Filter>Ui</Filter>
     </ClCompile>
+    <ClCompile Include="src\AdditionalImageFormats.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
+    <ClCompile Include="src\AsepriteDecoder.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
     <ClCompile Include="src\blpDecoder.cpp">
       <Filter>Image</Filter>
     </ClCompile>
@@ -426,10 +432,16 @@
     <ClCompile Include="src\TextRenderer.cpp">
       <Filter>Image</Filter>
     </ClCompile>
+    <ClCompile Include="src\TextureContainers.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
     <ClCompile Include="src\VectorImage.cpp">
       <Filter>Image</Filter>
     </ClCompile>
     <ClCompile Include="src\videoDecoder.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
+    <ClCompile Include="src\XcfDecoder.cpp">
       <Filter>Image</Filter>
     </ClCompile>
     <ClCompile Include="src\AudioOutput.cpp">
@@ -530,6 +542,9 @@
     <ClInclude Include="include\SettingWindow.h">
       <Filter>Ui</Filter>
     </ClInclude>
+    <ClInclude Include="include\AdditionalImageFormats.h">
+      <Filter>Image</Filter>
+    </ClInclude>
     <ClInclude Include="include\blpDecoder.h">
       <Filter>Image</Filter>
     </ClInclude>
@@ -551,10 +566,16 @@
     <ClInclude Include="include\ImageAnnotator.h">
       <Filter>Image</Filter>
     </ClInclude>
+    <ClInclude Include="include\ImageBinaryReader.h">
+      <Filter>Image</Filter>
+    </ClInclude>
     <ClInclude Include="include\ImageDatabase.h">
       <Filter>Image</Filter>
     </ClInclude>
     <ClInclude Include="include\ImageResampler.h">
+      <Filter>Image</Filter>
+    </ClInclude>
+    <ClInclude Include="include\LayerCompositor.h">
       <Filter>Image</Filter>
     </ClInclude>
     <ClInclude Include="include\PsdDecoder.h">
@@ -3359,7 +3380,6 @@
     <ClInclude Include="vendor\imgui\misc\cpp\imgui_stdlib.h">
       <Filter>ThirdParty\imgui\misc\cpp</Filter>
     </ClInclude>
-    <ClInclude Include="resource.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="JarkViewer.rc">

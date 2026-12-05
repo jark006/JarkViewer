@@ -266,6 +266,8 @@ public:
         L"pcx", L"pfm", L"pgm", L"pic", L"png", L"pnm", L"ppm", L"psb", L"psd",
         L"psdt", L"pxm", L"qoi", L"ras", L"sr", L"svg", L"tga", L"tif",
         L"tiff", L"webp", L"wp2",
+        L"svgz", L"kra", L"ora", L"wdp", L"hdp", L"hif", L"xcf",
+        L"aseprite", L"ase", L"ktx", L"vtf", L"wmf", L"emf", L"emz", L"wmz",
     };
 
     static inline const unordered_set<wstring_view> supportRaw{

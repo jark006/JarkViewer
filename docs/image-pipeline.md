@@ -17,6 +17,19 @@
 
 新增格式需同时核对 `supportExt` / `supportRaw`、`FormatSniffer` 的嗅探与扩展名映射、解码分支、EXIF/方向、设置页关联列表和两份 README。查看器与缩略图工程有同源的嗅探/SVG 预处理实现，改动时检查两边，不能只修一份。
 
+### 绘画、纹理与压缩矢量图
+
+`AdditionalImageFormats`、`XcfDecoder`、`AsepriteDecoder`、`TextureContainers` 由两个工程编译同一份源码；按公开的 GNOME XCF、Aseprite、Khronos KTX 1 和 Valve VTF 规格实现，不依赖外部转换程序。
+
+- gzip 解压上限 64 MiB，验证流结束和校验和，仅允许内层 SVG / WMF / EMF。SVGZ 使用已有 SVG 预处理与动态矢量渲染。
+- KRA / ORA 验证 ZIP 中的 `mimetype`，从中央目录读取唯一的 `mergedimage.png`，支持 stored / deflate 与 ZIP64，校验 CRC；不向磁盘解包。合成图缺失、重复或损坏时直接失败，不能继续经 ZIP→LIVP 选中图层中的其它 JPEG，也不能把小缩略图交给编辑/批处理当原图。
+- XCF 支持 v0–3、v7–13；高位深要求稳定的 v12+ 大端像素，不猜开发版端序。处理 64×64 分块、Raw/RLE/zlib、整数/浮点、灰度/索引色、空图层、隐藏/偏移/opacity、图层及组蒙版、常用 RGB 混合和明确的 RGB 合成空间。LAB/LCh、浮动选区、带 opacity/蒙版的穿透组及新版本非破坏滤镜拒绝解码，不能简化成 Normal。源 ICC 随输出附带；线性样本先转换到显示编码。
+- Aseprite 完整解码动画帧与时长，关联 cel 共享原始像素，索引色在每帧使用当前调色板。支持组隔离合成、z-index、19 种混合模式和内嵌 tileset/tilemap；不存在的外部资源和未实现的精确 cel 变换拒绝解码。Shell 只输出首帧，但仍验证后续帧容器。
+- KTX 1 / VTF 包装最高分辨率图层为内存 DDS，复用 DirectXTex。KTX 支持常用字节/16 位/浮点像素与 BC1–BC7、2D 和 cubemap；VTF 7.0–7.5 支持常用像素与 DXT、帧数组和 cubemap。KTX2、ETC/EAC/ASTC、KTX 数组和体纹理不宣称支持。sRGB 输入转换到 BGRA8 sRGB，保持显示编码数值，不能用线性 UNORM 目标导致中灰变暗。BC6H 先解压为浮点再转换 BGRA8，不能直接要求浮点块解压为 BGRA8；HDR 沿用 DDS 的 SDR 转换，不增加曝光调节。
+- WMF / EMF 保留矢量记录，由 `VectorImage` 复用全幅和旋转后的可视区域高清渲染。原生 GDI 使用系统字体和不透明白底；拒绝尚未实现的 EMF+，避免显示空白。记录字节计入缓存预算，GDI 对象均有析构回收。首次光栅长边不超过 1024，全幅和高清块的上限沿用 SVG。
+
+专项回归：`python -I tools/test_additional_formats.py`。生成像素参考，核对完整动画、DLL 首帧、探针与批量 PNG 导出，并验证损坏流、错误扩展名和无扩展名。独立测试桥接器用当前 MSVC 编译同一套解码源，所有产物在 TEMP。
+
 ## 渐进加载与动图
 
 当前图经 `requestCurrentImage()` 非阻塞查缓存，未命中时由主循环 `updatePendingLoad()` 轮询，完成后 `adoptCurrentImage()` 接管。新加“载入当前图”路径也走该入口，不直接用阻塞的 `getSafePtr()`。

@@ -211,8 +211,8 @@ Press `Ctrl + B` to process images in the current folder:
 
 | Type | Common formats |
 | --- | --- |
-| Images | JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, SVG, PSD / PSB and more |
-| Animations | ANI, GIF, WebP, APNG, JPEG XL, AVIF |
+| Images | JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, SVG / SVGZ, PSD / PSB, Krita, OpenRaster, XCF, Aseprite, KTX / VTF, WMF / EMF and more |
+| Animations | Aseprite, ANI, GIF, WebP, APNG, JPEG XL, AVIF |
 | Icons and cursors | ICO, CUR, ANI, macOS ICNS |
 | Live Photos | iOS LIVP, Android MotionPhoto / MicroVideo |
 | RAW | Canon CR2 / CR3, Nikon NEF, Sony ARW, DNG and more |
@@ -221,8 +221,8 @@ Press `Ctrl + B` to process images in the current folder:
 <details>
 <summary>📋 Complete extension lists</summary>
 
-- **Static**: `ani apng avif avifs blp bmp cur dds dib exr gif hdr heic heif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr lep livp pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg tga tif tiff webp wp2`
-- **Animated**: `ani gif webp png apng jxl avif`
+- **Static**: `ani apng ase aseprite avif avifs blp bmp cur dds dib emf emz exr gif hdp hdr heic heif hif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr kra ktx lep livp ora pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg svgz tga tif tiff vtf wdp webp wmf wmz wp2 xcf`
+- **Animated**: `ani ase aseprite gif webp png apng jxl avif`
 - **Live**: `livp (iOS Live Photo) jpg/heic/heif (Android MicroVideo/MotionPhoto)`
 - **Video**: `3gp avi evo flv m2ts m4v mkv mov mp4 mts mxf ts vob webm wmv`
 - **Audio**: `aac ac3 aif aiff amr ape au caf dsf dts flac m4a m4b mka mp2 mp3 mpc oga ogg opus tak tta w64 wav wma wv`
@@ -236,6 +236,18 @@ Press `Ctrl + B` to process images in the current folder:
 PSD / PSB prefers the saved compatibility composite. It supports 8/16-bit RGB, grayscale and CMYK (with embedded ICC color conversion), plus Raw, RLE, ZIP and ZIP prediction compression.
 
 Without a saved composite, ordinary RGB layers can be composited with visibility, offsets, transparency and layer opacity preserved. Files with groups, masks, adjustment layers, layer effects or special blend modes still need to be saved in Photoshop with "Maximize Compatibility" enabled.
+
+</details>
+
+<details>
+<summary>🎨 Painting, texture and vector format notes</summary>
+
+- **Krita / OpenRaster**: reads the full merged image in `.kra` / `.ora`. A missing composite is a decode failure; a small thumbnail never replaces the original image.
+- **GIMP XCF**: RGB, grayscale and indexed images; Raw / RLE / zlib; stable integer and floating-point precision; layer visibility, offsets, opacity, masks, groups and common RGB blend modes. Supports XCF v0–3 and v7–13. Development-version byte ordering, LCh modes, nondestructive filters and unsupported effects fail explicitly. Pass-through groups with opacity or masks are currently unsupported.
+- **Aseprite**: RGB, grayscale and indexed sprites; all frames and durations, linked cels, palette changes, groups, 19 blend modes and embedded tilemaps. Missing external tilesets and scaled or fractional cel bounds are currently unsupported.
+- **KTX / VTF**: common uncompressed KTX 1 pixels and BC1–BC7; common VTF 7.0–7.5 pixels and DXT blocks. Shows the highest resolution, unfolds cubemaps and displays VTF frames as texture arrays. KTX2, ETC / ASTC, volume textures and KTX arrays are currently unsupported. HDR textures use the DDS SDR display conversion.
+- **WMF / EMF**: native Windows GDI and system fonts on a white background, rerasterized when zooming; compressed `.emz` / `.wmz` are supported. EMF+ records are currently unsupported. SVGZ uses the full SVG rendering pipeline.
+- **Additional extensions**: `.wdp` / `.hdp` use JPEG XR; `.hif` uses HEIF.
 
 </details>
 

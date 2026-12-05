@@ -1,4 +1,5 @@
 #include "VectorImage.h"
+#include "AdditionalImageFormats.h"
 
 #include "jarkUtils.h"
 
@@ -76,6 +77,9 @@ bool ensureVectorFonts() {
 }
 
 cv::Mat renderVectorImage(const VectorImage& vectorImage, int width, int height) {
+    if (!vectorImage.metafileData.empty()) {
+        return renderVectorImageRegion(vectorImage, { 0, 0, double(vectorImage.intrinsicWidth), double(vectorImage.intrinsicHeight) }, 0, width, height);
+    }
     if (!vectorImage.document || width <= 0 || height <= 0)
         return {};
 
@@ -97,6 +101,13 @@ cv::Mat renderVectorImageAtEdge(const VectorImage& vectorImage, int longEdge) {
 
 cv::Mat renderVectorImageRegion(const VectorImage& vectorImage, const cv::Rect2d& nominalRect,
     int rotation, int width, int height) {
+    if (!vectorImage.metafileData.empty()) {
+        if (width <= 0 || height <= 0) return {};
+        formats::Bitmap bitmap;
+        formats::MetafileRegion region{ nominalRect.x, nominalRect.y, nominalRect.width, nominalRect.height, rotation };
+        if (!formats::renderMetafileRegion(vectorImage.metafileData, bitmap, width, height, region)) return {};
+        return cv::Mat(bitmap.height, bitmap.width, CV_8UC4, bitmap.bgra.data()).clone();
+    }
     if (!vectorImage.document || width <= 0 || height <= 0 ||
         nominalRect.width < 1.0 || nominalRect.height < 1.0)
         return {};
