@@ -59,16 +59,16 @@ public:
         const float scale = jark::ui::UiHost::instance().scale();
         const std::string title = std::string(getUIString(177)) + "###rename";
 
-        ImGui::SetNextWindowSize(jark::ui::fitWindowSizeToMainViewport({ 560.0f * scale, 0.0f }), ImGuiCond_Always);
-        ImGui::SetNextWindowSizeConstraints(jark::ui::fitWindowSizeToMainViewport({ 420.0f * scale, 0.0f }),
-            jark::ui::fitWindowSizeToMainViewport({ FLT_MAX, FLT_MAX }));
+        ImGui::SetNextWindowSize(jark::ui::fitWindowSizeToMonitorWorkArea({ 560.0f * scale, 0.0f }), ImGuiCond_Always);
         if (focusRequested_) {
             const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
             ImGui::SetNextWindowPos(center, ImGuiCond_Always, { 0.5f, 0.5f });
+            ImGui::SetNextWindowFocus();
         }
 
         bool stayOpen = true;
-        if (ImGui::Begin(title.c_str(), &stayOpen, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
+        auto& host = jark::ui::UiHost::instance();
+        if (host.beginModalWindow(title.c_str(), &stayOpen, { 420.0f * scale, 0.0f }, ImGuiWindowFlags_AlwaysAutoResize)) {
             if (focusRequested_) {
                 ImGui::SetKeyboardFocusHere();
                 focusRequested_ = false;
@@ -93,10 +93,11 @@ public:
             if (ImGui::Button(getUIString(71), ImVec2(buttonWidth, 0)))
                 close();
         }
-        ImGui::End();
-
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape))
+            close();
         if (!stayOpen)
             close();
+        host.endModalWindow(visible_);
     }
 
 private:

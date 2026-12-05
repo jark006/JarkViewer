@@ -14,17 +14,23 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
 import numpy as np
 from PIL import Image, ImageDraw
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gui_modal import InputState, capture_client, close_modal_window, require_foreground, wait_modal_window
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
     args = parser.parse_args()
+    input_state = InputState()
     root = Path(tempfile.mkdtemp(prefix="JarkViewer-wasd-"))
     exe = root / "JarkViewer.exe"
     shutil.copy2(args.exe.resolve(), exe)
@@ -105,6 +111,10 @@ def main():
         return found[0] if found else None
 
     def key(code):
+        foreground_pid = wt.DWORD()
+        user.GetWindowThreadProcessId(user.GetForegroundWindow(), ct.byref(foreground_pid))
+        if foreground_pid.value != process.pid:
+            raise RuntimeError("test window lost foreground; stopping keyboard input")
         code = ord(code) if isinstance(code, str) else code
         user.keybd_event(code, 0, 0, 0)
         time.sleep(0.05)
@@ -112,12 +122,15 @@ def main():
         time.sleep(0.4)
 
     def move(hwnd, x, y):
+        require_foreground(hwnd)
         point = wt.POINT(round(x), round(y))
         user.ClientToScreen(hwnd, ct.byref(point))
         user.SetCursorPos(point.x, point.y)
         time.sleep(0.1)
 
     def capture(hwnd, name):
+        if user.GetWindow(hwnd, 4):
+            return capture_client(hwnd, root / f"{name}.png")
         rect = wt.RECT()
         user.GetClientRect(hwnd, ct.byref(rect))
         screen = user.GetDC(hwnd)
@@ -151,18 +164,15 @@ def main():
 
     def toggle(hwnd):
         key(0x70)  # F1
-        rect = wt.RECT()
-        user.GetClientRect(hwnd, ct.byref(rect))
-        scale = user.GetDpiForWindow(hwnd) / 96
-        width, height = min(680 * scale, rect.right - 8 * scale), min(640 * scale, rect.bottom - 8 * scale)
-        left, top = (rect.right - width) / 2, (rect.bottom - height) / 2
-        move(hwnd, left + 178 * scale, top + 270 * scale)  # 第六行右列：WASD平移反向
+        child = wait_modal_window(process.pid, hwnd)
+        scale = user.GetDpiForWindow(child) / 96
+        move(child, 178 * scale, 242 * scale)  # 第六行右列，原生客户区没有 ImGui 标题栏。
         user.mouse_event(2, 0, 0, 0, 0)
         time.sleep(0.06)
         user.mouse_event(4, 0, 0, 0, 0)
         time.sleep(0.2)
-        capture(hwnd, f"settings-{len(results)}")
-        key(0x1B)
+        capture(child, f"settings-{len(results)}")
+        close_modal_window(child, hwnd)
         move(hwnd, 100, 100)
 
     def directions(hwnd, label, reverse):
@@ -210,6 +220,7 @@ def main():
             settings_file.write_bytes(saved)
         process = subprocess.Popen([exe, "--lang", "0", source], cwd=root,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        input_state.track(process.pid)
         try:
             hwnd, deadline = None, time.monotonic() + 15
             while not hwnd and time.monotonic() < deadline:
@@ -248,6 +259,7 @@ def main():
             if process.poll() is None:
                 process.kill()
                 process.wait()
+            input_state.restore()
     check(hashlib.sha256(source.read_bytes()).hexdigest() == source_hash, "原图文件未被修改")
     print(f"PASS {len(results)} checks; screenshots: {root}", flush=True)
     return 0

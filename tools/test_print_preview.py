@@ -14,11 +14,16 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
 import numpy as np
 from PIL import Image
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gui_modal import InputState, capture_client, close_modal_window, require_foreground, wait_modal_window
 
 
 def dither_reference(width, height, brightness=80, contrast=100, gray=128):
@@ -52,6 +57,7 @@ def main():
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--wheel-only", action="store_true", help="只验证亮度/对比度滑块滚轮")
     args = parser.parse_args()
+    input_state = InputState()
     root = Path(tempfile.mkdtemp(prefix="JarkViewer-print-preview-"))
     print(f"Artifacts: {root}", flush=True)
     user, gdi, kernel = ct.windll.user32, ct.windll.gdi32, ct.windll.kernel32
@@ -61,6 +67,7 @@ def main():
         ("GetForegroundWindow", [], wt.HWND),
         ("GetWindowThreadProcessId", [wt.HWND, ct.POINTER(wt.DWORD)], wt.DWORD),
         ("GetClientRect", [wt.HWND, ct.POINTER(wt.RECT)], wt.BOOL),
+        ("GetWindowRect", [wt.HWND, ct.POINTER(wt.RECT)], wt.BOOL),
         ("ClientToScreen", [wt.HWND, ct.POINTER(wt.POINT)], wt.BOOL),
         ("GetClassNameW", [wt.HWND, wt.LPWSTR, ct.c_int], ct.c_int),
         ("GetWindowTextW", [wt.HWND, wt.LPWSTR, ct.c_int], ct.c_int),
@@ -116,6 +123,7 @@ def main():
             raise RuntimeError("cannot focus test window")
 
     def mouse(hwnd, x, y):
+        require_foreground(hwnd)
         point = wt.POINT(round(x), round(y))
         user.ClientToScreen(hwnd, ct.byref(point))
         user.SetCursorPos(point.x, point.y)
@@ -137,30 +145,7 @@ def main():
         time.sleep(0.2)
 
     def capture(hwnd, path):
-        rect = wt.RECT()
-        user.GetClientRect(hwnd, ct.byref(rect))
-        width, height = rect.right, rect.bottom
-        screen = user.GetDC(hwnd)
-        memory = gdi.CreateCompatibleDC(screen)
-        bitmap = gdi.CreateCompatibleBitmap(screen, width, height)
-        previous = gdi.SelectObject(memory, bitmap)
-        try:
-            if not user.PrintWindow(hwnd, memory, 3):
-                raise RuntimeError("PrintWindow failed")
-            gdi.SelectObject(memory, previous)
-            info = ct.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32,
-                                                      0, width * height * 4, 0, 0, 0, 0))
-            pixels = ct.create_string_buffer(width * height * 4)
-            if gdi.GetDIBits(screen, bitmap, 0, height, pixels, info, 0) != height:
-                raise RuntimeError("GetDIBits failed")
-            image = Image.frombuffer("RGB", (width, height), pixels, "raw", "BGRX", 0, 1).copy()
-            image.save(path)
-            return np.asarray(image)
-        finally:
-            gdi.SelectObject(memory, previous)
-            gdi.DeleteObject(bitmap)
-            gdi.DeleteDC(memory)
-            user.ReleaseDC(hwnd, screen)
+        return capture_client(hwnd, path)
 
     results = []
     cases = [] if args.wheel_only else [("large", (4000, 3000)), ("portrait", (601, 853)), ("small", (113, 73))]
@@ -176,6 +161,7 @@ def main():
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         process = subprocess.Popen([str(exe), "--lang", "2", str(source)], cwd=folder,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        input_state.track(process.pid)
         try:
             hwnd, deadline = None, time.monotonic() + 15
             while not hwnd and time.monotonic() < deadline:
@@ -195,16 +181,18 @@ def main():
             user.keybd_event(ord("P"), 0, 2, 0)
             user.keybd_event(17, 0, 2, 0)
             time.sleep(0.5)
+            owner = hwnd
+            hwnd = wait_modal_window(process.pid, owner)
             rect = wt.RECT()
             user.GetClientRect(hwnd, ct.byref(rect))
             scale = user.GetDpiForWindow(hwnd) / 96
-            width, height = min(760 * scale, rect.right - 8 * scale), min(620 * scale, rect.bottom - 8 * scale)
-            left, top = (rect.right - width) / 2, (rect.bottom - height) / 2
+            width, height = rect.right, rect.bottom
+            left, top = 0, -28 * scale  # 原生客户区移除了原 ImGui 的 28px 标题栏。
             click(hwnd, left + 434 * scale, top + 54 * scale)  # B/W dither
 
             def verify(stage, invert=False, brightness=80, contrast=100):
                 image = capture(hwnd, folder / f"{stage}.png")
-                # 主画布为均匀灰，工具窗口下半部只有预览包含纯黑/纯白；不靠写死预览尺寸定位。
+                # 原生窗口客户区下半部只有预览包含纯黑/纯白；不靠写死预览尺寸定位。
                 x0, y0 = round(left + 12 * scale), round(top + 116 * scale)
                 area = image[y0:rect.bottom - 16, x0:rect.right - 16]
                 binary = np.all(area == 0, axis=2) | np.all(area == 255, axis=2)
@@ -267,9 +255,8 @@ def main():
                 for stage, x, y, delta, brightness, contrast in steps:
                     wheel(hwnd, x, y, delta)
                     verify(stage, brightness=brightness, contrast=contrast)
-                # 打印参数按“关闭预览窗口”记忆；先点预览标题栏关闭，再正常退出主窗口。
-                click(hwnd, left + width - 22 * scale, top + 14 * scale)
-                user.PostMessageW(hwnd, 0x10, 0, 0)
+                close_modal_window(hwnd, owner)
+                user.PostMessageW(owner, 0x10, 0, 0)
                 if process.wait(timeout=15) != 0:
                     raise RuntimeError("abnormal shutdown")
                 # 4096 字节设置：header[32] + RECT[16] + showCmd[4]，之后是两个 uint32。
@@ -281,13 +268,14 @@ def main():
                 print("PASS wheel: exact saved values 81/101, source preserved", flush=True)
                 continue
 
-            # 缩小工具窗口高度，保证在小屏幕/高 DPI 下也能实际改变预览尺寸。
-            mouse(hwnd, left + width - 2, top + height - 2)
-            user.mouse_event(2, 0, 0, 0, 0)
-            for step in range(1, 9):
-                mouse(hwnd, left + width - 2, top + height - 2 - 90 * scale * step / 8)
-            user.mouse_event(4, 0, 0, 0, 0)
+            # 调整原生 HWND 客户区，预览必须按新物理像素尺寸重新抖动。
+            require_foreground(hwnd)
+            outer = wt.RECT()
+            user.GetWindowRect(hwnd, ct.byref(outer))
+            user.MoveWindow(hwnd, outer.left, outer.top, outer.right - outer.left,
+                            outer.bottom - outer.top - round(90 * scale), True)
             time.sleep(0.4)
+            user.GetClientRect(hwnd, ct.byref(rect))
             after = verify("resized")
             if before[:2] == after[:2]:
                 raise RuntimeError("resize did not change preview dimensions")
@@ -302,7 +290,8 @@ def main():
                 raise RuntimeError("grayscale mode did not restore continuous tones")
             click(hwnd, left + 434 * scale, top + 54 * scale)
             verify("dither-again")
-            user.PostMessageW(hwnd, 0x10, 0, 0)
+            close_modal_window(hwnd, owner)
+            user.PostMessageW(owner, 0x10, 0, 0)
             if process.wait(timeout=15) != 0:
                 raise RuntimeError("abnormal shutdown")
             if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
@@ -312,6 +301,7 @@ def main():
             if process.poll() is None:
                 process.kill()
                 process.wait()
+            input_state.restore()
     print(f"PASS {len(results)} pixel comparisons; screenshots: {root}", flush=True)
     return 0
 

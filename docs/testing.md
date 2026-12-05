@@ -28,6 +28,8 @@
 | 批处理、文件写入、任务生命周期 | `--batch-test`、`test_batch_lifecycle.py`；涉及颜色/深度另跑 `--color-test` |
 | 打印、抖动、预览滑块 | `--print-test`、`test_print_preview.py` |
 | 主题、帮助页 | 分别跑 `test_theme_controls.py`、`test_help_page.py` |
+| 子窗口、原生标题栏与模态输入 | `test_native_modal_windows.py`，再跑受影响窗口的专项回归 |
+| 子窗口缩放黑帧与拉伸 | `test_native_modal_windows.py --geometry-only`，在硬件与 WARP 下连续采样实际桌面像素。用测试节拍拉长重绘间隔，检查设置页固定控件像素和松手前的布局 |
 | 命令行语言覆盖、多语言 | `test_language_override.ps1`、`--lang-test`，文案改动检查对应界面 |
 | 字符串表、格式清单、工程列表、不变量检查 | `check_source_invariants.ps1`；修改检查逻辑时再跑 `verify_source_invariant_checks.ps1` |
 | 探针控制台/重定向、WP2 计时 | `test_probe_redirection.py` |
@@ -132,6 +134,8 @@ pwsh tools/test_editor_text.ps1 -Exe <TEMP副本.exe> -Image <图片> -Out <截�
 pwsh tools/test_language_override.ps1 -Exe x64/Release/JarkViewer.exe
 python -I tools/test_batch_lifecycle.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_print_preview.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_native_modal_windows.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_native_modal_windows.py --exe x64/Release/JarkViewer.exe --geometry-only
 python -I tools/test_help_page.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_theme_controls.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_wasd_pan.py --exe x64/Release/JarkViewer.exe

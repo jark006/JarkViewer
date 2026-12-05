@@ -4,23 +4,24 @@
 
 ## ImGui 宿主、主题与布局
 
-`UiHost` 统一管理 Dear ImGui 的 Win32/DX11 后端、主题、字体、DPI、IME 与纹理池。业务实现 `D3D11App::DrawUi()`；设置、打印、批处理、编辑、重命名均在主窗口内绘制，与主窗口共用界面线程。
+`UiHost` 统一管理 Dear ImGui 的 Win32/DX11 后端、主题、字体、DPI、IME 与纹理池。业务实现 `D3D11App::DrawUi()`；设置、打印、批处理、编辑、重命名使用独立的原生 Win32 模态窗口，与主窗口共用界面线程，窗口内容由 ImGui 绘制。
 
-- 尺寸经 `uiScale()` / `dp()` 或 UiHost 缩放，工具窗口的默认/最小尺寸经 `fitWindowSizeToMainViewport()` 收敛。多视口模式下超出主视口可能分离为额外 OS 窗口。
-- 保留 `io.ConfigWindowsResizeFromEdges=false`，仅右下角抓手改尺寸。新增控件要检查最小窗口下的可达性，底部固定按钮/说明按真实高度预留。
+- 尺寸经 `uiScale()` / `dp()` 或 UiHost 缩放。工具窗统一使用 `UiHost::beginModalWindow()` / `endModalWindow(visible)`：强制独立视口、原生 Win32 标题栏与边框，内容继续使用 ImGui 控件。下拉框和提示框保留现有行为。
+- 工具窗口默认尺寸经 `fitWindowSizeToMonitorWorkArea()` 限制到显示器工作区，独立于主客户区大小。Win32 `WM_GETMINMAXINFO` 守住最小尺寸，系统边框负责缩放；重命名窗口按内容自动调整大小。新增控件要检查最小窗口下的可达性，底部固定按钮/说明按真实高度预留。
 - 浅色控件使用白填充与灰边框；每次应用主题都重设 `FrameBorderSize`，防止切回深色后残留。回归 `test_theme_controls.py`。
 - 前景绘制列表使用屏幕空间，客户区坐标先经 `uiPos()` 加主视口原点。`mainRes.png` 雪碧图切片 UV 内缩半像素，避免放大后串入邻格。
 - 折行文本统一使用 `jark::ui::drawWrappedText()`，查看器 EXIF 与播放器信息面板共用，不再各维护一份测量/裁剪/滚动算法。
 - 图标统一定义在 `UiHost.h` 的 `jark::ui::icon`，优先普通几何字形；使用 Fluent/MDL2 私用码位前用图标探针确认存在。
 - 同窗口控件标签须有独立 ImGui ID，必要时附 `##名字`。样式 Push/Pop 不依赖循环中会被点击修改的状态，避免失配触发错误恢复闪红框。
 
-vendored ImGui 有 `[JarkViewer 本地修改]`：`imgui.cpp::RenderWindowTitleBarContents()`、`imgui_widgets.cpp::CloseButton()` 和 `imgui_internal.h` 的声明，实现系统风格标题栏关闭按钮。升级 ImGui 时检查并迁移这三处，Dock 页签的默认关闭行为保持原语义。
+vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和 DX11 次级视口交换链配置。升级 ImGui 时检查并迁移这些改动。Dock 页签沿用 ImGui 默认的关闭行为。
 
 ## 输入、IME 与出帧
 
 - `WndProc` 根据 `UiHost::processMessage()` 返回值提前返回，已处理的 `WM_IME_COMPOSITION` 不能再交 `DefWindowProc`，否则中文上屏重复。
 - 不调用不可逆的线程级 `ImmDisableIME()`。UiHost 平时摘下 IME 上下文，`io.WantTextInput` 时挂回；候选窗位置由后端按文本光标设置。
-- 只有确实显示工具窗口时才按 ImGui 的 `WantCapture*` 独占输入；最后一个窗口关闭后该标志可能残留。新工具窗登记 `anyWindowVisible()` / `closeTopWindow()`，Esc 先关顶层工具窗。
+- 工具窗口显示期间用 `EnableWindow(FALSE)` 禁用主 HWND，并阻止主窗口的鼠标、键盘、菜单和拖放输入。`endModalWindow()` 传入关闭后的真实可见状态，平台窗口先隐藏再恢复主 HWND；主窗口原本已被禁用时不能擅自启用，用户切到其它程序时不能抢回前台。新工具窗登记 `anyWindowVisible()` / `closeTopWindow()`，Esc 关闭已聚焦工具窗。
+- 工具窗打开保存、打印、目录选择和消息框时指定 `UiHost::dialogOwner()`，保持嵌套对话框的 Win32 模态与焦点归属。原生工具窗的移窗/缩放循环复用主窗口的高精度出帧泵；上下文销毁前回收所有平台 HWND 与窗口过程状态。回归 `test_native_modal_windows.py`。
 - Ctrl 快捷键打开工具窗时清理自己的 Ctrl 状态，避免释放消息被工具窗接走后卡住。
 - `OnMouseRelease` 在 UI 捕获判断之前收尾已有手势，`OnPointerCancel` 处理失焦/取消/异常失捕获。正常抬起时后端 `ReleaseCapture()` 会同步重入，`m_processingMouseRelease` 区分这种情况。
 - 客户区负坐标使用有符号 `GET_X_LPARAM` / `GET_Y_LPARAM`；滚轮 lParam 是屏幕坐标，先 `ScreenToClient`。`ShowContextMenu()` 接收客户区坐标并自行转换，不重复 `ClientToScreen`。
@@ -30,7 +31,7 @@ vendored ImGui 有 `[JarkViewer 本地修改]`：`imgui.cpp::RenderWindowTitleBa
 - 音乐的底部播放/进度条常驻，内嵌封面在频谱上方显示为缓慢旋转的圆形唱片，无封面时用同尺寸的模拟唱片；暂停冻结频谱与旋转。封面不是视频轨，只有视频画面的条带自动隐藏。播放器按钮、条带拖动与画面点击互斥，取消/失捕获时清除手势归属。
 - 主画面 ESC 在全屏时先回到窗口模式，窗口模式下才退出软件；全屏幻灯片同时停止。Ctrl+W 保持直接退出。已聚焦工具窗口的 ESC 关闭行为保留；主画面忽略 ESC 自动重复消息，避免一次长按执行退出全屏后又退出软件。
 
-交换链使用 `DXGI_SWAP_EFFECT_FLIP_DISCARD` 双缓冲，尺寸变化/WM_PAINT 请求补呈现。改回旧模型前需定向验证，曾出现 Present 成功但窗口全白。
+主窗口与 ImGui 次级视口均使用 `DXGI_SWAP_EFFECT_FLIP_DISCARD` 双缓冲。次级视口通过 `CreateSwapChainForHwnd` 指定 `DXGI_SCALING_NONE`，旧帧以原像素大小贴齐客户区左上角，新增区域用主题背景色填充。原生工具窗拦截 `WM_ERASEBKGND`，尺寸变化和 `WM_PAINT` 请求重新呈现，避免 Windows 在新一帧就绪前用背景刷盖掉现有画面。用 `test_native_modal_windows.py --geometry-only` 连续采样，验证拖动时没有黑帧且固定控件保持像素大小。
 
 `FramePacer` 以纳秒期限跟随窗口所在显示器的实际刷新率，优先使用 DisplayConfig 有理数频率，保留 59.94/119.88Hz 精度；跨屏、显示模式/DPI变化时重新查询。60Hz约16.667ms，320Hz为3.125ms，不设固定60/120fps上限。高轮询鼠标可立即处理消息、合并操作，但不能绕过下一次绘制期限；所有 Present 调用（含resize）共用节拍。绘制超时立即继续，静止仍按需呈现，最小化保留100ms后台轮询。
 

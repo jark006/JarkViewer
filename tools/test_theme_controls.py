@@ -89,6 +89,7 @@ def main():
         # 固定布局的测试设置：header[32]/RECT[16]/showCmd，UI_Mode 位于偏移 84。
         # RECT 是物理像素，随 DPI 放大窗口，确保底部语言行也在可见区域内。
         window_width, window_height = round(1000 * scale), round(800 * scale)
+        child_width = round(680 * scale) + 2 * frame
         settings = bytearray(4096)
         settings[:17] = b"JarkViewerSetting"
         struct.pack_into("<4iI", settings, 32, 0, 0, window_width, window_height, 1)
@@ -99,7 +100,7 @@ def main():
         (root / "JarkViewer.db").write_bytes(settings)
         command = ["pwsh", "-NoProfile", "-File", str(capture_script), "-Exe", str(exe),
                    "-Argument", "--lang 0", "-Keys", "{F1}", "-Out", str(root / f"{name}.png"),
-                   "-WaitMs", "800", "-AfterKeysMs", "400", "-LogicWidth", str(window_width)]
+                   "-Window", "child", "-Screen", "-WaitMs", "800", "-AfterKeysMs", "400", "-LogicWidth", str(child_width)]
         # 控件定位来自截图的物理像素；让捕获脚本按物理窗口宽度换算，避免二次 DPI 缩放。
         if click:
             command.extend(["-Click", f"{click[0] - frame},{click[1] - title}"])

@@ -778,13 +778,13 @@ static bool isExt(const std::wstring& path, const std::wstring& ext) {
 }
 
 // 图像另存为 选取文件路径 bool: isJPG
-std::pair<std::wstring, bool> jarkUtils::saveImageDialogW(wstring_view title) {
+std::pair<std::wstring, bool> jarkUtils::saveImageDialogW(wstring_view title, HWND owner) {
     OPENFILENAMEW ofn{};
     wchar_t szFile[520] = { 0 };
 
     // 配置对话框参数
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = NULL;
+    ofn.hwndOwner = owner;
     ofn.lpstrFile = szFile;
     ofn.nMaxFile = ARRAYSIZE(szFile);  // 使用字符数而非字节数
     ofn.lpstrFilter = L"JPG\0*.jpg\0PNG\0*.png\0All\0*.*\0";
@@ -819,7 +819,7 @@ std::pair<std::wstring, bool> jarkUtils::saveImageDialogW(wstring_view title) {
 
 // 视频另存为 选取文件路径
 std::wstring jarkUtils::saveVideoDialogW(wstring_view title, wstring_view defaultFileName,
-    wstring_view defaultExtension) {
+    wstring_view defaultExtension, HWND owner) {
     OPENFILENAMEW ofn{};
     wchar_t szFile[520] = {};
 
@@ -835,7 +835,7 @@ std::wstring jarkUtils::saveVideoDialogW(wstring_view title, wstring_view defaul
     const std::wstring extension = defaultExtension.empty() ? L"mp4" : std::wstring(defaultExtension);
 
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = NULL;
+    ofn.hwndOwner = owner;
     ofn.lpstrFile = szFile;
     ofn.nMaxFile = ARRAYSIZE(szFile);
     ofn.lpstrFilter = preferMov ? movFilter : mp4Filter;

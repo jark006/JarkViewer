@@ -56,23 +56,20 @@ public:
             return;
 
         const float scale = jark::ui::UiHost::instance().scale();
-        // 尺寸先收敛到主视口内：装不下的窗口会被多视口模式分离成独立 OS 窗口（角外露黑底、跑到主窗口外）
         ImGui::SetNextWindowSize(
-            jark::ui::fitWindowSizeToMainViewport({ 1100.0f * scale, 760.0f * scale }), ImGuiCond_FirstUseEver);
-        // 不能再缩小到藏住工具栏/侧栏；上限同样钳到主视口，防拖拽放大后被分离
-        ImGui::SetNextWindowSizeConstraints(
-            jark::ui::fitWindowSizeToMainViewport({ 840.0f * scale, 520.0f * scale }),
-            jark::ui::fitWindowSizeToMainViewport({ FLT_MAX, FLT_MAX }));
+            jark::ui::fitWindowSizeToMonitorWorkArea({ 1100.0f * scale, 760.0f * scale }), ImGuiCond_FirstUseEver);
         if (focusRequested_) {
             ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, { 0.5f, 0.5f });
+            ImGui::SetNextWindowFocus();
             focusRequested_ = false;
         }
 
         bool open = true;
-        if (!ImGui::Begin(title().c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
-            ImGui::End();
+        auto& host = jark::ui::UiHost::instance();
+        if (!host.beginModalWindow(title().c_str(), &open, { 840.0f * scale, 520.0f * scale })) {
             if (!open)
                 close();
+            host.endModalWindow(visible_);
             return;
         }
 
@@ -95,10 +92,9 @@ public:
 
         handleShortcuts();
 
-        ImGui::End();
-
         if (!open)
             close();
+        host.endModalWindow(visible_);
     }
 
 private:
@@ -710,7 +706,7 @@ private:
     }
 
     void saveAs() {
-        auto [path, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(kStrSaveAs).c_str());
+        auto [path, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(kStrSaveAs).c_str(), jark::ui::UiHost::instance().dialogOwner());
         if (path.size() <= 2)
             return;
 
@@ -751,7 +747,7 @@ private:
             return;
         }
 
-        if (MessageBoxW(nullptr, getUIStringW(46), getUIStringW(kStrTitle), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+        if (MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(46), getUIStringW(kStrTitle), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
             return;
 
         if (saveTo(sourcePath_, extension))

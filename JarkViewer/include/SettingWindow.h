@@ -58,25 +58,21 @@ public:
         const float scale = jark::ui::UiHost::instance().scale();
         const std::string title = jarkUtils::wstringToUtf8(getUIStringW(39).c_str()) + "###settings";
 
-        // 尺寸先收敛到主视口内：装不下的窗口会被多视口模式分离成独立 OS 窗口（角外露黑底、跑到主窗口外）
         ImGui::SetNextWindowSize(
-            jark::ui::fitWindowSizeToMainViewport({ 680.0f * scale, 640.0f * scale }), ImGuiCond_FirstUseEver);
-        // 常规页包含导航开关与缓存管理，不能缩小到藏住底部控件；上限同样钳到主视口，防拖拽放大后被分离
-        ImGui::SetNextWindowSizeConstraints(
-            jark::ui::fitWindowSizeToMainViewport({ 640.0f * scale, 580.0f * scale }),
-            jark::ui::fitWindowSizeToMainViewport({ FLT_MAX, FLT_MAX }));
+            jark::ui::fitWindowSizeToMonitorWorkArea({ 680.0f * scale, 640.0f * scale }), ImGuiCond_FirstUseEver);
         if (focusRequested_) {
             const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
             ImGui::SetNextWindowPos(center, ImGuiCond_Always, { 0.5f, 0.5f });
+            ImGui::SetNextWindowFocus();
             focusRequested_ = false;
         }
 
         bool open = true;
-        if (!ImGui::Begin(title.c_str(), &open,
-            ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
-            ImGui::End();
+        auto& host = jark::ui::UiHost::instance();
+        if (!host.beginModalWindow(title.c_str(), &open, { 640.0f * scale, 580.0f * scale })) {
             if (!open)
                 close();
+            host.endModalWindow(visible_);
             return;
         }
 
@@ -105,10 +101,9 @@ public:
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape))
             close();
 
-        ImGui::End();
-
         if (!open)
             close();
+        host.endModalWindow(visible_);
     }
 
 private:
@@ -345,11 +340,11 @@ private:
         const auto result = manager.ManageFileAssociations(checkedExtW, unCheckedExtW);
 
         if (!result.associationSucceeded)
-            MessageBoxW(nullptr, getUIStringW(3), getUIStringW(1), MB_OK | MB_ICONERROR);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(3), getUIStringW(1), MB_OK | MB_ICONERROR);
         else if (result.thumbnailOperationFailed)
-            MessageBoxW(nullptr, getUIStringW(41), getUIStringW(1), MB_OK | MB_ICONWARNING);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(41), getUIStringW(1), MB_OK | MB_ICONWARNING);
         else
-            MessageBoxW(nullptr, getUIStringW(2), getUIStringW(1), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(2), getUIStringW(1), MB_OK | MB_ICONINFORMATION);
     }
 
     void finishAssociateTab() {

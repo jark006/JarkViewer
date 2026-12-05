@@ -95,23 +95,20 @@ public:
             return;
 
         const float scale = jark::ui::UiHost::instance().scale();
-        // 尺寸先收敛到主视口内：装不下的窗口会被多视口模式分离成独立 OS 窗口（角外露黑底、跑到主窗口外）
         ImGui::SetNextWindowSize(
-            jark::ui::fitWindowSizeToMainViewport({ 700.0f * scale, 580.0f * scale }), ImGuiCond_FirstUseEver);
-        // 不能再缩小到藏住任务/参数/进度与底部按钮；上限同样钳到主视口，防拖拽放大后被分离
-        ImGui::SetNextWindowSizeConstraints(
-            jark::ui::fitWindowSizeToMainViewport({ 640.0f * scale, 460.0f * scale }),
-            jark::ui::fitWindowSizeToMainViewport({ FLT_MAX, FLT_MAX }));
+            jark::ui::fitWindowSizeToMonitorWorkArea({ 700.0f * scale, 580.0f * scale }), ImGuiCond_FirstUseEver);
         if (focusRequested_) {
             ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, { 0.5f, 0.5f });
+            ImGui::SetNextWindowFocus();
             focusRequested_ = false;
         }
 
         bool open = true;
-        if (!ImGui::Begin(title().c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
-            ImGui::End();
+        auto& host = jark::ui::UiHost::instance();
+        if (!host.beginModalWindow(title().c_str(), &open, { 640.0f * scale, 460.0f * scale })) {
             if (!open)
                 close();
+            host.endModalWindow(visible_);
             return;
         }
 
@@ -125,10 +122,9 @@ public:
             ImGui::IsKeyPressed(ImGuiKey_Escape) && !running_)
             close();
 
-        ImGui::End();
-
         if (!open)
             close();
+        host.endModalWindow(visible_);
     }
 
 private:
@@ -476,6 +472,7 @@ private:
         const std::wstring browseTitle = getUIStringW(kStrOutputDir).str();
 
         BROWSEINFOW browse{};
+        browse.hwndOwner = jark::ui::UiHost::instance().dialogOwner();
         browse.lpszTitle = browseTitle.c_str();
         browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
 

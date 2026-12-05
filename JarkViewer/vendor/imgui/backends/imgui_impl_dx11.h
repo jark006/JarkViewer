@@ -24,12 +24,16 @@ struct ID3D11Device;
 struct ID3D11DeviceContext;
 struct ID3D11SamplerState;
 struct ID3D11Buffer;
+struct DXGI_SWAP_CHAIN_DESC1;
 
 // Follow "Getting Started" link and check examples/ folder to learn about using backends!
 IMGUI_IMPL_API bool     ImGui_ImplDX11_Init(ID3D11Device* device, ID3D11DeviceContext* device_context);
 IMGUI_IMPL_API void     ImGui_ImplDX11_Shutdown();
 IMGUI_IMPL_API void     ImGui_ImplDX11_NewFrame();
 IMGUI_IMPL_API void     ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data);
+
+// [JarkViewer 本地修改] Configures HWND swap chains for secondary viewports.
+IMGUI_IMPL_API void     ImGui_ImplDX11_SetViewportSwapChainDesc(const DXGI_SWAP_CHAIN_DESC1& desc);
 
 // Use if you want to reset your rendering device without losing Dear ImGui state.
 IMGUI_IMPL_API bool     ImGui_ImplDX11_CreateDeviceObjects();

@@ -54,6 +54,7 @@
 #include <stdio.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <dxgi1_2.h>
 #ifdef _MSC_VER
 #pragma comment(lib, "d3dcompiler") // Automatically link with d3dcompiler.lib as we are using D3DCompile() below.
 #endif
@@ -91,6 +92,7 @@ struct ImGui_ImplDX11_Data
     int                         IndexBufferSize;
     ImGui_ImplDX11_RenderState* RenderState;            // == (ImGui_ImplDX11_RenderState*)ImGui::GetPlatformIO().Renderer_RenderState during rendering.
     ImVector<DXGI_SWAP_CHAIN_DESC> SwapChainDescsForViewports;
+    DXGI_SWAP_CHAIN_DESC1        ViewportSwapChainDesc;
 
     ImGui_ImplDX11_Data()       { memset((void*)this, 0, sizeof(*this)); VertexBufferSize = 5000; IndexBufferSize = 10000; }
 };
@@ -714,6 +716,8 @@ struct ImGui_ImplDX11_ViewportData
 {
     IDXGISwapChain*                 SwapChain;
     ID3D11RenderTargetView*         RTView;
+    IDXGISwapChain1*                 UnscaledSwapChain = nullptr; // Alias of SwapChain, only for DXGI_SCALING_NONE.
+    ImU32                           BackgroundColor = 0;
 
     ImGui_ImplDX11_ViewportData()   { SwapChain = nullptr; RTView = nullptr; }
     ~ImGui_ImplDX11_ViewportData()  { IM_ASSERT(SwapChain == nullptr && RTView == nullptr); }
@@ -727,6 +731,12 @@ void ImGui_ImplDX11_SetSwapChainDescs(const DXGI_SWAP_CHAIN_DESC* desc_templates
     ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
     bd->SwapChainDescsForViewports.resize(desc_templates_count);
     memcpy(bd->SwapChainDescsForViewports.Data, desc_templates, sizeof(DXGI_SWAP_CHAIN_DESC));
+}
+
+// [JarkViewer 本地修改] CreateSwapChainForHwnd allows the last frame to keep its pixel size during resize.
+void ImGui_ImplDX11_SetViewportSwapChainDesc(const DXGI_SWAP_CHAIN_DESC1& desc)
+{
+    ImGui_ImplDX11_GetBackendData()->ViewportSwapChainDesc = desc;
 }
 
 static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
@@ -743,16 +753,36 @@ static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
 
     // Create swap chain
     HRESULT hr = DXGI_ERROR_UNSUPPORTED;
-    for (const DXGI_SWAP_CHAIN_DESC& sd_template : bd->SwapChainDescsForViewports)
+    if (bd->ViewportSwapChainDesc.BufferCount != 0)
     {
-        IM_ASSERT(sd_template.BufferDesc.Width == 0 && sd_template.BufferDesc.Height == 0 && sd_template.OutputWindow == nullptr);
-        DXGI_SWAP_CHAIN_DESC sd = sd_template;
-        sd.BufferDesc.Width = (UINT)viewport->Size.x;
-        sd.BufferDesc.Height = (UINT)viewport->Size.y;
-        sd.OutputWindow = hwnd;
-        hr = bd->pFactory->CreateSwapChain(bd->pd3dDevice, &sd, &vd->SwapChain);
+        IDXGIFactory2* factory = nullptr;
+        hr = bd->pFactory->QueryInterface(IID_PPV_ARGS(&factory));
         if (SUCCEEDED(hr))
-            break;
+        {
+            DXGI_SWAP_CHAIN_DESC1 desc = bd->ViewportSwapChainDesc;
+            desc.Width = (UINT)viewport->Size.x;
+            desc.Height = (UINT)viewport->Size.y;
+            IDXGISwapChain1* swap_chain = nullptr;
+            hr = factory->CreateSwapChainForHwnd(bd->pd3dDevice, hwnd, &desc, nullptr, nullptr, &swap_chain);
+            factory->Release();
+            vd->SwapChain = swap_chain;
+            if (desc.Scaling == DXGI_SCALING_NONE)
+                vd->UnscaledSwapChain = swap_chain;
+        }
+    }
+    else
+    {
+        for (const DXGI_SWAP_CHAIN_DESC& sd_template : bd->SwapChainDescsForViewports)
+        {
+            IM_ASSERT(sd_template.BufferDesc.Width == 0 && sd_template.BufferDesc.Height == 0 && sd_template.OutputWindow == nullptr);
+            DXGI_SWAP_CHAIN_DESC sd = sd_template;
+            sd.BufferDesc.Width = (UINT)viewport->Size.x;
+            sd.BufferDesc.Height = (UINT)viewport->Size.y;
+            sd.OutputWindow = hwnd;
+            hr = bd->pFactory->CreateSwapChain(bd->pd3dDevice, &sd, &vd->SwapChain);
+            if (SUCCEEDED(hr))
+                break;
+        }
     }
     IM_ASSERT(SUCCEEDED(hr));
     bd->pFactory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES); // Disable e.g. Alt+Enter
@@ -809,6 +839,19 @@ static void ImGui_ImplDX11_RenderWindow(ImGuiViewport* viewport, void*)
     ImGui_ImplDX11_ViewportData* vd = (ImGui_ImplDX11_ViewportData*)viewport->RendererUserData;
     if (vd->RTView == nullptr) // Swap chain creation or resize failed (e.g. device removed)
         return;
+    if (vd->UnscaledSwapChain)
+    {
+        // Newly exposed pixels use the window's theme color while the previous frame is still displayed.
+        const ImGuiCol background_index = (viewport->Flags & ImGuiViewportFlags_NoDecoration) ? ImGuiCol_PopupBg : ImGuiCol_WindowBg;
+        const ImVec4& color = ImGui::GetStyle().Colors[background_index];
+        const ImU32 packed_color = ImGui::ColorConvertFloat4ToU32(ImVec4(color.x, color.y, color.z, 1.0f));
+        if (vd->BackgroundColor != packed_color)
+        {
+            const DXGI_RGBA background = { color.x, color.y, color.z, 1.0f };
+            if (SUCCEEDED(vd->UnscaledSwapChain->SetBackgroundColor(&background)))
+                vd->BackgroundColor = packed_color;
+        }
+    }
     ImVec4 clear_color = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
     bd->pd3dDeviceContext->OMSetRenderTargets(1, &vd->RTView, nullptr);
     if (!(viewport->Flags & ImGuiViewportFlags_NoRendererClear))

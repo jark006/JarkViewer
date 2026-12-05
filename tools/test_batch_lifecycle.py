@@ -11,16 +11,22 @@ import hashlib
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 from PIL import Image
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gui_modal import InputState, close_modal_window, require_foreground, wait_modal_window
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
     args = parser.parse_args()
+    input_state = InputState()
     root = Path(tempfile.mkdtemp(prefix="JarkViewer-batch-ui-"))
     exe = root / "JarkViewer.exe"
     shutil.copy2(args.exe.resolve(), exe)
@@ -68,6 +74,7 @@ def main():
     print(f"Artifacts: {root}", flush=True)
     for scenario in ("preview", "worker"):
         process = subprocess.Popen([str(exe), str(root / "00.jpg")])
+        input_state.track(process.pid)
         try:
             hwnd = None
             deadline = time.monotonic() + 10
@@ -89,13 +96,15 @@ def main():
             time.sleep(0.7)
             key(ord("B"), ctrl=True)
             time.sleep(0.7)
+            owner = hwnd
+            hwnd = wait_modal_window(process.pid, owner)
             rect = wt.RECT()
             user.GetClientRect(hwnd, ct.byref(rect))
             scale = user.GetDpiForWindow(hwnd) / 96
-            width, height = min(700 * scale, rect.right - 8 * scale), min(580 * scale, rect.bottom - 8 * scale)
-            left, top = (rect.right - width) / 2, (rect.bottom - height) / 2
+            left, top = 0, -28 * scale
 
             def click(x, y):
+                require_foreground(hwnd)
                 point = wt.POINT(round(left + x * scale), round(top + y * scale))
                 user.ClientToScreen(hwnd, ct.byref(point))
                 user.SetCursorPos(point.x, point.y)
@@ -114,11 +123,13 @@ def main():
                     time.sleep(0.05)
                 if not list(root.glob("*.png")):
                     raise RuntimeError("batch did not produce any output; start-button coordinates stale")
-                click(680, 14)  # 处理中关掉标题栏，再重新打开，不能清空 worker 的结果
+                close_modal_window(hwnd, owner)
                 key(ord("B"), ctrl=True)
                 time.sleep(0.15)
+                hwnd = wait_modal_window(process.pid, owner)
             print(f"closing {scenario} hwnd={hwnd} pid={process.pid}", flush=True)
-            user.PostMessageW(hwnd, 0x10, 0, 0)  # 正常退出，不用 kill 掩盖析构错误
+            close_modal_window(hwnd, owner)
+            user.PostMessageW(owner, 0x10, 0, 0)  # 正常退出，不用 kill 掩盖析构错误
             try:
                 code = process.wait(timeout=15)
             except subprocess.TimeoutExpired:
@@ -135,6 +146,7 @@ def main():
             if process.poll() is None:
                 process.kill()
                 process.wait()
+            input_state.restore()
     for file in root.glob("*.jpg"):
         if hashlib.sha256(file.read_bytes()).hexdigest() != original:
             raise RuntimeError(f"batch changed source: {file}")

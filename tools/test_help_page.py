@@ -14,11 +14,16 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
 import numpy as np
 from PIL import Image
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gui_modal import InputState, capture_client, close_modal_window, require_foreground, wait_modal_window
 
 
 def main():
@@ -26,6 +31,7 @@ def main():
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--languages", default="0,1,2,3,4,5")
     args = parser.parse_args()
+    input_state = InputState()
     root = Path(tempfile.mkdtemp(prefix="JarkViewer-help-page-"))
     exe = root / "JarkViewer.exe"
     shutil.copy2(args.exe.resolve(), exe)
@@ -73,6 +79,8 @@ def main():
         ("GetForegroundWindow", [], wt.HWND),
         ("GetWindowThreadProcessId", [wt.HWND, ct.POINTER(wt.DWORD)], wt.DWORD),
         ("GetClientRect", [wt.HWND, ct.POINTER(wt.RECT)], wt.BOOL),
+        ("GetWindowRect", [wt.HWND, ct.POINTER(wt.RECT)], wt.BOOL),
+        ("MoveWindow", [wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.BOOL], wt.BOOL),
         ("GetClassNameW", [wt.HWND, wt.LPWSTR, ct.c_int], ct.c_int),
         ("GetDpiForWindow", [wt.HWND], wt.UINT),
         ("ClientToScreen", [wt.HWND, ct.POINTER(wt.POINT)], wt.BOOL),
@@ -112,6 +120,7 @@ def main():
         return found[0] if found else None
 
     def move(hwnd, x, y):
+        require_foreground(hwnd)
         point = wt.POINT(round(x), round(y))
         user.ClientToScreen(hwnd, ct.byref(point))
         user.SetCursorPos(point.x, point.y)
@@ -127,27 +136,7 @@ def main():
         move(hwnd, *idle_pointer)
 
     def capture(hwnd, name):
-        rect = wt.RECT()
-        user.GetClientRect(hwnd, ct.byref(rect))
-        screen = user.GetDC(hwnd)
-        memory = gdi.CreateCompatibleDC(screen)
-        bitmap = gdi.CreateCompatibleBitmap(screen, rect.right, rect.bottom)
-        previous = gdi.SelectObject(memory, bitmap)
-        try:
-            check(bool(user.PrintWindow(hwnd, memory, 3)), "截取帮助页窗口")
-            gdi.SelectObject(memory, previous)
-            info = ct.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, rect.right, -rect.bottom,
-                                                      1, 32, 0, rect.right * rect.bottom * 4, 0, 0, 0, 0))
-            pixels = ct.create_string_buffer(rect.right * rect.bottom * 4)
-            check(gdi.GetDIBits(screen, bitmap, 0, rect.bottom, pixels, info, 0) == rect.bottom, "读回截图像素")
-            image = Image.frombuffer("RGB", (rect.right, rect.bottom), pixels, "raw", "BGRX", 0, 1).copy()
-            image.save(root / f"{name}.png")
-            return np.asarray(image)
-        finally:
-            gdi.SelectObject(memory, previous)
-            gdi.DeleteObject(bitmap)
-            gdi.DeleteDC(memory)
-            user.ReleaseDC(hwnd, screen)
+        return capture_client(hwnd, root / f"{name}.png")
 
     def category_geometry(image, left, top, width, scale):
         # 首个分类默认选中；比较按钮左侧的填充色，定位完整按钮行，避开文字和翻译折行。
@@ -174,6 +163,7 @@ def main():
             (root / "JarkViewer.db").write_bytes(settings)
             process = subprocess.Popen([exe, "--lang", str(language)], cwd=root,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            input_state.track(process.pid)
             try:
                 hwnd, deadline = None, time.monotonic() + 10
                 while not hwnd and time.monotonic() < deadline:
@@ -192,13 +182,14 @@ def main():
                 time.sleep(0.08)
                 user.keybd_event(0x72, 0, 2, 0)
                 time.sleep(0.4)
+                owner = hwnd
+                hwnd = wait_modal_window(process.pid, owner)
                 rect = wt.RECT()
                 user.GetClientRect(hwnd, ct.byref(rect))
                 scale = user.GetDpiForWindow(hwnd) / 96
-                width, height = min(680 * scale, rect.right - 8 * scale), min(640 * scale, rect.bottom - 8 * scale)
-                left, top = (rect.right - width) / 2, (rect.bottom - height) / 2
-                # 停在设置标题栏，避免主画面的悬停图标进入固定导航区域的截图。
-                idle_pointer = (left + width / 2, top + 16 * scale)
+                width, height = rect.right, rect.bottom
+                left, top = 0, -28 * scale
+                idle_pointer = (width / 2, -16 * scale)  # 原生标题栏，避开客户区控件。
                 move(hwnd, *idle_pointer)
                 prefix = f"lang-{language}-theme-{mode}"
                 initial = capture(hwnd, f"{prefix}-category-0")
@@ -233,19 +224,20 @@ def main():
                 click(hwnd, centers[0], button_y)
                 returned = capture(hwnd, f"{prefix}-returned")
                 check(np.array_equal(returned[content], initial[content]), "切回分类恢复页首内容")
-                # 通过右下角抓手缩至设置窗口最小尺寸，覆盖长翻译的纵向折行。
-                move(hwnd, left + width - 2, top + height - 2)
-                user.mouse_event(2, 0, 0, 0, 0)
-                for step in range(1, 7):
-                    move(hwnd, left + width - 2 - 40 * scale * step / 6,
-                         top + height - 2 - 60 * scale * step / 6)
-                user.mouse_event(4, 0, 0, 0, 0)
+                require_foreground(hwnd)
+                outer = wt.RECT()
+                user.GetWindowRect(hwnd, ct.byref(outer))
+                user.MoveWindow(hwnd, outer.left, outer.top, outer.right - outer.left - round(40 * scale),
+                                outer.bottom - outer.top - round(60 * scale), True)
                 time.sleep(0.2)
                 move(hwnd, *idle_pointer)
                 narrow = capture(hwnd, f"{prefix}-narrow")
-                check(np.mean(np.any(narrow[content] != returned[content], axis=2)) > 0.05,
+                common = np.s_[:min(narrow.shape[0], returned.shape[0]), :min(narrow.shape[1], returned.shape[1])]
+                check(narrow.shape != returned.shape and
+                      np.mean(np.any(narrow[common][content] != returned[common][content], axis=2)) > 0.05,
                       "窄窗口重新排版", language=language, theme=mode)
-                user.PostMessageW(hwnd, 0x10, 0, 0)
+                close_modal_window(hwnd, owner)
+                user.PostMessageW(owner, 0x10, 0, 0)
                 check(process.wait(timeout=15) == 0, "帮助页正常退出")
                 print(f"PASS language={language}, theme={mode}: categories / scroll / narrow", flush=True)
             finally:
@@ -253,6 +245,7 @@ def main():
                 if process.poll() is None:
                     process.kill()
                     process.wait()
+                input_state.restore()
     print(f"PASS {len(results)} checks; screenshots: {root}", flush=True)
     return 0
 

@@ -40,6 +40,9 @@ public class JarkText {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool f);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -79,6 +82,7 @@ public class JarkText {
     }
 
     public static void Click(IntPtr hwnd, int x, int y) {
+        if (GetForegroundWindow() != hwnd) throw new InvalidOperationException("Test window lost foreground");
         POINT p = new POINT(); p.X = x; p.Y = y;
         ClientToScreen(hwnd, ref p);
         SetCursorPos(p.X, p.Y);
@@ -93,10 +97,14 @@ public class JarkText {
 [void][JarkText]::SetProcessDPIAware()
 
 $ErrorActionPreference = 'Stop'
+$originalForeground=[JarkText]::GetForegroundWindow()
+$originalCursor=New-Object JarkText+POINT
+$cursorSaved=[JarkText]::GetCursorPos([ref]$originalCursor)
 $proc = Start-Process -FilePath $Exe -ArgumentList ('"'+$Image+'"') -PassThru
 try {
     Start-Sleep -Seconds 4
     $hwnd = $proc.MainWindowHandle
+    $owner = $hwnd
     if ($hwnd -eq [IntPtr]::Zero) { throw "main window not found" }
     if (-not [JarkText]::ForceForeground($hwnd)) { throw "cannot focus the main window" }
     $scale=[JarkText]::GetDpiForWindow($hwnd)/96.0
@@ -106,21 +114,25 @@ try {
         [void][JarkText]::MoveWindow($hwnd,$work.X,$work.Y,
             [Math]::Min($work.Width,[int](1280*$scale)),[Math]::Min($work.Height,[int](900*$scale)),$true)
         Start-Sleep -Milliseconds 500
-        $client=New-Object JarkText+RECT
-        [void][JarkText]::GetClientRect($hwnd,[ref]$client)
-        $editorWidth=[Math]::Min(1100*$scale,$client.Right-8*$scale)
-        $editorHeight=[Math]::Min(760*$scale,$client.Bottom-8*$scale)
-        if($editorWidth -lt 1050*$scale){ throw 'Text test requires room for a single-row editor toolbar' }
-        $left=($client.Right-$editorWidth)/2; $top=($client.Bottom-$editorHeight)/2
-        $TextToolX=[int]($left+816*$scale); $TextToolY=[int]($top+55*$scale)
-        $AnchorX=[int]($left+250*$scale); $AnchorY=[int]($top+300*$scale)
-        $TextBoxX=[int]($left+$editorWidth-150*$scale); $TextBoxY=[int]($top+330*$scale)
     }
     Start-Sleep -Milliseconds 400
 
-    # 编辑器是主窗口里的 ImGui 窗口（不再是独立窗口），所以直接对主窗口点按即可
     [System.Windows.Forms.SendKeys]::SendWait('^e')
     Start-Sleep -Seconds 2
+    $hwnd=[JarkText]::GetForegroundWindow()
+    if($hwnd -eq $owner -or [JarkText]::GetWindow($hwnd,4) -ne $owner -or [JarkText]::IsWindowEnabled($owner)) {
+        throw 'Independent modal editor did not become ready'
+    }
+    $scale=[JarkText]::GetDpiForWindow($hwnd)/96.0
+    if($TextToolX -lt 0) {
+        $client=New-Object JarkText+RECT
+        [void][JarkText]::GetClientRect($hwnd,[ref]$client)
+        $editorWidth=$client.Right
+        if($editorWidth -lt 1050*$scale){ throw 'Text test requires room for a single-row editor toolbar' }
+        $TextToolX=[int](816*$scale); $TextToolY=[int](27*$scale)
+        $AnchorX=[int](250*$scale); $AnchorY=[int](272*$scale)
+        $TextBoxX=[int]($editorWidth-150*$scale); $TextBoxY=[int](302*$scale)
+    }
 
     [JarkText]::Click($hwnd, $TextToolX, $TextToolY)   # text tool
     Start-Sleep -Milliseconds 400
@@ -130,12 +142,13 @@ try {
     Start-Sleep -Milliseconds 600
 
     function Capture-Editor {
+        if([JarkText]::GetForegroundWindow() -ne $hwnd){ throw 'Editor lost foreground' }
         $r=New-Object JarkText+RECT
         [void][JarkText]::GetWindowRect($hwnd,[ref]$r)
         $bitmap=New-Object System.Drawing.Bitmap(($r.Right-$r.Left),($r.Bottom-$r.Top))
-        $graphics=[System.Drawing.Graphics]::FromImage($bitmap); $dc=$graphics.GetHdc()
-        try { if(-not [JarkText]::PrintWindow($hwnd,$dc,2)){ throw 'PrintWindow failed' } }
-        finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
+        $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+        try { $graphics.CopyFromScreen($r.Left,$r.Top,0,0,$bitmap.Size) }
+        finally { $graphics.Dispose() }
         return ,$bitmap
     }
     $before=Capture-Editor
@@ -151,12 +164,7 @@ try {
     [void][JarkText]::GetWindowRect($hwnd, [ref]$rect)
     $width = $rect.Right - $rect.Left
     $height = $rect.Bottom - $rect.Top
-    $bitmap = New-Object System.Drawing.Bitmap($width, $height)
-    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-    $hdc = $graphics.GetHdc()
-    [void][JarkText]::PrintWindow($hwnd, $hdc, 2)   # PW_RENDERFULLCONTENT
-    $graphics.ReleaseHdc($hdc)
-    $graphics.Dispose()
+    $bitmap = Capture-Editor
     $bitmap.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
     $changed=0; $red=0
     for($y=0;$y -lt $height;$y++) {
@@ -174,5 +182,20 @@ try {
     "PASS: CJK input and red canvas preview changed=$changed red=$red size=${width}x${height} out=$Out"
 }
 finally {
-    if (-not $proc.HasExited) { $proc.Kill() }
+    $restoreInput=[JarkText]::GetForegroundWindow() -eq $hwnd -or [JarkText]::GetForegroundWindow() -eq $owner
+    if (-not $proc.HasExited) {
+        if($hwnd -ne $owner) {
+            [void][JarkText]::PostMessageW($hwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+            Start-Sleep -Milliseconds 400
+        }
+        [void][JarkText]::PostMessageW($owner,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+        if(-not $proc.WaitForExit(10000)){ $proc.Kill(); throw 'Editor test shutdown timed out' }
+        if($proc.ExitCode -ne 0){ throw "Editor test exit=$($proc.ExitCode)" }
+    }
+    if($restoreInput) {
+        [void][JarkText]::SetForegroundWindow($originalForeground)
+        if($cursorSaved -and [JarkText]::GetForegroundWindow() -eq $originalForeground) {
+            [void][JarkText]::SetCursorPos($originalCursor.X,$originalCursor.Y)
+        }
+    }
 }

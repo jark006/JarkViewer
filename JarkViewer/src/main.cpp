@@ -611,7 +611,7 @@ public:
                 operateQueue.push({ ActionENUM::refresh });
             }break;
             case 3: {
-                auto [filePath, isJPG] = jarkUtils::saveImageDialogW(getUIStringW(4).c_str());
+                auto [filePath, isJPG] = jarkUtils::saveImageDialogW(getUIStringW(4).c_str(), m_hWnd);
                 if (filePath.length() <= 2)
                     break;
 
@@ -2335,7 +2335,7 @@ public:
         defaultName += L"." + extension;
 
         const std::wstring target = jarkUtils::saveVideoDialogW(
-            getUIStringW(60).str(), defaultName, extension);
+            getUIStringW(60).str(), defaultName, extension, m_hWnd);
         if (target.empty())
             return; // 用户取消
 
@@ -3453,6 +3453,8 @@ public:
     }
 
     void OnRequestExitOtherWindows() {
+        // 系统关闭/同进程窗口交接也走各工具窗的收尾，先记住打印参数与关联选择，再保存设置。
+        while (closeTopWindow()) {}
     }
 };
 

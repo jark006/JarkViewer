@@ -98,12 +98,8 @@ namespace jark::ui {
     float drawWrappedText(ImDrawList* drawList, ImVec2 origin, float left, float top, float right,
         float clipTop, float clipBottom, const std::string& text, ImU32 color, bool draw);
 
-    // 把窗口期望尺寸收敛到"主视口装得下"的范围（含少量余量）。
-    // 多视口模式下，ImGui 只在主视口矩形**完全包含**窗口矩形时才把它并回主窗口绘制，
-    // 装不下的窗口会被分离成独立 OS 窗口：圆角/边框不再跟随主题（角外露黑底）、还会
-    // 跑到主窗口外面去。各工具窗口的 SetNextWindowSize/SetNextWindowSizeConstraints
-    // 必须用本函数钳一下，否则主窗口比窗口小一点时整个交互形态就变了。
-    ImVec2 fitWindowSizeToMainViewport(const ImVec2& desired);
+    // 独立工具窗口按显示器工作区限制尺寸，给原生标题栏和边框留出空间。
+    ImVec2 fitWindowSizeToMonitorWorkArea(const ImVec2& desired);
 
     class UiHost {
     public:
@@ -123,6 +119,12 @@ namespace jark::ui {
         // —— 每帧 ——
         void newFrame();          // 开始一帧（自动处理 DPI/主题变化）
         void renderDrawData();    // 提交绘制命令（不 Present）
+
+        // 工具窗的内容仍由 ImGui 绘制；标题栏、移动、缩放和关闭由 Win32 负责。
+        // End 必须传入业务窗口的最终可见状态，以便关闭本帧就恢复 owner。
+        bool beginModalWindow(const char* title, bool* open, ImVec2 minimumSize, ImGuiWindowFlags flags = 0);
+        void endModalWindow(bool visible);
+        HWND dialogOwner() const;
 
         // 把 OpenCV 图像上传成纹理（同一个 slot 复用同一张纹理）
         ImTextureID textureFromImage(const cv::Mat& image, int slot);
@@ -153,6 +155,17 @@ namespace jark::ui {
         void applyStyleSizes();
         void updateImeAssociation(bool wantTextInput);
         static std::string systemFontPath(const wchar_t* fileName);
+        static void createModalPlatformWindow(ImGuiViewport* viewport);
+        static LRESULT CALLBACK modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+        void updateModalWindows();
+
+        struct ModalWindow {
+            HWND hwnd = nullptr;
+            WNDPROC previousProc = nullptr;
+            ImVec2 minimumSize{};
+            int frame = -1;
+            bool autoResize = false;
+        };
 
         struct TextureEntry {
             ID3D11Texture2D* texture = nullptr;
@@ -171,6 +184,9 @@ namespace jark::ui {
         bool initialized_ = false;
         bool uiVisible_ = false;
         std::unordered_map<int, TextureEntry> textures_;
+        std::unordered_map<ImGuiID, ModalWindow> modalWindows_;
+        void (*platformCreateWindow_)(ImGuiViewport*) = nullptr;
+        bool ownerDisabled_ = false;
 
         // 输入法：窗口的 IME 上下文在 init 时摘下来存着，只有 ImGui 里文本框获得焦点
         // 时才挂回去（见 updateImeAssociation），这样中文能输入、又不会让输入法吃掉快捷键

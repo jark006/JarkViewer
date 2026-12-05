@@ -683,12 +683,12 @@ public:
     static void startupTraceMark(const char* stage);
 
     // 图像另存为 选取文件路径
-    static std::pair<std::wstring, bool> saveImageDialogW(wstring_view title);
+    static std::pair<std::wstring, bool> saveImageDialogW(wstring_view title, HWND owner);
 
     // 视频另存为：defaultExtension 决定默认扩展名（mp4/mov…）与过滤器；
     // defaultFileName 是预填的文件名（不含路径）。返回空串表示用户取消。
     static std::wstring saveVideoDialogW(wstring_view title, wstring_view defaultFileName,
-        wstring_view defaultExtension);
+        wstring_view defaultExtension, HWND owner);
 
     static void openUrl(const wchar_t* url);
 

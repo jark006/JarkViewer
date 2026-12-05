@@ -3,6 +3,8 @@
 #include "jarkUtils.h"
 
 #include <d3d11.h>
+#include <dwmapi.h>
+#include <dxgi1_2.h>
 #include <filesystem>
 #include <format>
 
@@ -98,6 +100,21 @@ bool UiHost::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* context,
         return false;
     }
 
+    // 双缓冲翻转模型保留已提交的画面。客户区尺寸变化时，旧帧按原像素大小显示到新帧就绪。
+    DXGI_SWAP_CHAIN_DESC1 viewportSwapChain{};
+    viewportSwapChain.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    viewportSwapChain.SampleDesc.Count = 1;
+    viewportSwapChain.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    viewportSwapChain.BufferCount = 2;
+    viewportSwapChain.Scaling = DXGI_SCALING_NONE;
+    viewportSwapChain.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    viewportSwapChain.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    ImGui_ImplDX11_SetViewportSwapChainDesc(viewportSwapChain);
+
+    auto& platform = ImGui::GetPlatformIO();
+    platformCreateWindow_ = platform.Platform_CreateWindow;
+    platform.Platform_CreateWindow = createModalPlatformWindow;
+
     initialized_ = true;
 
     const UINT dpi = ::GetDpiForWindow(hwnd);
@@ -115,6 +132,11 @@ void UiHost::shutdown() {
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+    modalWindows_.clear();
+    platformCreateWindow_ = nullptr;
+    if (ownerDisabled_ && ::IsWindow(hwnd_))
+        ::EnableWindow(hwnd_, TRUE);
+    ownerDisabled_ = false;
 
     // 指针一并清掉：换窗口重建时它们是旧窗口/旧设备上的，留着只会让人误以为还绑着谁
     hwnd_ = nullptr;
@@ -367,13 +389,176 @@ void UiHost::applyStyleSizes() {
     ImGui::GetStyle().ScaleAllSizes(scale_);
 }
 
-ImVec2 jark::ui::fitWindowSizeToMainViewport(const ImVec2& desired) {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    // 窗口都是相对主视口居中摆放的，size 收敛后矩形即被主视口完全包含（余量防浮点边界）。
+ImVec2 jark::ui::fitWindowSizeToMonitorWorkArea(const ImVec2& desired) {
+    const HWND owner = UiHost::instance().dialogOwner();
+    MONITORINFO monitor{ sizeof(monitor) };
+    if (!::GetMonitorInfoW(::MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor))
+        return desired;
+    RECT frame{};
+    ::AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_APPWINDOW, ::GetDpiForWindow(owner));
     const float margin = 8.0f * UiHost::instance().scale();
-    const float limitX = (std::max)(64.0f, viewport->Size.x - margin);
-    const float limitY = (std::max)(64.0f, viewport->Size.y - margin);
+    const float limitX = (std::max)(64.0f, monitor.rcWork.right - monitor.rcWork.left - (frame.right - frame.left) - margin);
+    const float limitY = (std::max)(64.0f, monitor.rcWork.bottom - monitor.rcWork.top - (frame.bottom - frame.top) - margin);
     return { (std::min)(desired.x, limitX), (std::min)(desired.y, limitY) };
+}
+
+bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize, ImGuiWindowFlags flags) {
+    ImGuiWindowClass windowClass;
+    windowClass.ParentViewportId = ImGui::GetMainViewport()->ID;
+    windowClass.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+    windowClass.ViewportFlagsOverrideClear = ImGuiViewportFlags_NoDecoration;
+    ImGui::SetNextWindowClass(&windowClass);
+    ImGui::SetNextWindowSizeConstraints(fitWindowSizeToMonitorWorkArea(minimumSize), { FLT_MAX, FLT_MAX });
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    const bool draw = ImGui::Begin(title, open, flags | ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking);
+    if (ImGui::IsWindowAppearing()) {
+        MONITORINFO monitor{ sizeof(monitor) };
+        if (::GetMonitorInfoW(::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            const ImVec2 size = ImGui::GetWindowSize();
+            const ImVec2 position = ImGui::GetWindowPos();
+            RECT frame{};
+            ::AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_APPWINDOW, ::GetDpiForWindow(hwnd_));
+            const ImVec2 clamped{
+                std::clamp(position.x, static_cast<float>(monitor.rcWork.left - frame.left),
+                    (std::max)(static_cast<float>(monitor.rcWork.left - frame.left), monitor.rcWork.right - size.x - frame.right)),
+                std::clamp(position.y, static_cast<float>(monitor.rcWork.top - frame.top),
+                    (std::max)(static_cast<float>(monitor.rcWork.top - frame.top), monitor.rcWork.bottom - size.y - frame.bottom)) };
+            ImGui::SetWindowPos(clamped);
+            ImGui::GetWindowViewport()->Pos = clamped;
+        }
+    }
+    auto& window = modalWindows_[ImGui::GetWindowViewport()->ID];
+    window.minimumSize = minimumSize;
+    window.autoResize = (flags & ImGuiWindowFlags_AlwaysAutoResize) != 0;
+    window.frame = *open ? ImGui::GetFrameCount() : -1;
+    if (*open && !ownerDisabled_ && ::IsWindowEnabled(hwnd_)) {
+        // EnableWindow 同步取消主画布手势；不能仅靠 WantCapture*，移开鼠标也必须保持模态。
+        ownerDisabled_ = true;
+        ::EnableWindow(hwnd_, FALSE);
+    }
+    return draw;
+}
+
+void UiHost::endModalWindow(bool visible) {
+    if (!visible)
+        modalWindows_[ImGui::GetWindowViewport()->ID].frame = -1;
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
+HWND UiHost::dialogOwner() const {
+    const HWND foreground = ::GetForegroundWindow();
+    for (const auto& [id, window] : modalWindows_) {
+        if (window.hwnd == foreground)
+            return foreground;
+    }
+    for (const auto& [id, window] : modalWindows_) {
+        if (window.hwnd && window.frame >= 0 && ::IsWindowVisible(window.hwnd))
+            return window.hwnd;
+    }
+    return hwnd_;
+}
+
+void UiHost::createModalPlatformWindow(ImGuiViewport* viewport) {
+    auto& host = instance();
+    host.platformCreateWindow_(viewport);
+    const auto found = host.modalWindows_.find(viewport->ID);
+    if (found == host.modalWindows_.end())
+        return; // 下拉菜单、提示框等短命视口保留后端的默认行为。
+    auto& window = found->second;
+    window.hwnd = static_cast<HWND>(viewport->PlatformHandle);
+    window.previousProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtrW(window.hwnd, GWLP_WNDPROC,
+        reinterpret_cast<LONG_PTR>(modalWindowProc)));
+    if (window.autoResize) {
+        const LONG style = ::GetWindowLongW(window.hwnd, GWL_STYLE);
+        ::SetWindowLongW(window.hwnd, GWL_STYLE, style & ~(WS_THICKFRAME | WS_MAXIMIZEBOX));
+        ::SetWindowPos(window.hwnd, nullptr, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    for (const WPARAM size : { ICON_SMALL, ICON_BIG }) {
+        LRESULT icon = ::SendMessageW(host.hwnd_, WM_GETICON, size, 0);
+        if (!icon)
+            icon = ::GetClassLongPtrW(host.hwnd_, size == ICON_SMALL ? GCLP_HICONSM : GCLP_HICON);
+        ::SendMessageW(window.hwnd, WM_SETICON, size, icon);
+    }
+    const BOOL dark = host.dark_;
+    ::DwmSetWindowAttribute(window.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+}
+
+LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto& host = instance();
+    auto found = std::find_if(host.modalWindows_.begin(), host.modalWindows_.end(),
+        [hwnd](const auto& item) { return item.second.hwnd == hwnd; });
+    if (found == host.modalWindows_.end() || !found->second.previousProc)
+        return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+    // 客户区完全由 DXGI 绘制。系统背景刷抢先擦除会把改尺寸前的画面盖掉。
+    if (msg == WM_ERASEBKGND)
+        return 1;
+    if (msg == WM_PAINT) {
+        ::ValidateRect(hwnd, nullptr);
+        ::PostMessageW(host.hwnd_, WM_PAINT, 0, 0);
+        return 0;
+    }
+    const WNDPROC previous = found->second.previousProc;
+    const ImVec2 minimum = found->second.minimumSize;
+    const LRESULT result = ::CallWindowProcW(previous, hwnd, msg, wParam, lParam);
+    switch (msg) {
+    case WM_GETMINMAXINFO: {
+        RECT frame{ 0, 0, static_cast<LONG>(std::ceil(minimum.x)), static_cast<LONG>(std::ceil(minimum.y)) };
+        ::AdjustWindowRectExForDpi(&frame, ::GetWindowLongW(hwnd, GWL_STYLE), FALSE,
+            ::GetWindowLongW(hwnd, GWL_EXSTYLE), ::GetDpiForWindow(hwnd));
+        auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
+        MONITORINFO monitor{ sizeof(monitor) };
+        if (::GetMonitorInfoW(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            limits->ptMinTrackSize.x = (std::max)(limits->ptMinTrackSize.x,
+                (std::min)(frame.right - frame.left, monitor.rcWork.right - monitor.rcWork.left));
+            limits->ptMinTrackSize.y = (std::max)(limits->ptMinTrackSize.y,
+                (std::min)(frame.bottom - frame.top, monitor.rcWork.bottom - monitor.rcWork.top));
+        }
+        break;
+    }
+    case WM_ENTERSIZEMOVE:
+    case WM_EXITSIZEMOVE:
+        // 子窗口与主窗口共用 UI 线程；原生拖动的嵌套消息循环复用同一个高精度出帧泵。
+        ::SendMessageW(host.hwnd_, msg, 0, 0);
+        break;
+    case WM_MOVE:
+    case WM_SIZE:
+        ::PostMessageW(host.hwnd_, WM_PAINT, 0, 0);
+        break;
+    case WM_NCDESTROY:
+        found->second.hwnd = nullptr;
+        found->second.previousProc = nullptr;
+        break;
+    }
+    return result;
+}
+
+void UiHost::updateModalWindows() {
+    bool visible = false;
+    bool restoreFocus = false;
+    const HWND foreground = ::GetForegroundWindow();
+    for (auto& [id, window] : modalWindows_) {
+        const bool active = window.frame == ImGui::GetFrameCount();
+        visible |= active;
+        if (!window.hwnd)
+            continue;
+        const BOOL dark = dark_;
+        ::DwmSetWindowAttribute(window.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+        if (!active && ::IsWindowVisible(window.hwnd)) {
+            restoreFocus |= foreground == window.hwnd;
+            // ImGui 销毁平台窗口可能晚一帧，先隐藏，避免 owner 恢复时仍留下可点击的旧窗口。
+            ::ShowWindow(window.hwnd, SW_HIDE);
+        }
+    }
+    if (!visible && ownerDisabled_) {
+        ownerDisabled_ = false;
+        ::EnableWindow(hwnd_, TRUE);
+        if (restoreFocus || foreground == hwnd_)
+            ::SetForegroundWindow(hwnd_);
+    }
 }
 
 float jark::ui::drawWrappedText(ImDrawList* drawList, ImVec2 origin, float left, float top, float right,
@@ -485,6 +670,7 @@ void UiHost::renderDrawData() {
     ImGuiIO& io = ImGui::GetIO();
     if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
         ImGui::UpdatePlatformWindows();
+        updateModalWindows();
         ImGui::RenderPlatformWindowsDefault();
     }
 }

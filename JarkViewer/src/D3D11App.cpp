@@ -843,6 +843,8 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return S_OK;
     }
     case WM_CONTEXTMENU: {
+        if (inputApp && inputApp->hasVisibleWindows())
+            return S_OK;
         if (inputApp && !inputApp->showsContextMenu())
             return S_OK;
 
@@ -876,11 +878,10 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         pApp->OnPointerCancel();
     }
 
-    // 鼠标/键盘先给界面（ImGui 需要时就不给画布，例如光标落在界面控件上）。
-    // 窗口可见性在这里实时取：窗口刚被关掉时，ImGui 的捕获状态还停在上一帧，不能据此拦截。
+    // 独立模态工具窗显示期间阻止全部主窗口输入；窗口关闭后立即恢复，不依赖残留的 WantCapture*。
     const bool windowVisible = pApp->hasVisibleWindows();
-    const bool uiWantsMouse = jark::ui::UiHost::instance().mouseCaptured(windowVisible);
-    const bool uiWantsKeyboard = jark::ui::UiHost::instance().keyboardCaptured(windowVisible);
+    const bool uiWantsMouse = windowVisible;
+    const bool uiWantsKeyboard = windowVisible;
 
     switch (message)
     {
@@ -956,10 +957,16 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return S_OK;
 
     case WM_DROPFILES:
+        if (windowVisible) {
+            DragFinish(reinterpret_cast<HDROP>(wParam));
+            return S_OK;
+        }
         pApp->OnDropFiles(wParam);
         break;
 
     case WM_COMMAND:
+        if (windowVisible)
+            return S_OK;
         pApp->OnContextMenuCommand(wParam);
         break;
 

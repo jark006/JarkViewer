@@ -41,6 +41,7 @@ public class NavigationCheck {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool f);
@@ -80,7 +81,10 @@ try {
     $client = New-Object NavigationCheck+RECT
     [void][NavigationCheck]::GetClientRect($hwnd,[ref]$client)
     $w=$client.Right; $h=$client.Bottom; $s=[NavigationCheck]::GetDpiForWindow($hwnd)/96.0
-    function Move-To($x,$y) { [NavigationCheck]::Move($hwnd,[int]$x,[int]$y); Start-Sleep -Milliseconds 160 }
+    function Move-To($x,$y) {
+        if([NavigationCheck]::GetForegroundWindow() -ne $hwnd){ throw 'Test window lost foreground' }
+        [NavigationCheck]::Move($hwnd,[int]$x,[int]$y); Start-Sleep -Milliseconds 160
+    }
     function Click-At($x,$y) {
         Move-To $x $y
         [NavigationCheck]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
@@ -92,9 +96,19 @@ try {
         $r=New-Object NavigationCheck+RECT
         [void][NavigationCheck]::GetWindowRect($hwnd,[ref]$r)
         $b=New-Object System.Drawing.Bitmap(($r.Right-$r.Left),($r.Bottom-$r.Top))
-        $g=[System.Drawing.Graphics]::FromImage($b); $dc=$g.GetHdc()
-        try { if(-not [NavigationCheck]::PrintWindow($hwnd,$dc,2)){ throw 'PrintWindow failed' } }
-        finally { $g.ReleaseHdc($dc); $g.Dispose() }
+        $g=[System.Drawing.Graphics]::FromImage($b)
+        try {
+            if([NavigationCheck]::GetWindow($hwnd,4) -ne [IntPtr]::Zero) {
+                if([NavigationCheck]::GetForegroundWindow() -ne $hwnd){ throw 'Settings lost foreground' }
+                $g.CopyFromScreen($r.Left,$r.Top,0,0,$b.Size)
+            }
+            else {
+                $dc=$g.GetHdc()
+                try { if(-not [NavigationCheck]::PrintWindow($hwnd,$dc,2)){ throw 'PrintWindow failed' } }
+                finally { $g.ReleaseHdc($dc) }
+            }
+        }
+        finally { $g.Dispose() }
         $path=Join-Path $OutDirectory ($name+'.png')
         $b.Save($path,[System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose()
         Write-Output "captured=$path title=$([NavigationCheck]::Title($hwnd))"
@@ -141,13 +155,16 @@ try {
     Save-Shot '07-hidden'
     [System.Windows.Forms.SendKeys]::SendWait('{F1}')
     Start-Sleep -Milliseconds 800
+    $owner=$hwnd
+    $hwnd=[NavigationCheck]::GetForegroundWindow()
+    if($hwnd -eq $owner -or [NavigationCheck]::GetWindow($hwnd,4) -ne $owner){ throw 'Native settings window missing' }
     Save-Shot '08-settings'
     if($CheckSettings) {
         # 此分支只在临时目录的独立程序副本运行，坐标基于简体中文常规页。
         # 这两个 y 是照着当前布局的设置页截图实测出来的：常规页勾选项每多一行，下面的整块
         # 就跟着下移一行（实测一个勾选行约 45 逻辑像素）。加「视频硬件解码」那一行时重新量过
         # ——原先的 550/270 在这套布局下会分别落空与点到「全屏时使用纯黑背景」上。
-        $sx=($w-680*$s)/2; $sy=($h-640*$s)/2
+        $sx=0; $sy=-28*$s
         Click-At ($sx+220*$s) ($sy+563*$s)
         Save-Shot '09-cache-cleared'
         # 清理在缓存线程异步完成：空索引 = 64 字节文件头 + 1000*64 字节索引槽
@@ -161,6 +178,8 @@ try {
     }
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep -Milliseconds 300
+    $hwnd=$owner
+    if([NavigationCheck]::GetForegroundWindow() -ne $hwnd){ throw 'Settings close did not restore main window' }
     if($CheckSettings){ Save-Shot '10-navigator-disabled' }
     Click-At ($w/2) ($h/2)
     Write-Output 'PASS: navigator drag, outside release, hover strip, direct selection, wheel isolation, hide, settings round trip'

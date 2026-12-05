@@ -42,7 +42,7 @@ public:
             return;
 
         if (!jarkUtils::limitSizeTo16K(sourceImage_)) {
-            MessageBoxW(nullptr, L"调整图像尺寸发生错误", getUIStringW(14), MB_OK | MB_ICONERROR);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), L"调整图像尺寸发生错误", getUIStringW(14), MB_OK | MB_ICONERROR);
             return;
         }
 
@@ -178,25 +178,20 @@ public:
             return;
 
         const float scale = jark::ui::UiHost::instance().scale();
-        // 尺寸先收敛到主视口内：装不下的窗口会被多视口模式分离成独立 OS 窗口（角外露黑底、跑到主窗口外）
         ImGui::SetNextWindowSize(
-            jark::ui::fitWindowSizeToMainViewport({ 760.0f * scale, 620.0f * scale }), ImGuiCond_FirstUseEver);
-        // 最小宽度按控件行实际占用算（见 minWidth_）：窄了会把“打印”顶到窗口边缘甚至截断；
-        // 上限同样钳到主视口，防拖拽放大后被分离
-        ImGui::SetNextWindowSizeConstraints(
-            jark::ui::fitWindowSizeToMainViewport({ 0.0f, 360.0f * scale }),
-            jark::ui::fitWindowSizeToMainViewport({ FLT_MAX, FLT_MAX }),
-            sizeConstraints, this);
+            jark::ui::fitWindowSizeToMonitorWorkArea({ 760.0f * scale, 620.0f * scale }), ImGuiCond_FirstUseEver);
         if (focusRequested_) {
             ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, { 0.5f, 0.5f });
+            ImGui::SetNextWindowFocus();
             focusRequested_ = false;
         }
 
         bool open = true;
-        if (!ImGui::Begin(title().c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
-            ImGui::End();
+        auto& host = jark::ui::UiHost::instance();
+        if (!host.beginModalWindow(title().c_str(), &open, { minWidth_, 360.0f * scale })) {
             if (!open)
                 close();
+            host.endModalWindow(visible_);
             return;
         }
 
@@ -208,10 +203,9 @@ public:
             ImGui::IsKeyPressed(ImGuiKey_Escape))
             close();
 
-        ImGui::End();
-
         if (!open)
             close();
+        host.endModalWindow(visible_);
     }
 
 private:
@@ -219,14 +213,6 @@ private:
 
     static std::string title() {
         return jarkUtils::wstringToUtf8(getUIStringW(40).c_str()) + "###print";
-    }
-
-    // 窗口最小尺寸：宽取控件行实际占用（minWidth_），高保证两个滑块 + 一点预览
-    static void sizeConstraints(ImGuiSizeCallbackData* data) {
-        const auto* self = static_cast<const PrintWindow*>(data->UserData);
-        const float scale = jark::ui::UiHost::instance().scale();
-        data->DesiredSize.x = (std::max)(data->DesiredSize.x, self->minWidth_);
-        data->DesiredSize.y = (std::max)(data->DesiredSize.y, 360.0f * scale);
     }
 
     void drawAdjustmentSlider(const char* id, int& value, float& wheelRemainder) {
@@ -257,7 +243,7 @@ private:
     void drawControls(float scale) {
         const char* colorModes[] = { getUIString(kStrColor), getUIString(kStrGray), getUIString(kStrDocument), getUIString(kStrDither) };
 
-        // 记录两行控件各自的右边界，取最宽的一行作为窗口最小宽度（下一帧生效，见 sizeConstraints）
+        // 记录两行控件各自的右边界，下一帧作为原生窗口的最小客户区宽度。
         float rowWidth = 0.0f;
         auto noteRowWidth = [&] {
             rowWidth = (std::max)(rowWidth, ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x);
@@ -311,9 +297,7 @@ private:
         // 给右侧提示留空间；长语言文案缩短滑块，避免提示被窗口边缘裁切。
         const float labelsWidth = ImGui::CalcTextSize(getUIString(kStrBrightness)).x +
             ImGui::CalcTextSize(getUIString(kStrContrast)).x + ImGui::CalcTextSize(wheelHint).x;
-        const auto* viewport = ImGui::GetMainViewport();
-        const float availableWidth = (std::min)(ImGui::GetContentRegionAvail().x,
-            viewport->Pos.x + viewport->Size.x - ImGui::GetCursorScreenPos().x - 8.0f * scale);
+        const float availableWidth = ImGui::GetContentRegionAvail().x;
         const float sliderWidth = (std::min)(260.0f * scale, (std::max)(80.0f * scale,
             (availableWidth - labelsWidth - ImGui::GetStyle().ItemSpacing.x * 4.0f - 4.0f * scale) * 0.5f));
         ImGui::AlignTextToFramePadding();
@@ -447,7 +431,7 @@ private:
     }
 
     void saveToFile() {
-        auto [filePath, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(23).c_str());
+        auto [filePath, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(23).c_str(), jark::ui::UiHost::instance().dialogOwner());
         if (filePath.empty())
             return;
 
@@ -469,12 +453,13 @@ private:
 
         PRINTDLGW dialog{};
         dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = jark::ui::UiHost::instance().dialogOwner();
         dialog.Flags = PD_RETURNDC | PD_NOPAGENUMS | PD_NOSELECTION;
 
         if (!PrintDlgW(&dialog))
             return;
         if (!dialog.hDC) {
-            MessageBoxW(nullptr, L"无法获得打印机参数", getUIStringW(14), MB_OK | MB_ICONERROR);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), L"无法获得打印机参数", getUIStringW(14), MB_OK | MB_ICONERROR);
             return;
         }
 
