@@ -32,12 +32,12 @@ user.WindowFromPoint.argtypes = [wt.POINT]
 user.WindowFromPoint.restype = wt.HWND
 
 
-def sample_resize_frames(hwnd, stop, reference):
-    """Sample a fixed interior region on the desktop without triggering a window repaint."""
+def sample_resize_frames(hwnd, stop, reference, edge):
+    """直接采样桌面上的固定控件或客户区内边缘。"""
     user.SetThreadDpiAwarenessContext(ct.c_void_p(-4))
     screen = user.GetDC(None)
     memory = gdi.CreateCompatibleDC(screen)
-    width, height = 128, 96
+    width, height = {"right": (12, 256), "bottom": (256, 12)}.get(edge, (128, 96))
     info = BitmapInfo(size=40, width=width, height=-height, planes=1, bits=32)
     bits = ct.c_void_p()
     bitmap = gdi.CreateDIBSection(screen, ct.byref(info), 0, ct.byref(bits), None, 0)
@@ -57,10 +57,27 @@ def sample_resize_frames(hwnd, stop, reference):
             user.ClientToScreen(hwnd, ct.byref(origin))
             user.GetClientRect(hwnd, ct.byref(client))
             x, y = origin.x + 28, origin.y + 28
+            if edge == "right":
+                x, y = origin.x + client.right - width, origin.y + (client.bottom - height) // 2
+            elif edge == "bottom":
+                x, y = origin.x + (client.right - width) * 3 // 4, origin.y + client.bottom - height
             if not gdi.BitBlt(memory, 0, 0, width, height, screen, x, y, 0x00cc0020):
                 raise ct.WinError(ct.get_last_error())
+            dark = np.max(rgb, axis=2) <= 6
+            if edge:
+                # 截图期间边框可能又移动了一次，丢掉可能录到非客户区的样本。
+                now, rect = wt.POINT(), wt.RECT()
+                user.ClientToScreen(hwnd, ct.byref(now))
+                user.GetClientRect(hwnd, ct.byref(rect))
+                if (now.x, now.y, rect.right, rect.bottom) != (origin.x, origin.y, client.right, client.bottom):
+                    continue
+                axis = 0 if edge == "right" else 1
+                bright = np.min(rgb, axis=2) >= 249
+                extreme_ratio = max(dark.mean(axis=axis).max(), bright.mean(axis=axis).max())
+            else:
+                extreme_ratio = dark.mean()
             samples.append((round((time.perf_counter() - start) * 1000, 2), client.right, client.bottom,
-                            round(float(np.mean(np.max(rgb, axis=2) <= 6)), 4),
+                            round(float(extreme_ratio), 4),
                             int(np.count_nonzero(np.any(rgb != reference, axis=2))) if reference is not None else None))
             stop.wait(0.002)
     finally:
@@ -74,7 +91,9 @@ def sample_resize_frames(hwnd, stop, reference):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
-    parser.add_argument("--geometry-only", action="store_true", help="定向验证原生拖动、缩放与嵌套保存对话框")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--geometry-only", action="store_true", help="定向验证原生拖动、缩放与嵌套保存对话框")
+    mode.add_argument("--resize-edges", action="store_true", help="在深浅主题下采样设置窗缩小时的内边缘")
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(prefix="JarkViewer-native-modal-"))
     source = root / "01.png"
@@ -142,13 +161,13 @@ def main():
     def geometry(hwnd, name, session, owner):
         scale = user.GetDpiForWindow(hwnd) / 96
 
-        def drag(start, delta, action):
+        def drag(start, delta, action, edge=None):
             sample = action != "move"
             require_foreground(hwnd)
             user.SetCursorPos(*start)
             time.sleep(0.2)
             reference = None
-            if sample and name == "settings":
+            if sample and name == "settings" and not edge:
                 # 左上角的标签和复选框在常规页改尺寸时位置固定，可用来识别旧帧拉伸。
                 before = capture_client(hwnd, session.directory / f"{name}-{action}-before.png")
                 reference = before[28:124, 28:156, ::-1]
@@ -158,7 +177,7 @@ def main():
 
             def sample_during_drag():
                 try:
-                    samples.extend(sample_resize_frames(hwnd, stop, reference))
+                    samples.extend(sample_resize_frames(hwnd, stop, reference, edge))
                 except Exception as exc:
                     errors.append(exc)
 
@@ -186,9 +205,15 @@ def main():
                 (session.directory / f"{name}-{action}-samples.json").write_text(
                     json.dumps(samples), encoding="utf-8")
                 changed_sizes = len({(w, h) for _, w, h, _, _ in samples})
-                black = sum(ratio >= 0.98 for _, _, _, ratio, _ in samples)
-                check(len(samples) >= 30 and changed_sizes >= 8 and black == 0,
-                      f"{name}/{action}: 连续缩放中未采到黑帧", samples=len(samples), sizes=changed_sizes, black=black)
+                if edge:
+                    blocks = sum(ratio >= 0.25 for _, _, _, ratio, _ in samples)
+                    check(len(samples) >= 30 and changed_sizes >= 8 and blocks == 0,
+                          f"{session.directory.name}/{action}: 内边缘无黑白色块",
+                          samples=len(samples), sizes=changed_sizes, blocks=blocks)
+                else:
+                    black = sum(ratio >= 0.98 for _, _, _, ratio, _ in samples)
+                    check(len(samples) >= 30 and changed_sizes >= 8 and black == 0,
+                          f"{name}/{action}: 连续缩放中未采到黑帧", samples=len(samples), sizes=changed_sizes, black=black)
                 if reference is not None:
                     max_changed = max(changed for _, _, _, _, changed in samples)
                     check(max_changed == 0, f"{name}/{action}: 固定控件保持原像素大小",
@@ -206,6 +231,20 @@ def main():
         drag(start, (35 * scale, 25 * scale), "move")
         user.GetWindowRect(hwnd, ct.byref(outer))
         check(outer.left > before[0] and outer.top > before[1], f"{name}: 标题栏拖动移动 HWND")
+        if args.resize_edges:
+            mid_x, mid_y = (outer.left + outer.right) // 2, (outer.top + outer.bottom) // 2
+            for side, start, delta, hit_code, edge in [
+                ("left", (outer.left + 4, mid_y), (36 * scale, 0), 10, "right"),
+                ("right", (outer.right - 4, mid_y), (-36 * scale, 0), 11, "right"),
+                ("bottom", (mid_x, outer.bottom - 4), (0, -54 * scale), 15, "bottom"),
+            ]:
+                check(hit(*start) == hit_code, f"{session.directory.name}/{side}: 系统缩放边框命中")
+                drag(start, delta, f"shrink-{side}", edge)
+                if not user.SetWindowPos(hwnd, None, outer.left, outer.top,
+                                        outer.right - outer.left, outer.bottom - outer.top, 0x0014):
+                    raise ct.WinError(ct.get_last_error())
+                time.sleep(0.25)
+            return
         if name != "rename":
             start = (outer.right - 4, outer.bottom - 4)
             check(hit(*start) == 17, f"{name}: 系统缩放边框命中")
@@ -238,7 +277,25 @@ def main():
             session.hwnd = hwnd
             check(not user.IsWindowEnabled(owner) and user.IsWindowEnabled(hwnd), "取消保存只恢复编辑窗口")
 
-    for pipeline in ("hardware", "warp"):
+    pipelines = [(pipeline, theme, ui_mode)
+                 for pipeline in ("hardware", "warp")
+                 for theme, ui_mode in ([("dark", 2), ("light", 1)] if args.resize_edges else [("", 2)])]
+    for pipeline, theme, ui_mode in pipelines:
+        if args.resize_edges:
+            environment = {"JARKVIEWER_D3D_DRIVER": "warp"} if pipeline == "warp" else {}
+            environment["JARKVIEWER_TEST_REFRESH_RATE"] = "10"
+            with Session(args.exe.resolve(), source, root, f"{pipeline}-{theme}", no_ui=False,
+                         env_overrides=environment, ui_mode=ui_mode) as session:
+                owner = session.hwnd
+                key(owner, 0x70)
+                child = wait_modal_window(session.proc.pid, owner)
+                session.hwnd = child
+                geometry(child, "settings", session, owner)
+                close_modal_window(child, owner)
+                session.hwnd = owner
+            check(session.proc.returncode == 0, f"{session.directory.name}: 主窗口正常退出",
+                  exit_code=session.proc.returncode)
+            continue
         environment = {"JARKVIEWER_D3D_DRIVER": "warp"} if pipeline == "warp" else {}
         if args.geometry_only:
             # 给桌面采样留出窗口已变尺寸、应用尚未提交新帧的时间。

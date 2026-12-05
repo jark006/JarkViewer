@@ -500,9 +500,19 @@ LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         [hwnd](const auto& item) { return item.second.hwnd == hwnd; });
     if (found == host.modalWindows_.end() || !found->second.previousProc)
         return ::DefWindowProcW(hwnd, msg, wParam, lParam);
-    // 客户区完全由 DXGI 绘制。系统背景刷抢先擦除会把改尺寸前的画面盖掉。
-    if (msg == WM_ERASEBKGND)
-        return 1;
+    if (msg == WM_ERASEBKGND) {
+        // 缩放时 DWM 可能短暂露出交换链下方的窗口背景，用客户区主题色填充这层背景。
+        const ImVec4& background = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+        const COLORREF color = RGB(std::lround(background.x * 255.0f),
+            std::lround(background.y * 255.0f), std::lround(background.z * 255.0f));
+        RECT client{};
+        ::GetClientRect(hwnd, &client);
+        const HDC dc = reinterpret_cast<HDC>(wParam);
+        const COLORREF previous = ::SetDCBrushColor(dc, color);
+        const int painted = ::FillRect(dc, &client, static_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
+        ::SetDCBrushColor(dc, previous);
+        return painted;
+    }
     if (msg == WM_PAINT) {
         ::ValidateRect(hwnd, nullptr);
         ::PostMessageW(host.hwnd_, WM_PAINT, 0, 0);

@@ -32,7 +32,7 @@ vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和
 - 音乐的底部播放/进度条常驻，内嵌封面在频谱上方显示为缓慢旋转的圆形唱片，无封面时用同尺寸的模拟唱片；暂停冻结频谱与旋转。封面不是视频轨，只有视频画面的条带自动隐藏。播放器按钮、条带拖动与画面点击互斥，取消/失捕获时清除手势归属。
 - 主画面 ESC 在全屏时先回到窗口模式，窗口模式下才退出软件；全屏幻灯片同时停止。Ctrl+W 保持直接退出。已聚焦工具窗口的 ESC 关闭行为保留；主画面忽略 ESC 自动重复消息，避免一次长按执行退出全屏后又退出软件。
 
-主窗口与 ImGui 次级视口均使用 `DXGI_SWAP_EFFECT_FLIP_DISCARD` 双缓冲。次级视口通过 `CreateSwapChainForHwnd` 指定 `DXGI_SCALING_NONE`，旧帧以原像素大小贴齐客户区左上角，新增区域用主题背景色填充。原生工具窗拦截 `WM_ERASEBKGND`，尺寸变化和 `WM_PAINT` 请求重新呈现，避免 Windows 在新一帧就绪前用背景刷盖掉现有画面。用 `test_native_modal_windows.py --geometry-only` 连续采样，验证拖动时没有黑帧且固定控件保持像素大小。
+主窗口与 ImGui 次级视口均使用 `DXGI_SWAP_EFFECT_FLIP_DISCARD` 双缓冲。次级视口通过 `CreateSwapChainForHwnd` 指定 `DXGI_SCALING_NONE`，旧帧以原像素大小贴齐客户区左上角，新增区域用主题背景色填充。原生工具窗的 `WM_ERASEBKGND` 使用同一个主题背景色绘制 Win32 客户区背景，避免缩小时交换链下方短暂露出黑白色块。尺寸变化和 `WM_PAINT` 请求重新呈现。用 `test_native_modal_windows.py --geometry-only` 检查黑帧和像素大小，用 `--resize-edges` 检查深浅主题的右侧和底部内边缘。
 
 `FramePacer` 以纳秒期限跟随窗口所在显示器的实际刷新率，优先使用 DisplayConfig 有理数频率，保留 59.94/119.88Hz 精度；跨屏、显示模式/DPI变化时重新查询。60Hz约16.667ms，320Hz为3.125ms，不设固定60/120fps上限。高轮询鼠标可立即处理消息、合并操作，但不能绕过下一次绘制期限；所有 Present 调用（含resize）共用节拍。绘制超时立即继续，静止仍按需呈现，最小化保留100ms后台轮询。
 

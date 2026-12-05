@@ -174,7 +174,8 @@ def key(hwnd, vk):
     time.sleep(0.4)
 
 
-def settings(path, smooth=True, hardware=True, one_to_one=False, switch_animation=0, rotate_animation=False):
+def settings(path, smooth=True, hardware=True, one_to_one=False, switch_animation=0, rotate_animation=False,
+             ui_mode=2):
     data = bytearray(4096)
     data[:17] = b"JarkViewerSetting"
     struct.pack_into("<4iI3I", data, 32, 30, 30, 830, 630, 1, 100, 100, 1)
@@ -183,7 +184,7 @@ def settings(path, smooth=True, hardware=True, one_to_one=False, switch_animatio
     data[68] = rotate_animation
     data[71] = 1
     struct.pack_into("<I", data, 72, switch_animation)
-    struct.pack_into("<III", data, 80, 5, 2, 2)  # slideshow seconds, dark theme, English
+    struct.pack_into("<III", data, 80, 5, ui_mode, 2)  # slideshow seconds, theme, English
     data[1210] = smooth
     data[1211] = hardware
     extensions = b"png,bmp,gif,svg"
@@ -193,7 +194,7 @@ def settings(path, smooth=True, hardware=True, one_to_one=False, switch_animatio
 
 class Session:
     def __init__(self, exe, media, root, name, smooth=True, hardware=True, one_to_one=False,
-                 no_ui=True, switch_animation=0, rotate_animation=False, env_overrides=None):
+                 no_ui=True, switch_animation=0, rotate_animation=False, env_overrides=None, ui_mode=2):
         # Helpers may be imported by a separate regression runner; keep Win32/GDI
         # coordinates physical even when that runner did not call main().
         user.SetThreadDpiAwarenessContext.argtypes = [C.c_void_p]
@@ -206,7 +207,8 @@ class Session:
         self.directory.mkdir()
         self.exe = self.directory / "JarkViewer.exe"
         shutil.copy2(exe, self.exe)
-        settings(self.directory / "JarkViewer.db", smooth, hardware, one_to_one, switch_animation, rotate_animation)
+        settings(self.directory / "JarkViewer.db", smooth, hardware, one_to_one, switch_animation, rotate_animation,
+                 ui_mode)
         env = dict(os.environ, TEMP=str(self.directory), TMP=str(self.directory), JARKVIEWER_LOG="1")
         env.pop("JARKVIEWER_NO_UI", None)
         if no_ui:
