@@ -280,7 +280,7 @@ void VideoPlayback::updateScrub(int64_t ms) {
     if (!player_ || !scrubbing_)
         return;
 
-    scrubTargetMs_ = (std::max)(int64_t{ 0 }, ms);
+    scrubTargetMs_ = (std::max)(player_->startTimeMs(), ms);
     if (durationMs_ > 0)
         scrubTargetMs_ = (std::min)(scrubTargetMs_, durationMs_);
 
@@ -305,7 +305,7 @@ void VideoPlayback::endScrub(int64_t ms) {
         return;
 
     scrubbing_ = false;
-    scrubTargetMs_ = (std::max)(int64_t{ 0 }, ms);
+    scrubTargetMs_ = (std::max)(player_->startTimeMs(), ms);
     if (durationMs_ > 0)
         scrubTargetMs_ = (std::min)(scrubTargetMs_, durationMs_);
 
@@ -331,6 +331,10 @@ void VideoPlayback::adjustVolume(int deltaPercent) {
 
 int64_t VideoPlayback::positionMs() const noexcept {
     return player_ ? player_->positionMs() : 0;
+}
+
+int64_t VideoPlayback::startTimeMs() const noexcept {
+    return player_ ? player_->startTimeMs() : 0;
 }
 
 int64_t VideoPlayback::framePtsMs() const noexcept {

@@ -211,6 +211,17 @@ void UiHost::reloadFonts() {
     if (!korean.empty())
         io.Fonts->AddFontFromFileTTF(korean.c_str(), size, &cjkConfig);
 
+    // 播放列表/信息面板可以出现任意语言的文件名；上述字体没有泰文字形。
+    // 合并系统泰文字体，不随界面语言切换。保持分数字宽，避免组合元音被额外取整。
+    ImFontConfig thaiConfig = baseConfig;
+    thaiConfig.MergeMode = true;
+    for (const wchar_t* thaiFont : { L"LeelawUI.ttf", L"leelawad.ttf", L"tahoma.ttf" }) {
+        const std::string path = systemFontPath(thaiFont);
+        if (!path.empty() && std::filesystem::exists(path) &&
+            io.Fonts->AddFontFromFileTTF(path.c_str(), size, &thaiConfig))
+            break;
+    }
+
     // 图标（占位用的符号字体）
     ImFontConfig iconConfig;
     iconConfig.MergeMode = true;

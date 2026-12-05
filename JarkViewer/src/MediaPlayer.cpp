@@ -24,6 +24,7 @@ namespace {
 
     // 显示提前量：让 UI 定时刷新（约 15.6ms）总能拿到到点的帧
     constexpr int64_t kFrameLeadMs = 20;
+    constexpr int64_t kAudioFramesPerMs = MediaDecoder::kOutputSampleRate / 1000;
 
     struct QueuedFrame {
         VideoFrame image;
@@ -116,10 +117,11 @@ struct MediaPlayer::Impl {
     bool previewHold = false;
     // 音频线程专用：音轨已解到末尾（线程随后转入"补静音 / 等 seek"）
     bool audioEof = false;
-    // 音频线程专用：seek 后第一段音频要裁到的时间戳（< 0 表示不裁）
-    int64_t submittedMs = 0;
+    // 原始时间轴上的已提交样本位置，保留每批音频不足一毫秒的部分。
+    int64_t submittedAudioFrames = 0;
 
     bool hasAudio = false;
+    int64_t mediaStartMs = 0;
     int64_t mediaDurationMs = 0;
     int64_t frameStepMs = 33;
 
@@ -238,6 +240,17 @@ struct MediaPlayer::Impl {
         return SubmitResult::Stop;
     }
 
+    SubmitResult submitSilence(int64_t frames, std::stop_token stopToken) {
+        const std::vector<int16_t> silence(static_cast<size_t>(frames) * MediaDecoder::kOutputChannels, 0);
+        const SubmitResult result = submitAudio(silence, stopToken);
+        if (result == SubmitResult::Ok) {
+            if (spectrum && spectrumEnabled.load())
+                spectrum->push(silence, submittedAudioFrames / kAudioFramesPerMs);
+            submittedAudioFrames += frames;
+        }
+        return result;
+    }
+
     void videoLoop(std::stop_token stopToken) {
         MediaDecoder::Chunk chunk;
         SeekCommand command;
@@ -336,10 +349,12 @@ struct MediaPlayer::Impl {
     void audioLoop(std::stop_token stopToken) {
         MediaDecoder::Chunk chunk;
         SeekCommand command;
+        bool firstBatch = true;
 
         while (!stopToken.stop_requested() && !stopRequested.load()) {
             if (takeSeek(audioSeenSerial, command)) {
                 applyAudioSeek(command.targetMs);
+                firstBatch = true;
                 continue;
             }
 
@@ -348,33 +363,25 @@ struct MediaPlayer::Impl {
                 // 视频最后几帧永远等不到"到点"，播放也永远不结束（画面停在末尾、
                 // 实况照片回不到静态图）。静音补到媒体总时长为止。
                 bool interrupted = false;
-                while (!stopToken.stop_requested() && !stopRequested.load() &&
-                    submittedMs < silenceUntilMs()) {
+                while (!stopToken.stop_requested() && !stopRequested.load()) {
                     if (audioSeenSerial != seekSerial.load()) {
                         interrupted = true;
                         break;
                     }
 
                     const int64_t upper = silenceUntilMs();
-                    const int64_t chunkMs = upper == (std::numeric_limits<int64_t>::max)()
-                        ? int64_t{ 100 } : (std::min)(upper - submittedMs, int64_t{ 100 });
-                    const std::vector<int16_t> silence(
-                        static_cast<size_t>(chunkMs) * MediaDecoder::kOutputSampleRate / 1000 *
-                        MediaDecoder::kOutputChannels, 0);
-
-                    // 补的静音也喂给频谱（时间戳按已提交到的位置推）：否则尾部这段时间里
-                    // 频谱取不到这一段的帧，界面会停在最后一次有声音的样子不动
-                    if (spectrum && spectrumEnabled.load())
-                        spectrum->push(silence, submittedMs);
-
-                    const SubmitResult result = submitAudio(silence, stopToken);
+                    const int64_t frames = upper == (std::numeric_limits<int64_t>::max)()
+                        ? 100 * kAudioFramesPerMs
+                        : (std::min)(upper * kAudioFramesPerMs - submittedAudioFrames, 100 * kAudioFramesPerMs);
+                    if (frames <= 0)
+                        break;
+                    const SubmitResult result = submitSilence(frames, stopToken);
                     if (result == SubmitResult::Stop)
                         return;
                     if (result == SubmitResult::Seek) {
                         interrupted = true;
                         break;
                     }
-                    submittedMs += chunkMs;
                 }
 
                 if (interrupted || audioSeenSerial != seekSerial.load())
@@ -400,15 +407,24 @@ struct MediaPlayer::Impl {
             if (chunk.type != MediaDecoder::Chunk::Type::Audio || chunk.audio.empty())
                 continue;
 
-            // 目标之前的样本由解码器侧丢掉（setSkipBeforeMs，与视频同一个机制），
-            // 这里只兜一下空批：submit 空批会返回失败、把重试循环卡死
-            if (chunk.audio.empty())
-                continue;
-
-            // 频谱喂的是**马上要提交的这批样本**（时间戳就是这批的起始媒体时间）：
-            // 界面按播放位置去取，所以"解码跑在前面"不会让频谱提前（见 AudioSpectrumAnalyzer）
-            if (spectrum && spectrumEnabled.load())
-                spectrum->push(chunk.audio, chunk.ptsMs);
+            // 音轨首批样本晚于起播或 seek 目标时补静音，保留该段只有画面的时间。
+            // 后续连续提交，避免把常见的毫秒级 PTS 舍入误差累积进声卡时钟。
+            if (firstBatch) {
+                const int64_t gapMs = chunk.ptsMs - submittedAudioFrames / kAudioFramesPerMs;
+                int64_t remaining = gapMs > 2 ? gapMs * kAudioFramesPerMs : 0;
+                while (remaining > 0) {
+                    const int64_t frames = (std::min)(remaining, 100 * kAudioFramesPerMs);
+                    const SubmitResult result = submitSilence(frames, stopToken);
+                    if (result == SubmitResult::Stop)
+                        return;
+                    if (result == SubmitResult::Seek)
+                        break;
+                    remaining -= frames;
+                }
+                if (remaining > 0)
+                    continue;
+                firstBatch = false;
+            }
 
             // 音频唯一的节流阀是声卡队列：攒满配额就等它播掉一些。
             // 播放时钟就是这个队列的播放位置，余量越足越不怕取帧或解码的抖动
@@ -418,8 +434,9 @@ struct MediaPlayer::Impl {
             if (result == SubmitResult::Seek)
                 continue;
 
-            submittedMs += static_cast<int64_t>(chunk.audio.size()) /
-                MediaDecoder::kOutputChannels * 1000 / MediaDecoder::kOutputSampleRate;
+            if (spectrum && spectrumEnabled.load())
+                spectrum->push(chunk.audio, chunk.ptsMs);
+            submittedAudioFrames += static_cast<int64_t>(chunk.audio.size()) / MediaDecoder::kOutputChannels;
         }
 
         audioDecodeFinished.store(true);
@@ -435,7 +452,7 @@ struct MediaPlayer::Impl {
         audioDecoder->setSkipBeforeMs(target);
         audioEof = false;
         audioDecodeFinished.store(false);
-        submittedMs = target;
+        submittedAudioFrames = target * kAudioFramesPerMs;
         // 频谱历史原地作废：里面全是旧位置的帧，取出来的画面与新的播放位置对不上
         if (spectrum)
             spectrum->reset();
@@ -493,6 +510,7 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
     const MediaInfo& info = impl_->videoDecoder ? impl_->videoDecoder->info() : impl_->audioDecoder->info();
     impl_->hasAudio = impl_->audioDecoder != nullptr;
     impl_->mediaDurationMs = info.durationMs;
+    impl_->mediaStartMs = info.startTimeMs;
     // 分析器建在线程起来之前（这里是唯一一处新建），有音轨才建；
     // 真正算不算由 spectrumEnabled 决定（视频/实况照片那条路不白算）
     impl_->spectrum = impl_->audioDecoder
@@ -507,14 +525,14 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
     impl_->audioDecodeFinished.store(!impl_->audioDecoder);
     impl_->decodedFrames.store(0);
     impl_->presentedFrames.store(0);
-    impl_->lastFramePtsMs.store(0);
+    impl_->lastFramePtsMs.store(impl_->mediaStartMs);
     impl_->paused.store(startPaused);
     impl_->videoEof.store(false);
     impl_->landingPending.store(false);
     impl_->dropBeforeMs = -1;
     impl_->previewHold = false;
     impl_->previewMode = false;
-    impl_->submittedMs = 0;
+    impl_->submittedAudioFrames = impl_->mediaStartMs * kAudioFramesPerMs;
     impl_->audioEof = false;
     impl_->videoSeenSerial = 0;
     impl_->audioSeenSerial = 0;
@@ -525,7 +543,7 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
     impl_->seekExact.store(true);
     {
         std::lock_guard<std::mutex> lock(impl_->clockMutex);
-        impl_->clockBaseMs = 0;
+        impl_->clockBaseMs = impl_->mediaStartMs;
         impl_->audioBaseFrames = 0;
         impl_->sysElapsedMs = 0;
         impl_->sysRunning = !startPaused;
@@ -673,7 +691,12 @@ bool MediaPlayer::acquireFrame(VideoFrame& frame) {
         // 队列里最新的一帧（目标之后一两百毫秒），画面就落在松手位置的后面了
         const bool landingOnly = impl_->landingPending.load();
 
-        while (!impl_->videoQueue.empty() && impl_->videoQueue.front().ptsMs <= clock + kFrameLeadMs) {
+        // 暂停定位到只有音频的开头时允许预览视频首帧，否则冻结的时钟永远等不到落位。
+        // 正常起播仍按原 PTS 等待视频。
+        const auto earliestVideo = (std::max)(impl_->mediaStartMs, impl_->videoDecoder->info().videoStartTimeMs);
+        const bool firstPreview = landingOnly && impl_->paused.load() && clock <= earliestVideo;
+        while (!impl_->videoQueue.empty() &&
+            (impl_->videoQueue.front().ptsMs <= clock + kFrameLeadMs || firstPreview)) {
             impl_->currentFrame = std::move(impl_->videoQueue.front().image);
             impl_->lastFramePtsMs.store(impl_->videoQueue.front().ptsMs);
             impl_->videoQueue.pop_front();
@@ -759,12 +782,12 @@ bool MediaPlayer::seek(int64_t ms, SeekMode mode) {
     if (!impl_->videoDecoder && !impl_->audioDecoder)
         return false;
 
-    int64_t target = ms > 0 ? ms : 0;
+    int64_t target = (std::max)(impl_->mediaStartMs, ms);
     if (impl_->mediaDurationMs > 0) {
         // 有视频时目标夹到最后一帧的位置：再往后就只剩"目标之后没有帧"的空档，
         // 拖到最右端反而看不到结尾画面；纯音频没有帧，直接夹到时长
         const int64_t upper = impl_->videoDecoder
-            ? (std::max)(int64_t{ 0 }, impl_->mediaDurationMs - impl_->frameStepMs)
+            ? (std::max)(impl_->mediaStartMs, impl_->mediaDurationMs - impl_->frameStepMs)
             : impl_->mediaDurationMs;
         target = (std::min)(target, upper);
     }
@@ -792,6 +815,10 @@ bool MediaPlayer::stepFrame(int direction) {
 
 int64_t MediaPlayer::durationMs() const noexcept {
     return impl_->mediaDurationMs;
+}
+
+int64_t MediaPlayer::startTimeMs() const noexcept {
+    return impl_->mediaStartMs;
 }
 
 double MediaPlayer::frameDurationMs() const noexcept {

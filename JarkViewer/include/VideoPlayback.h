@@ -98,6 +98,7 @@ public:
     // 当前已显示帧的时间戳（自检里用它判断"落位到没到"）
     int64_t framePtsMs() const noexcept;
     int64_t durationMs() const noexcept { return durationMs_; }
+    int64_t startTimeMs() const noexcept;
     bool hasKnownDuration() const noexcept { return durationMs_ > 0; }
     int videoWidth() const noexcept { return videoWidth_; }
     int videoHeight() const noexcept { return videoHeight_; }

@@ -1,13 +1,13 @@
 #pragma once
 
-// 单媒体播放器窗口：一个独立于看图的顶层窗口，视频与音频共用（音频没有视频帧可画）。
+// 同目录媒体播放器窗口：一个独立于看图的顶层窗口，视频与音频分组浏览。
 //
 // `wWinMain` 按入参在「看图窗口」与它之间**二选一构造**，另一个对象根本不构造——
 // 所以播放器里不可能出现"按 P 进幻灯片""按 Q 旋转图片"这类串味：两边不共享任何输入处理。
 //
 // 它只做三件事：把输入翻译成 VideoPlayback 的调用、把当前帧交给共享 GPU 渲染器、
-// 按状态画底部条带（ImGui 前景绘制列表，只画不用它做输入捕获）。
-// 没有视频帧时退化成 InfoScreen 静态画面：打不开 = 失败占位（不画条带）；
+// 按状态画底部条带和右侧列表（ImGui 前景绘制，只画不用它做输入捕获）。
+// 没有视频帧时退化成 InfoScreen 静态画面：打不开 = 失败占位（保留选片入口）；
 // 有音轨没视频轨 = 音频画面（静态底板 + 每帧叠上去的实时频谱，条带**常驻**）。
 //
 // 键位与条带规格见 docs/media-playback.md。
@@ -20,6 +20,7 @@
 
 #include <chrono>
 #include <string>
+#include <vector>
 
 #include "CanvasRenderer.h"
 #include "VideoPlayback.h"
@@ -86,6 +87,19 @@ private:
     void requestExit();
     void recordPlaybackTime(int64_t now);
     void logPlaybackStatistics();
+    void rebuildPlaylist(const std::wstring& path, bool refreshing = false);
+    void playPlaylistItem(int index);
+    void switchPlaylistItem(int direction);
+    void togglePlaylist();
+    void drawPlaylist();
+    void ensurePlaylistItemVisible(int index);
+    float playlistWidth() const;
+    cv::Rect2f playlistRect() const;
+    bool playlistHit(int x, int y) const;
+    int playlistItemAt(int x, int y) const;
+    cv::Rect2f controlButtonRect(int index) const;
+    int controlButtonAt(int x, int y) const;
+    bool controlButtonEnabled(int index) const;
 
     // —— 底部条带的几何（客户区坐标，全部按 uiScale 缩放）——
     float barHeight() const;
@@ -97,6 +111,25 @@ private:
 
     std::wstring startupPath_;
     std::wstring handoffPath_;
+    std::vector<std::wstring> playlist_;
+    std::vector<std::string> playlistNames_;
+    std::vector<bool> playlistFailed_;
+    int playlistCurrent_ = -1;
+    int playlistSelected_ = -1;
+    int playlistTemporary_ = -1;
+    int pendingAutoIndex_ = -1;
+    bool endHandled_ = false;
+    bool showPlaylist_ = false;
+    bool playlistFocused_ = false;
+    bool playlistHovered_ = false;
+    float playlistScroll_ = 0.0f;
+    int pressedControl_ = -1;
+    int hoveredControl_ = -1;
+    int pressedPlaylistItem_ = -1;
+    int lastPlaylistClick_ = -1;
+    int64_t lastPlaylistClickMs_ = 0;
+    int64_t playlistNoticeUntilMs_ = 0;
+    std::string playlistNotice_;
 
     jark::VideoPlayback playback_;
 

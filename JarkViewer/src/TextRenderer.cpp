@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 
 // 整个工程只有这里定义 STB_TRUETYPE_IMPLEMENTATION
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -160,30 +161,37 @@ bool TextRenderer::loadFallbackFonts() const {
     if (fontDir.empty())
         return false;
 
-    // 主字体缺字形时按需追加（韩文/日文特殊字形等）
-    for (const wchar_t* fileName : { L"malgun.ttf", L"gulim.ttc", L"meiryo.ttc", L"YuGothM.ttc", L"msjh.ttc" }) {
-        auto data = sharedFontData(fontDir + fileName);
-        if (!data)
-            continue;
+    // 中文主字体缺字时按需加载：东亚与泰文各取一个候选，不能因为韩文字体
+    // 已加载就停止泰文字体回退。字体文件仍按路径共享，避免每个字号重复读盘。
+    const std::initializer_list<const wchar_t*> groups[] = {
+        { L"malgun.ttf", L"gulim.ttc", L"meiryo.ttc", L"YuGothM.ttc", L"msjh.ttc" },
+        { L"LeelawUI.ttf", L"leelawad.ttf", L"tahoma.ttf" },
+    };
+    for (const auto& candidates : groups) {
+        for (const wchar_t* fileName : candidates) {
+            auto data = sharedFontData(fontDir + fileName);
+            if (!data)
+                continue;
 
-        FontFace face;
-        face.data = std::move(data);
+            FontFace face;
+            face.data = std::move(data);
 
-        const int offset = stbtt_GetFontOffsetForIndex(face.data->data(), 0);
-        if (offset < 0)
-            continue;
+            const int offset = stbtt_GetFontOffsetForIndex(face.data->data(), 0);
+            if (offset < 0)
+                continue;
 
-        face.info = new stbtt_fontinfo();
-        if (!stbtt_InitFont(face.info, face.data->data(), offset)) {
-            delete face.info;
-            face.info = nullptr;
-            continue;
+            face.info = new stbtt_fontinfo();
+            if (!stbtt_InitFont(face.info, face.data->data(), offset)) {
+                delete face.info;
+                face.info = nullptr;
+                continue;
+            }
+
+            face.ready = true;
+            JARK_LOG("图像文字回退字体：{}", jarkUtils::wstringToUtf8(fileName));
+            faces_.push_back(std::move(face));
+            break; // 每组只保留一个可用字体，控制字体内存和初始化成本
         }
-
-        face.ready = true;
-        JARK_LOG("图像文字回退字体：{}", jarkUtils::wstringToUtf8(fileName));
-        faces_.push_back(std::move(face));
-        break; // 有一个回退字体就够了，缺字形时再按需扩展
     }
 
     return !faces_.empty();

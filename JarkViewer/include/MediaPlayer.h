@@ -56,7 +56,7 @@ public:
     bool acquireFrame(cv::Mat& frame);
     bool acquireFrame(VideoFrame& frame);
 
-    // 已播放时长（毫秒）
+    // 当前原始时间轴位置（毫秒），起播会跳过共同前导无数据空段
     int64_t positionMs() const noexcept;
 
     // 音量 0.0~1.0
@@ -89,7 +89,7 @@ public:
     // 定位到关键帧（Exact 时视频侧丢掉 PTS 早于目标的帧、音频侧裁掉目标之前的样本，
     // 所以落点是精确的）。拖动进度条时连续调用是安全的：在途的旧目标会被最新一次
     // 覆盖，不做累积。
-    // 目标会被夹到 [0, 时长]，时长未知时不夹上界。
+    // 目标会被夹到 [startTimeMs(), durationMs()]，时长未知时不夹上界。
     bool seek(int64_t ms, SeekMode mode = SeekMode::Exact);
 
     // 上一次精确 seek 的那一帧还没交出来（acquireFrame 交出落点帧后清掉）。
@@ -100,8 +100,9 @@ public:
     // 内部走同一条精确 seek 路径。播放中调用会先暂停。
     bool stepFrame(int direction);
 
-    // 视频总时长；未知（<= 0）时进度条不可拖不可点
+    // 原始时间轴的结束位置；未知（<= 0）时进度条不可拖不可点
     int64_t durationMs() const noexcept;
+    int64_t startTimeMs() const noexcept;
     // 单帧时长（毫秒），按时长帧率推算；拿不到帧率时按 30fps 估
     double frameDurationMs() const noexcept;
     bool hasVideo() const noexcept;

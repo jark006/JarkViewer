@@ -17,6 +17,7 @@
 #include "ThumbnailService.h"
 #include <sstream>
 #include "MediaDecoder.h"
+#include "MappedFileReader.h"
 #include "MediaPlayer.h"
 #include "VectorImage.h"
 #include "VideoPlayback.h"
@@ -1010,11 +1011,12 @@ namespace {
             }
 
             const auto info = probeDecoder->info();
+            const int64_t playableDurationMs = (std::max)(int64_t{ 0 }, info.durationMs - info.startTimeMs);
             probeDecoder.reset();
 
-            if (info.durationMs <= 0 || info.frameRate <= 0.0) {
+            if (playableDurationMs <= 0 || info.frameRate <= 0.0) {
                 report += std::format("时长/帧率不可知（时长 {}ms 帧率 {:.2f}），无法判定播放节奏\n",
-                    info.durationMs, info.frameRate);
+                    playableDurationMs, info.frameRate);
                 ++failed;
                 continue;
             }
@@ -1049,7 +1051,7 @@ namespace {
 
             const double frameMs = info.frameRate > 0.0 ? 1000.0 / info.frameRate : 40.0;
             report += std::format("媒体: 显示 {}x{} fps={:.2f} 音频={} 时长={}ms 单帧={:.1f}ms\n",
-                info.displayWidth(), info.displayHeight(), info.frameRate, info.hasAudio, info.durationMs, frameMs);
+                info.displayWidth(), info.displayHeight(), info.frameRate, info.hasAudio, playableDurationMs, frameMs);
 
             auto player = MediaPlayer::create();
             if (!player || !player->start(mediaBytes, 0.0f)) {
@@ -1072,7 +1074,7 @@ namespace {
                 return std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - begin).count();
             };
-            const double deadline = info.durationMs * 2.0 + 3000.0;
+            const double deadline = playableDurationMs * 2.0 + 3000.0;
 
             while (true) {
                 const double now = elapsedMs();
@@ -1089,7 +1091,7 @@ namespace {
                 }
 
                 // 时钟停滞算到播放结束为止：结束后时钟本来就不再前进
-                if (now <= info.durationMs + 200.0) {
+                if (now <= playableDurationMs + 200.0) {
                     const int64_t clock = player->positionMs();
                     if (clock != lastClock) {
                         lastClock = clock;
@@ -1110,8 +1112,8 @@ namespace {
 
             const double totalMs = elapsedMs();
             const int64_t clockEnd = player->positionMs();
-            const double clockRatio = info.durationMs > 0
-                ? static_cast<double>(clockEnd) / info.durationMs : 0.0;
+            const double clockRatio = playableDurationMs > 0
+                ? static_cast<double>(clockEnd - info.startTimeMs) / playableDurationMs : 0.0;
             player->stop();
 
             const double delivered = expectedFrames > 0
@@ -1127,7 +1129,7 @@ namespace {
                 "时钟 {:.3f} 倍速 最大停滞 {:.0f}ms | 播放用时 {:.0f}ms (媒体 {}ms)\n",
                 frames, expectedFrames, delivered * 100.0,
                 medianGap, gaps.empty() ? 0.0 : totalGap / gaps.size(), maxGap,
-                clockRatio, maxStall, totalMs, info.durationMs);
+                clockRatio, maxStall, totalMs, playableDurationMs);
 
             check(delivered >= 0.85,
                 std::format("交付率 {:.0f}% ≥ 85%", delivered * 100.0));
@@ -1135,8 +1137,8 @@ namespace {
                 std::format("交付间隔中位数 {:.1f}ms ≤ {:.0f}ms（约 1.6 帧）", medianGap, (std::max)(1.6 * frameMs, 50.0)));
             check(maxGap <= (std::max)(6.0 * frameMs, 250.0),
                 std::format("最大交付间隔 {:.0f}ms ≤ {:.0f}ms", maxGap, (std::max)(6.0 * frameMs, 250.0)));
-            check(totalMs <= info.durationMs * 1.2 + 500.0,
-                std::format("总用时 {:.0f}ms ≤ {}ms（不能慢放）", totalMs, static_cast<int64_t>(info.durationMs * 1.2 + 500.0)));
+            check(totalMs <= playableDurationMs * 1.2 + 500.0,
+                std::format("总用时 {:.0f}ms ≤ {}ms（不能慢放）", totalMs, static_cast<int64_t>(playableDurationMs * 1.2 + 500.0)));
 
             // 音频时钟直接决定声卡是否饿死：它停下就是"声音一卡一卡 + 画面跟着停"
             if (info.hasAudio) {
@@ -1303,6 +1305,129 @@ namespace {
     // 暂停后再读一次位置才知道时钟是不是真停了，seek 之后才知道落点偏了几帧。
     // 断言直接打在 MediaPlayer 上（播放器界面只是它的状态机 + 绘制），所以这里过的
     // 就是界面里跑的那一份逻辑。
+    // 非零原始时间轴：先用解码器核对 PTS，再验证 UI 共用的 VideoPlayback 控制路径。
+    std::string runTimelineTest(const std::vector<std::wstring>& targets) {
+        std::string report;
+        int passed = 0, failed = 0;
+        const auto check = [&](bool ok, const std::string& name) {
+            ok ? ++passed : ++failed;
+            report += std::format("[{}] {}\n", ok ? "ok" : "FAIL", name);
+        };
+        const auto firstPts = [](MediaDecoder& decoder, MediaDecoder::Chunk::Type type) {
+            MediaDecoder::Chunk chunk;
+            for (int count = 0; count < 10000 && decoder.readNext(chunk); ++count) {
+                if (chunk.type == type)
+                    return chunk.ptsMs;
+            }
+            return int64_t{ -1 };
+        };
+        for (const auto& path : targets) {
+            report += std::format("---- {} ----\n", utf8(std::filesystem::path(path).filename().wstring()));
+            MappedFileReader mapping(path);
+            auto both = mapping.isOpen() ? MediaDecoder::open(mapping.view(), MediaDecoder::StreamFilter::Both,
+                MediaDecoder::VideoDecodeMode::SoftwareOnly) : nullptr;
+            if (!both) {
+                check(false, "时间轴：文件打开成功");
+                continue;
+            }
+            const MediaInfo info = both->info();
+            int64_t videoPts = -1, audioPts = -1;
+            for (const auto filter : { MediaDecoder::StreamFilter::VideoOnly, MediaDecoder::StreamFilter::AudioOnly }) {
+                const bool video = filter == MediaDecoder::StreamFilter::VideoOnly;
+                if (!(video ? info.hasVideo : info.hasAudio))
+                    continue;
+                auto decoder = MediaDecoder::open(mapping.view(), filter, MediaDecoder::VideoDecodeMode::SoftwareOnly);
+                check(decoder && decoder->info().startTimeMs == info.startTimeMs &&
+                    decoder->info().durationMs == info.durationMs, "时间轴：分离解码后起点/终点一致");
+                if (!decoder)
+                    continue;
+                const auto type = video ? MediaDecoder::Chunk::Type::Video : MediaDecoder::Chunk::Type::Audio;
+                const int64_t pts = firstPts(*decoder, type);
+                auto reference = MediaDecoder::open(mapping.view(), MediaDecoder::StreamFilter::Both,
+                    MediaDecoder::VideoDecodeMode::SoftwareOnly);
+                const int64_t ptsBoth = reference ? firstPts(*reference, type) : -1;
+                check(pts >= 0 && pts == ptsBoth, "时间轴：分离解码保留原始首帧 PTS");
+                (video ? videoPts : audioPts) = pts;
+            }
+            report += std::format("timeline: start_ms={} end_ms={} video_pts_ms={} audio_pts_ms={}\n",
+                info.startTimeMs, info.durationMs, videoPts, audioPts);
+            both.reset();
+
+            VideoPlayback playback;
+            playback.adjustVolume(-VideoPlayback::kDefaultVolumePercent);
+            if (!playback.open(path, nullptr, true, true)) {
+                check(false, "时间轴：暂停会话打开成功");
+                continue;
+            }
+            const auto pump = [&](int milliseconds) {
+                const auto begin = std::chrono::steady_clock::now();
+                bool delivered = false;
+                while (std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - begin).count() < milliseconds) {
+                    VideoFrame frame;
+                    delivered |= playback.takeFrame(frame);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                }
+                return delivered;
+            };
+            const int64_t start = info.startTimeMs;
+            check(playback.startTimeMs() == start && playback.positionMs() == start,
+                "时间轴：起播直接定位共同前导空段之后");
+            const bool earlyFrame = pump(150);
+            check(playback.isPaused() && playback.positionMs() == start, "时间轴：暂停启动冻结在有效起点");
+            if (info.hasVideo && videoPts > start + 30)
+                check(!earlyFrame, "时间轴：正常起播未提前交付晚到的视频帧");
+            playback.resume();
+            const bool delivered = pump(600);
+            check(playback.positionMs() >= start + 250 && playback.positionMs() <= start + 1000,
+                "时间轴：时钟从原始有效起点按一倍速推进");
+            if (info.hasVideo && videoPts <= start + 500)
+                check(delivered && playback.framePtsMs() >= videoPts, "时间轴：起播及时交付原始 PTS 视频");
+
+            playback.pause();
+            playback.seekTo(0);
+            pump(300);
+            check(playback.positionMs() == start, "时间轴：点选前导空段自动跳到有效起点");
+            if (info.hasVideo)
+                check(playback.framePtsMs() >= videoPts && playback.framePtsMs() <= videoPts + 50,
+                    "时间轴：暂停跳回起点显示第一张有效预览");
+            playback.nudge(-5000);
+            pump(150);
+            check(playback.positionMs() == start, "时间轴：快退不会回到前导空段");
+            playback.beginScrub(0);
+            pump(100);
+            check(playback.scrubTargetMs() == start, "时间轴：拖动把手也跳过前导空段");
+            playback.endScrub(0);
+            pump(200);
+            check(playback.isPaused() && playback.positionMs() == start, "时间轴：松手保持暂停及有效起点");
+            playback.resume();
+            // 起点后的纯音频段可以正常定位，此时也不能让拖动恢复卡在等待视频帧。
+            const int64_t scrubPosition = info.hasVideo && videoPts > start + 60 ? start + 30 : 0;
+            playback.beginScrub(scrubPosition);
+            pump(100);
+            playback.endScrub(scrubPosition);
+            pump(500);
+            check(playback.isPlaying() && playback.positionMs() > (std::max)(start, scrubPosition),
+                "时间轴：播放中拖回起点无需等待超时就能恢复");
+
+            if (info.durationMs > start + 1000) {
+                playback.seekTo(info.durationMs - 400);
+                const auto begin = std::chrono::steady_clock::now();
+                while (!playback.atEnd() && std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::steady_clock::now() - begin).count() < 6)
+                    pump(20);
+                check(playback.atEnd(), "时间轴：原始时间轴结尾正常 EOF");
+                playback.togglePlay();
+                pump(500);
+                check(playback.isPlaying() && playback.positionMs() >= start && playback.positionMs() < start + 1500,
+                    "时间轴：EOF 重播同样跳过前导空段");
+            }
+            playback.close();
+        }
+        report += std::format("---- timeline: {} ok, {} failed ----\n", passed, failed);
+        return report;
+    }
+
     std::string runVideoTest(const std::vector<std::wstring>& targets) {
         std::string report;
         int passed = 0, failed = 0, skipped = 0;
@@ -1347,6 +1472,9 @@ namespace {
             int videoHeight = 0;
             player->getVideoSize(videoWidth, videoHeight);
             const int64_t duration = player->durationMs();
+            const int64_t start = player->startTimeMs();
+            const int64_t span = (std::max)(int64_t{ 0 }, duration - start);
+            int64_t firstVideoPts = start;
             const int64_t frameMs = static_cast<int64_t>(std::lround(player->frameDurationMs()));
 
             // 信息面板（播放器按 I / Tab）的文本：标签来自多语言表、值来自解码器。
@@ -1364,6 +1492,15 @@ namespace {
                 const bool hasVideoLine = infoText.find(getUIString(164)) != std::string::npos;
                 report += "            | 信息面板: " +
                     infoText.substr(0, infoText.find_last_not_of('\n') + 1) + "\n";
+                if (infoDecoder && infoDecoder->info().hasVideo) {
+                    MediaDecoder::Chunk chunk;
+                    while (infoDecoder->readNext(chunk)) {
+                        if (chunk.type == MediaDecoder::Chunk::Type::Video) {
+                            firstVideoPts = chunk.ptsMs;
+                            break;
+                        }
+                    }
+                }
                 const bool hasAudioLine = infoText.find(getUIString(190)) != std::string::npos;
                 check(hasVideoLine == player->hasVideo(),
                     player->hasVideo() ? "信息面板：有视频轨时有视频行" : "信息面板：没有视频轨就没有视频行");
@@ -1398,8 +1535,8 @@ namespace {
                 // 1) 起播：时钟按 1 倍速推进（上界严格——声卡不可能播得比媒体时间还快）
                 pumpClock(1000);
                 const int64_t audioPos1 = player->positionMs();
-                check(audioPos1 >= 400, std::format("播放 1 秒后位置 {}ms ≥ 400ms（时钟在推进）", audioPos1));
-                check(audioPos1 <= 1400, std::format("播放 1 秒后位置 {}ms ≤ 1400ms（没有偷跑）", audioPos1));
+                check(audioPos1 >= start + 400, std::format("播放 1 秒后相对有效起点前进 {}ms ≥ 400ms（时钟在推进）", audioPos1 - start));
+                check(audioPos1 <= start + 1400, std::format("播放 1 秒后相对有效起点前进 {}ms ≤ 1400ms（没有偷跑）", audioPos1 - start));
 
                 // 2) 暂停：时钟必须停住（声卡 voice 停在原采样点）
                 player->pause();
@@ -1431,7 +1568,7 @@ namespace {
                 //    剩下的零头由时钟基线补偿）——比视频那条"落点帧"断言宽，但仍能抓住
                 //    "落到关键帧上"那种几秒级的偏差
                 player->pause();
-                const int64_t audioTarget = duration / 2;
+                const int64_t audioTarget = start + span / 2;
                 player->seek(audioTarget);
                 int64_t audioLanding = 0;
                 {
@@ -1452,7 +1589,7 @@ namespace {
                 //    所以先 pump 一段再采样基准，别拿"刚发完命令"的位置当起点
                 //    （视频那条第 6 步同理，这里踩过一次）
                 player->resume();
-                const int64_t audioQuarter = duration / 4;
+                const int64_t audioQuarter = start + span / 4;
                 player->seek(audioQuarter);
                 pumpClock(600);
                 const int64_t audioAfterSeek = player->positionMs();
@@ -1479,11 +1616,11 @@ namespace {
                 player->pause();
                 player->seek(0);
                 pumpClock(400);
-                check(player->positionMs() <= 120,
+                check(player->positionMs() <= start + 120,
                     std::format("seek(0) 后位置 {}ms 回到开头", player->positionMs()));
                 player->resume();
                 pumpClock(400);
-                check(player->positionMs() >= 150,
+                check(player->positionMs() >= start + 150,
                     std::format("从头继续播放 400ms 后位置 {}ms ≥ 150ms", player->positionMs()));
 
                 player->stop();
@@ -1510,10 +1647,10 @@ namespace {
                     pumpAudioScrub(500);
                     check(!audioScrub.hasVideo(), "VideoPlayback: 纯音频 hasVideo() 为假");
                     check(audioScrub.isPlaying(), "VideoPlayback: 打开即播放");
-                    check(audioScrub.positionMs() >= 150,
+                    check(audioScrub.positionMs() >= start + 150,
                         std::format("VideoPlayback: 起播 500ms 后位置 {}ms", audioScrub.positionMs()));
 
-                    const int64_t scrubbedTo = duration * 2 / 5;
+                    const int64_t scrubbedTo = start + span * 2 / 5;
                     audioScrub.beginScrub(scrubbedTo);
                     check(audioScrub.isScrubbing(), "VideoPlayback: 按下进度条进入拖动状态");
                     check(!audioScrub.isPlaying(), "VideoPlayback: 拖动中暂停（时钟与声音都停）");
@@ -1571,8 +1708,8 @@ namespace {
             // 上界严格，声卡不可能播得比媒体时间还快
             pump(1000);
             const int64_t pos1 = player->positionMs();
-            check(pos1 >= 400, std::format("播放 1 秒后位置 {}ms ≥ 400ms（时钟在推进）", pos1));
-            check(pos1 <= 1400, std::format("播放 1 秒后位置 {}ms ≤ 1400ms（没有偷跑）", pos1));
+            check(pos1 >= start + 400, std::format("播放 1 秒后相对有效起点前进 {}ms ≥ 400ms（时钟在推进）", pos1 - start));
+            check(pos1 <= start + 1400, std::format("播放 1 秒后相对有效起点前进 {}ms ≤ 1400ms（没有偷跑）", pos1 - start));
 
             // 2) 暂停：时钟必须停住（声卡 voice 停在原采样点 / 系统时钟停止累计）
             player->pause();
@@ -1602,7 +1739,7 @@ namespace {
 
             // 4) 暂停中精确 seek 到中点：落点误差不超过一帧，且交出的正是覆盖目标时刻的那一帧
             player->pause();
-            const int64_t target = duration / 2;
+            const int64_t target = start + span / 2;
             deliveredPts = -1; // 清掉上一步的帧号，不然"没交出帧"会被误读成"交出的帧不对"
             player->seek(target);
             int64_t landingMs = 0;
@@ -1643,7 +1780,7 @@ namespace {
             // 暂停时后台仍会填满队列，交替往前/后跳能稳定覆盖这条竞态。
             bool firstFramesCorrect = true;
             for (int step = 0; step < 4; ++step) {
-                const int64_t newTarget = step % 2 == 0 ? duration / 4 : duration * 3 / 4;
+                const int64_t newTarget = step % 2 == 0 ? start + span / 4 : start + span * 3 / 4;
                 player->seek(newTarget);
                 bool gotFrame = false;
                 const auto begin = std::chrono::steady_clock::now();
@@ -1681,7 +1818,7 @@ namespace {
 
             // 6) 播放中 seek：落到目标附近并继续前进（不能弹回开头）
             player->resume();
-            const int64_t quarter = duration / 4;
+            const int64_t quarter = start + span / 4;
             player->seek(quarter);
             pump(600);
             const int64_t afterSeek = player->positionMs();
@@ -1709,11 +1846,11 @@ namespace {
             player->pause();
             player->seek(0);
             pump(400);
-            check(player->positionMs() <= frameMs + 30,
+            check(player->positionMs() <= start + frameMs + 30,
                 std::format("seek(0) 后位置 {}ms 回到开头", player->positionMs()));
             player->resume();
             pump(400);
-            check(player->positionMs() >= 150,
+            check(player->positionMs() >= start + 150,
                 std::format("从头继续播放 400ms 后位置 {}ms ≥ 150ms", player->positionMs()));
 
             player->stop();
@@ -1791,11 +1928,11 @@ namespace {
                         }
                     };
                     pumpFallback(100); // 给音频线程时间填队列，不能由 submit 偷偷起播
-                    check(fallback.isPaused() && fallback.positionMs() <= 20,
+                    check(fallback.isPaused() && fallback.positionMs() <= start + 20,
                         label + "：暂停启动在首批音频提交后仍冻结时钟");
 
                     // 普通用例用非零落点识别错误回到开头；另两项专测 0ms 的等待边界。
-                    const int64_t initialTarget = scenario == 3 ? 0 : (std::min)(int64_t{ 1000 }, duration / 3);
+                    const int64_t initialTarget = scenario == 3 ? start : start + (std::min)(int64_t{ 1000 }, span / 3);
                     fallback.pause();
                     fallback.seekTo(initialTarget);
                     if (!waitForFrame(15000)) {
@@ -1826,9 +1963,9 @@ namespace {
                                 // 先在原 GPU/CPU 会话里松手到 0，再在回退后重跑。
                                 // 两次都观察首帧前的真实暂停/时钟，避免只测目标数值。
                                 fallback.endScrub(0);
-                                const bool landedAtStart = waitForFrame(15000, true, 0);
+                                const bool landedAtStart = waitForFrame(15000, true, start);
                                 check(landedAtStart && fallback.framePtsMs() >= 0 &&
-                                    fallback.framePtsMs() <= frameMs + 20,
+                                    fallback.framePtsMs() <= firstVideoPts + frameMs + 20,
                                     label + "：原会话松手后首帧落在起点");
                                 check(landedAtStart && (gpuSession ? static_cast<bool>(delivered.gpu) :
                                     !delivered.image.empty()) && fallback.isPlaying(),
@@ -1856,7 +1993,7 @@ namespace {
                         std::format("{}：首帧 {}ms 保持原位置 {}ms 附近", label,
                             fallback.framePtsMs(), beforeFallback));
                     if (scenario == 3 || scenario == 4)
-                        check(gotSoftware && fallback.framePtsMs() >= 0 && fallback.framePtsMs() <= frameMs + 20,
+                        check(gotSoftware && fallback.framePtsMs() >= 0 && fallback.framePtsMs() <= firstVideoPts + frameMs + 20,
                             label + "：回退后的首个软件帧落在起点");
                     if (retainedGpu) {
                         D3D11_TEXTURE2D_DESC retainedDesc{};
@@ -1884,7 +2021,7 @@ namespace {
                         check(landed, label + "：松手后交付软件精确落点帧");
                         if (scenario == 4)
                             check(landed && !delivered.image.empty() && !delivered.gpu &&
-                                fallback.framePtsMs() >= 0 && fallback.framePtsMs() <= frameMs + 20,
+                                fallback.framePtsMs() >= 0 && fallback.framePtsMs() <= firstVideoPts + frameMs + 20,
                                 label + "：软件会话松手后首帧落在起点");
                         check(!fallback.isScrubbing(), label + "：松手退出拖动状态");
                     }
@@ -1930,10 +2067,10 @@ namespace {
 
                 pumpScrub(700);
                 check(scrub.isPlaying(), "打开即播放");
-                check(scrub.positionMs() > 400, std::format("起播 700ms 后位置 {}ms", scrub.positionMs()));
+                check(scrub.positionMs() > start + 400, std::format("起播 700ms 后位置 {}ms", scrub.positionMs()));
 
                 // 把手位置留在媒体中段：拖到结尾会撞上"播完自动暂停"，那就测不出"恢复播放"了
-                const int64_t half = duration * 2 / 5;
+                const int64_t half = start + span * 2 / 5;
                 scrub.beginScrub(half);
                 check(scrub.isScrubbing(), "按下进度条进入拖动状态");
                 check(!scrub.isPlaying(), "拖动中暂停（时钟与声音都停）");
@@ -1945,7 +2082,7 @@ namespace {
                 int64_t worstPts = -1;
                 int64_t moveTarget = half;
                 for (int step = 1; step <= 4; ++step) {
-                    moveTarget = half + static_cast<int64_t>(duration / 20) * step;
+                    moveTarget = half + span * step / 20;
                     const int deliveriesBefore = deliveries;
                     scrub.updateScrub(moveTarget);
                     pumpScrub(250);
@@ -1990,7 +2127,7 @@ namespace {
             //     （听感：半秒到几秒的杂音 / 像在快放），之后才接上正确位置。音频流每个包都是
             //     关键帧，按自己的流 seek 就只差一帧。
             if (player->hasAudio()) {
-                const int64_t audioTarget = duration * 3 / 5;
+                const int64_t audioTarget = start + span * 3 / 5;
                 if (auto audioOnly = MediaDecoder::open(mediaBytes, MediaDecoder::StreamFilter::AudioOnly)) {
                     MediaDecoder::Chunk chunk;
                     const bool seeked = audioOnly->seek(audioTarget);
@@ -3412,6 +3549,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     bool playbackTest = false;
     bool hardwareTest = false;
     bool videoTest = false;
+    bool timelineTest = false;
     bool languageTest = false;
     bool batchTest = false;
     bool batchRegressionTest = false;
@@ -3449,6 +3587,10 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         }
         if (argv[i] == L"--hw-test") {
             hardwareTest = true;
+            continue;
+        }
+        if (argv[i] == L"--timeline-test") {
+            timelineTest = true;
             continue;
         }
         if (argv[i] == L"--video-test") {
@@ -3745,6 +3887,12 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
 
     if (hardwareTest) {
         const auto text = runHardwareTest(targets);
+        emit(text);
+        return text.find("FAIL") == std::string::npos ? 0 : 1;
+    }
+
+    if (timelineTest) {
+        const auto text = runTimelineTest(targets);
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }

@@ -632,6 +632,31 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
         }
     }
 
+    // 先确定两路共同的有效起点，再应用 StreamFilter；两个解码器必须得到同一条
+    // 原始时间轴。缺少流起点时沿用容器起点，封面/字幕不参与判断共同前导空段。
+    std::optional<int64_t> mediaStartUs;
+    int64_t streamEndUs = 0;
+    for (const int index : { impl.videoStreamIndex, impl.audioStreamIndex }) {
+        if (index < 0)
+            continue;
+        const AVStream* stream = impl.formatContext->streams[index];
+        const int64_t startUs = stream->start_time != AV_NOPTS_VALUE
+            ? av_rescale_q(stream->start_time, stream->time_base, AVRational{ 1, AV_TIME_BASE })
+            : impl.formatContext->start_time != AV_NOPTS_VALUE ? impl.formatContext->start_time : 0;
+        mediaStartUs = mediaStartUs ? (std::min)(*mediaStartUs, startUs) : startUs;
+        if (index == impl.videoStreamIndex)
+            decoder->info_.videoStartTimeMs = av_rescale(startUs, 1, 1000);
+        if (stream->duration > 0) {
+            const int64_t spanUs = av_rescale_q(stream->duration, stream->time_base, AVRational{ 1, AV_TIME_BASE });
+            if (spanUs > 0) {
+                const int64_t end = startUs > 0 && spanUs > (std::numeric_limits<int64_t>::max)() - startUs
+                    ? (std::numeric_limits<int64_t>::max)() : startUs + spanUs;
+                streamEndUs = (std::max)(streamEndUs, end);
+            }
+        }
+    }
+    decoder->info_.startTimeMs = (std::max)(int64_t{ 0 }, mediaStartUs.value_or(0) / 1000);
+
     // 按过滤条件把不要的那一路当作"没有"：不打开它的解码器，readNext 里也就不会
     // 把它的包送去解码（解复用仍要按文件顺序读过去，只是不花钱解码）
     if (filter == StreamFilter::VideoOnly)
@@ -691,8 +716,17 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
         info.formatName = impl.formatContext->iformat->name;
     info.bitRate = (std::max)(int64_t{ 0 }, impl.formatContext->bit_rate);
 
-    if (impl.formatContext->duration != AV_NOPTS_VALUE)
-        info.durationMs = impl.formatContext->duration * 1000 / AV_TIME_BASE;
+    // FFmpeg 的 duration 是媒体跨度，不是原始 PTS 上界。起播保留非零 PTS 后，
+    // 进度条/EOF 必须使用 start_time + duration，不能把结尾提前截掉共同起始偏移。
+    int64_t endUs = streamEndUs;
+    if (impl.formatContext->duration != AV_NOPTS_VALUE && impl.formatContext->duration > 0) {
+        const int64_t startUs = impl.formatContext->start_time != AV_NOPTS_VALUE
+            ? impl.formatContext->start_time : mediaStartUs.value_or(0);
+        endUs = startUs > 0 && impl.formatContext->duration > (std::numeric_limits<int64_t>::max)() - startUs
+            ? (std::numeric_limits<int64_t>::max)() : impl.formatContext->duration + startUs;
+    }
+    if (endUs / 1000 > info.startTimeMs)
+        info.durationMs = endUs / 1000;
 
     // 日志里的解码方式以"设备真的挂上了"为准：真硬解还要等 readNext 出帧才算数
     // （挂上设备后 get_format 仍可能退回软件格式），这里给的是打开这一步的结果

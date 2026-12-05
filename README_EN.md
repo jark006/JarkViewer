@@ -33,7 +33,7 @@
 - **Large-image browsing**: background decoding, thumbnail and neighbour preloading, with GPU scaling, rotation and transparency compositing. Oversized opaque bitmaps prepare display levels in the background and reuse cropped textures during zooming and panning; software rendering also reuses these levels for faster downscaling. Viewing at 100% preserves original pixels. Thumbnails for very large opaque JXL files reuse decoded images, avoiding a second full decode.
 - **Color and metadata**: ICC color management, EXIF, and AI generation prompts and workflows.
 - **Editing and batch processing**: crop, annotate, convert formats, resize, rotate and rename.
-- **Media playback**: a standalone video / audio player with hardware video decoding, seeking and an audio spectrum display.
+- **Media playback**: a standalone video / audio player with same-folder playlists, automatic sequential playback, hardware video decoding, seeking and an audio spectrum display.
 
 ![JarkViewer main window showing EXIF information, folder thumbnails and the navigator](images/preview.png)
 
@@ -142,6 +142,8 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 | Action | How |
 | --- | --- |
 | Play / pause | `Space`, or `click the picture` |
+| Previous / next file | Bottom buttons, or `Ctrl + ←` / `Ctrl + →` (no wraparound; starts the chosen file from the beginning) |
+| Playlist | Rightmost button, or `L`; click to select, double-click to play; when focused, `↑` / `↓` selects and `Enter` plays |
 | ±5 seconds | `A` `D`, `←` `→` |
 | Volume | `W` `S`, `↑` `↓`, `Wheel` |
 | Single-frame stepping | `A` `D`, `←` `→` while paused (audio has no frames, so it jumps by 5 seconds) |
@@ -156,7 +158,11 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 
 - **Audio playback**: shows the file name directly below the live spectrum in larger text, with the full path beneath it in smaller text and the progress bar always visible. Embedded artwork is center-cropped into a circular record without a center hole; files without artwork use a record with grooves and a music-note label. Both rotate slowly above the spectrum and stop when paused. Clicking or dragging the progress bar preserves the previous playing or paused state.
 - **Audio compatibility**: supports WAVE files preceded by ID3 tags, including files named `.mp3` with MP3 audio inside a WAVE container. Playback failures show a media decoding message.
-- **End of playback**: stops on the last frame; press `Space` to restart from the beginning.
+- **Media timeline**: preserves original timestamps and skips the shared leading interval without audio or video data when starting or seeking. Relative audio/video timing is retained; encoded black frames play normally. Progress shows the original timeline position.
+- **Same-folder playback**: files in the current folder are listed in natural filename order, with video and audio grouped separately. Hidden/system files and subfolders are excluded. Dropping multiple files uses the first file as the entry point; it does not create a queue across folders.
+- **End of playback**: automatically plays subsequent items and stops at the end of the list; `Space` restarts the current file. Automatic playback reports and skips files it cannot open; a failed manual selection stays on the error screen so you can choose another file.
+- **Filename display**: the playlist, media information panel and audio screen text use system Thai font fallback to avoid missing-glyph boxes in Thai names.
+- **Playlist interaction**: the list starts collapsed. Opening it reserves space on the right, fits the picture proportionally into the remaining area and keeps the controls visible, including in fullscreen. Double-clicking the playing item does nothing; a paused item resumes at its current position, and a finished item restarts. The wheel scrolls the list when over it; right-click to refresh without resetting playback. A deleted current file remains temporarily until you switch away.
 - **Hardware video decoding**: prefers the GPU and automatically falls back to software when unsupported or decoding fails. If you see corruption or flicker, try disabling "Hardware video decoding" in Settings → General to compare.
 - **Video rendering**: hardware frames can stay on the GPU and scale from their original resolution, reducing CPU readback, conversion and full-window uploads. Paused and static pictures refresh as needed.
 - **Window resizing**: dragging the player border keeps video, spectrum, record animation and information layout updating. Paused pictures also redraw at the new size.

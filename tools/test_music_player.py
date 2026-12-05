@@ -10,6 +10,7 @@ from ctypes import wintypes as W
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -74,7 +75,15 @@ def generate(root):
         "-i", root / "cover.jpg", "-map", "0:v", "-map", "1:a", "-map", "2:v",
         "-c:v:0", "libx264", "-preset", "ultrafast", "-c:v:1", "mjpeg", "-c:a", "aac",
         "-disposition:v:1", "attached_pic", root / "movie.mp4")
-    return [root / name for name in ("cover.mp3", "cover.flac", "cover.m4a", "plain.wav", "movie.mp4")]
+    # Keep single-media regressions independent of same-folder automatic playback.
+    media = []
+    for name in ("cover.mp3", "cover.flac", "cover.m4a", "plain.wav", "movie.mp4"):
+        folder = root / ("single-" + name.replace(".", "-"))
+        folder.mkdir()
+        destination = folder / name
+        shutil.copy2(root / name, destination)
+        media.append(destination)
+    return media
 
 
 def main():
@@ -115,7 +124,7 @@ def main():
                     scale = user.GetDpiForWindow(session.hwnd) / 96
                     bar = round(50 * scale)
                     icon = np.s_[height - bar + round(8 * scale):height - round(8 * scale),
-                                 round(8 * scale):bar - round(8 * scale)]
+                                 bar + round(8 * scale):2 * bar - round(8 * scale)]
 
                     def state(image):
                         a = np.abs(image[icon].astype(float) - playing[icon]).mean()
@@ -123,11 +132,11 @@ def main():
                         return "playing" if a < b else "paused"
 
                     # Sample below the time label so progress can be measured independently.
-                    left = paused[height - 3, bar + 2].astype(float)
-                    right = paused[height - 3, width - 3].astype(float)
+                    left = paused[height - 3, 3 * bar + 2].astype(float)
+                    right = paused[height - 3, width - bar - 3].astype(float)
 
                     def position(image):
-                        row = image[height - 3, bar:width].astype(float)
+                        row = image[height - 3, 3 * bar:width - bar].astype(float)
                         filled = np.linalg.norm(row - left, axis=1) < np.linalg.norm(row - right, axis=1)
                         return float(filled.mean())
 
@@ -148,17 +157,17 @@ def main():
                         key(session.hwnd, 32)
                         playing = session.shot("video-playing-template")
                         key(session.hwnd, 32)
-                        left = paused[height - 3, bar + 2].astype(float)
-                        right = paused[height - 3, width - 3].astype(float)
+                        left = paused[height - 3, 3 * bar + 2].astype(float)
+                        right = paused[height - 3, width - bar - 3].astype(float)
 
                     # Observe the track and time while the gesture is still held;
                     # a click-and-release test cannot detect missing drag repaints.
                     time_region = np.s_[height-bar+15:height-15,
-                                        (bar+width)//2-100:(bar+width)//2+100]
+                                        (2*bar+width)//2-100:(2*bar+width)//2+100]
                     for prior_state in ("paused", "playing"):
                         if prior_state == "playing":
                             key(session.hwnd, 32)
-                        x = round(bar + (width-bar) * .1)
+                        x = round(3 * bar + (width - 4 * bar) * .1)
                         y = height - bar//2
                         move(session, x, y)
                         message(session, 0x201, x, y, 1)
@@ -166,7 +175,7 @@ def main():
                             time.sleep(.15)
                             previous = screen(session, f"{prior_state}-drag-start")
                             for fraction in (.4, .8, .15):
-                                x = round(bar + (width-bar) * fraction)
+                                x = round(3 * bar + (width - 4 * bar) * fraction)
                                 move(session, x, y, 1)
                                 time.sleep(.15)
                                 held = screen(session, f"{prior_state}-drag-held-{fraction}")
@@ -188,7 +197,7 @@ def main():
                             key(session.hwnd, 32)
 
                     for fraction in (.25, .6, .1):
-                        x = round(bar + (width - bar) * fraction)
+                        x = round(3 * bar + (width - 4 * bar) * fraction)
                         click(session, x, height - bar // 2)
                         # Remove button hover only; video track hover remains visible.
                         shot = session.shot(f"paused-seek-{fraction}")
@@ -197,8 +206,8 @@ def main():
                               abs(position(shot) - fraction) < .04, fraction=position(shot))
 
                     key(session.hwnd, 32)
-                    click(session, round(bar + (width - bar) * .35), height - bar // 2,
-                          up=(round(bar + (width - bar) * .7), 90))
+                    click(session, round(3 * bar + (width - 4 * bar) * .35), height - bar // 2,
+                          up=(round(3 * bar + (width - 4 * bar) * .7), 90))
                     if not is_music:
                         move(session, width // 2, height - bar // 2)
                     shot = session.shot("playing-seek-release-position")
@@ -207,10 +216,10 @@ def main():
                           fraction=position(shot))
 
                     # Cancellation must disarm the button and never leak a later toggle.
-                    message(session, 0x201, bar // 2, height - bar // 2, 1)
+                    message(session, 0x201, 3 * bar // 2, height - bar // 2, 1)
                     session.require_foreground()
                     user.PostMessageW(session.hwnd, 0x1f, 0, 0)  # WM_CANCELMODE
-                    message(session, 0x202, bar // 2, height - bar // 2)
+                    message(session, 0x202, 3 * bar // 2, height - bar // 2)
                     move(session, width // 2, height - bar // 2 if not is_music else 90)
                     shot = session.shot("cancelled-play-button")
                     check(f"{case}: cancelled play press does not toggle", state(shot) == "playing")

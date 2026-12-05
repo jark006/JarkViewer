@@ -24,7 +24,9 @@ struct MediaInfo {
     int height = 0;
     int rotationDegrees = 0;   // 元数据里的显示旋转角（0/90/180/270）
     double frameRate = 0.0;
-    int64_t durationMs = 0;
+    int64_t durationMs = 0;    // 原始时间轴的结束位置（播放器进度条上界）
+    int64_t startTimeMs = 0;   // 音视频共同的首个有效位置；分离解码前确定，不改写帧 PTS
+    int64_t videoStartTimeMs = 0;
     int audioSampleRate = 0;
     int audioChannels = 0;
 

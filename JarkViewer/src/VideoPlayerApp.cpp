@@ -22,6 +22,9 @@ namespace {
 constexpr int64_t kVolumeOsdDurationMs = 1200;
 constexpr float kBarHeightLogical = 50.0f;   // 与看图里动图播放条同高
 constexpr int kCoverTextureSlot = 5;
+constexpr uint32_t kPlaylistTitle = 216;
+constexpr uint32_t kPlaylistRefresh = 217;
+constexpr uint32_t kPlaylistSkipped = 218;
 constexpr int64_t kRecordRevolutionMs = 30000;
 
 int64_t steadyNowMs() {
@@ -62,11 +65,11 @@ HRESULT VideoPlayerApp::Initialize(HINSTANCE hInstance) {
 
 void VideoPlayerApp::OnDeviceCreated() {
     if (!startupPath_.empty())
-        startFile(startupPath_);
+        dispatchPath(startupPath_);
 }
 
 DWORD VideoPlayerApp::frameWaitMilliseconds() const {
-    if (playback_.waitingForFrame() || playback_.isScrubbing())
+    if (pendingAutoIndex_ >= 0 || playback_.waitingForFrame() || playback_.isScrubbing())
         return 0;
     if (playback_.isPlaying())
         return 0;
@@ -74,6 +77,9 @@ DWORD VideoPlayerApp::frameWaitMilliseconds() const {
 }
 
 void VideoPlayerApp::startFile(const std::wstring& path) {
+    OnPointerCancel();
+    pendingAutoIndex_ = -1;
+    endHandled_ = false;
     logPlaybackStatistics();
     frame_ = {};
     ++frameToken_;
@@ -109,7 +115,8 @@ void VideoPlayerApp::dispatchPath(const std::wstring& path) {
         return;
 
     if (jark::isPlayerFile(path)) {
-        startFile(path);
+        rebuildPlaylist(path);
+        playPlaylistItem(playlistCurrent_);
         return;
     }
 
@@ -171,7 +178,7 @@ void VideoPlayerApp::updatePlaceholder() {
     if (kind == PlaceholderKind::None)
         return;
 
-    const cv::Size size{ (std::max)(1, winWidth), (std::max)(1, winHeight) };
+    const cv::Size size{ (std::max)(1, winWidth - static_cast<int>(playlistWidth())), (std::max)(1, winHeight) };
     const uint64_t stamp = jark::infoScreenStamp(size, uiScale(), 0);
     if (stamp == placeholderStamp_)
         return;
@@ -197,7 +204,7 @@ void VideoPlayerApp::updateFitView() {
 
     // 适应窗口：整幅可见（条带是浮在上面的，不挤压画面）
     const cv::Size frameSize = frame_.size();
-    const double scale = (std::min)(static_cast<double>(winWidth) / frameSize.width,
+    const double scale = (std::min)(static_cast<double>(winWidth - playlistWidth()) / frameSize.width,
         static_cast<double>(winHeight) / frameSize.height);
 
     view_ = {};
@@ -205,6 +212,7 @@ void VideoPlayerApp::updateFitView() {
     view_.imageHeight = frameSize.height;
     view_.zoomBase = ZOOM_BASE;
     view_.zoom = (std::max)(int64_t{ 1 }, static_cast<int64_t>(std::llround(scale * ZOOM_BASE)));
+    view_.slideX = -static_cast<int>(std::lround(playlistWidth() / 2.0f));
     view_.border = false; // 播放器不画图像边框
 }
 
@@ -258,6 +266,24 @@ void VideoPlayerApp::DrawScene() {
     const int64_t now = steadyNowMs();
     recordPlaybackTime(now);
 
+    // 每个显示节拍最多尝试一个文件，坏文件串不会在一帧中形成重开循环。
+    if (pendingAutoIndex_ >= 0) {
+        const int next = pendingAutoIndex_;
+        pendingAutoIndex_ = -1;
+        if (next < static_cast<int>(playlist_.size())) {
+            playPlaylistItem(next);
+            if (!playback_.isOpen()) {
+                playlistNotice_ = std::format("{}: {}", getUIString(kPlaylistSkipped), playlistNames_[playlistCurrent_]);
+                playlistNoticeUntilMs_ = now + 2500;
+                pendingAutoIndex_ = playlistCurrent_ + 1 < static_cast<int>(playlist_.size()) ? playlistCurrent_ + 1 : -1;
+            }
+        }
+    }
+    if (playlistNoticeUntilMs_ && now >= playlistNoticeUntilMs_) {
+        playlistNoticeUntilMs_ = 0;
+        markPresentRequested();
+    }
+
     if (playback_.isOpen()) {
         jark::VideoFrame frame;
         if (playback_.takeFrame(frame)) {
@@ -265,6 +291,15 @@ void VideoPlayerApp::DrawScene() {
             ++frameToken_;
             canvasChanged = true; // 新帧
             newVideoFrame = true;
+        }
+
+        if (!playback_.atEnd())
+            endHandled_ = false;
+        else if (!endHandled_) {
+            endHandled_ = true;
+            if (playlistCurrent_ + 1 < static_cast<int>(playlist_.size()))
+                pendingAutoIndex_ = playlistCurrent_ + 1;
+            markPresentRequested();
         }
 
         if (!frame_.empty() && (frame_.size() != viewFrameSize_ ||
@@ -289,7 +324,8 @@ void VideoPlayerApp::DrawScene() {
         if (placeholderDirty_ && !placeholder_.empty()) {
             placeholderDirty_ = false;
             canvasChanged = true;
-            placeholder_.copyTo(mainCanvas);
+            mainCanvas.setTo(jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_DEEP));
+            placeholder_.copyTo(mainCanvas(cv::Rect(0, 0, placeholder_.cols, placeholder_.rows)));
             PresentCanvas(mainCanvas.ptr(), mainCanvas.cols, mainCanvas.rows, (int)mainCanvas.step);
         }
     }
@@ -319,7 +355,7 @@ void VideoPlayerApp::drawAudioSpectrum() {
     float bands[kBandCount] = {};
     playback_.readSpectrum(bands); // 取不到（还没数据）就是全 0，画出来是一条地平线
 
-    const cv::Rect area = jark::audioSpectrumRect({ winWidth, winHeight }, uiScale());
+    const cv::Rect area = jark::audioSpectrumRect({ winWidth - static_cast<int>(playlistWidth()), winHeight }, uiScale());
     if (area.width <= 0 || area.height <= 0)
         return;
 
@@ -346,7 +382,7 @@ void VideoPlayerApp::drawAudioCover() {
     if (!showsAudioScreen())
         return;
 
-    const cv::Rect area = jark::audioCoverRect({ winWidth, winHeight }, uiScale());
+    const cv::Rect area = jark::audioCoverRect({ winWidth - static_cast<int>(playlistWidth()), winHeight }, uiScale());
     const int diameter = area.width;
     if (diameter <= 1)
         return;
@@ -410,9 +446,7 @@ void VideoPlayerApp::DrawUi() {
     drawAudioSpectrum();
     drawAudioCover();
 
-    // 打开失败：只有占位画面，没有条带
-    if (!playback_.isOpen())
-        return;
+    drawPlaylist(); // 失败文件也保留选片入口
 
     auto* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
     const ImVec2 origin = ImGui::GetMainViewport()->Pos;
@@ -420,7 +454,7 @@ void VideoPlayerApp::DrawUi() {
     const float scale = uiScale();
     const ImU32 background = ImGui::GetColorU32(ImGuiCol_PopupBg, 0.82f);
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
-    // 进度条就是条带右侧整块、两个色调：已播 = 主题强调色（深），未播 = 它往白色拉的浅色调。
+    // 进度条占据三个播放控制与列表开关之间；已播与未播使用两个色调。
     // 强调色在两套主题里都是"与背景对比的那一档"（深色主题偏深、浅色主题偏浅），
     // 往白色拉只会更浅，所以"左深右浅"两种主题下都成立。
     // **两层都和条带一样半透明**（同一个 α，深浅关系不变）：画面透出来一点，
@@ -492,24 +526,49 @@ void VideoPlayerApp::DrawUi() {
         draw->AddRectFilled(pos(button.x, button.y), pos(button.x + button.width, button.y + button.height),
             ImGui::GetColorU32(playButtonPressed_ ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered));
     }
+    const ImU32 playText = ImGui::GetColorU32(playback_.isOpen() ? ImGuiCol_Text : ImGuiCol_TextDisabled);
     const ImVec2 center = pos(button.x + button.width / 2.0f, button.y + button.height / 2.0f);
     const float iconHalf = button.height * 0.17f;
     if (playback_.isPlaying()) {
         const float barW = iconHalf * 0.55f;
         const float gap = iconHalf * 0.42f;
         draw->AddRectFilled(ImVec2(center.x - gap - barW, center.y - iconHalf),
-            ImVec2(center.x - gap, center.y + iconHalf), text);
+            ImVec2(center.x - gap, center.y + iconHalf), playText);
         draw->AddRectFilled(ImVec2(center.x + gap, center.y - iconHalf),
-            ImVec2(center.x + gap + barW, center.y + iconHalf), text);
+            ImVec2(center.x + gap + barW, center.y + iconHalf), playText);
     }
     else {
         draw->AddTriangleFilled(
             ImVec2(center.x - iconHalf * 0.62f, center.y - iconHalf),
             ImVec2(center.x - iconHalf * 0.62f, center.y + iconHalf),
-            ImVec2(center.x + iconHalf * 1.02f, center.y), text);
+            ImVec2(center.x + iconHalf * 1.02f, center.y), playText);
     }
 
-    // —— 右侧全是进度条：条带右侧整块就是进度条，占满高度、没有内边距与圆角 ——
+    for (const int index : { 0, 2, 3 }) {
+        const auto rect = controlButtonRect(index);
+        const bool enabled = controlButtonEnabled(index);
+        const ImU32 color = ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+        if (enabled && (pressedControl_ == index || hoveredControl_ == index))
+            draw->AddRectFilled(pos(rect.x, rect.y), pos(rect.x + rect.width, rect.y + rect.height),
+                ImGui::GetColorU32(pressedControl_ == index ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered));
+        const float cx = rect.x + rect.width / 2.0f;
+        const float cy = rect.y + rect.height / 2.0f;
+        const float half = rect.height * 0.17f;
+        if (index == 3) {
+            for (int row = -1; row <= 1; ++row) {
+                draw->AddCircleFilled(pos(cx - half, cy + row * half), 1.5f * scale, color);
+                draw->AddLine(pos(cx - half * 0.4f, cy + row * half), pos(cx + half, cy + row * half), color, 2.0f * scale);
+            }
+        }
+        else {
+            const float direction = index == 0 ? -1.0f : 1.0f;
+            draw->AddTriangleFilled(pos(cx + direction * half * 0.7f, cy),
+                pos(cx - direction * half * 0.7f, cy - half), pos(cx - direction * half * 0.7f, cy + half), color);
+            draw->AddLine(pos(cx + direction * half, cy - half), pos(cx + direction * half, cy + half), color, 2.0f * scale);
+        }
+    }
+
+    // —— 中间进度条：占满条带高度，没有内边距与圆角 ——
     const cv::Rect2f track = trackRect();
     const int64_t duration = playback_.durationMs();
     const bool seekable = duration > 0; // 时长未知：只有未播色，不可拖不可点
@@ -583,7 +642,7 @@ void VideoPlayerApp::drawInfoPanel() {
     const auto pos = [&](float x, float y) { return ImVec2(origin.x + x, origin.y + y); };
     const float scale = uiScale();
     const float padding = static_cast<float>(dp(12));
-    const float panelWidth = (winWidth - padding * 2.0f) / 4.0f;
+    const float panelWidth = (winWidth - playlistWidth() - padding * 2.0f) / 4.0f;
     const float panelHeight = winHeight - padding * 2.0f - barHeight();
     infoPanelRect_ = { padding, padding, panelWidth, panelHeight };
 
@@ -622,6 +681,241 @@ void VideoPlayerApp::drawInfoPanel() {
 
 // —— 条带几何 ——
 
+// 列表只有路径和一次转换的文件名，不打开邻项的解码器或文件映射。
+void VideoPlayerApp::rebuildPlaylist(const std::wstring& path, bool refreshing) {
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(path, error).lexically_normal();
+    const std::wstring current = error ? path : absolute.native();
+    const int oldIndex = playlistCurrent_;
+    std::vector<std::wstring> files;
+    const bool audio = jark::isAudioFile(current);
+    const auto directory = std::filesystem::path(current).parent_path();
+    for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+        const auto candidate = it->path().native();
+        const DWORD attributes = GetFileAttributesW(candidate.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES ||
+            (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+            continue;
+        if (audio ? jark::isAudioFile(candidate) : jark::isVideoFile(candidate))
+            files.push_back(candidate);
+    }
+    if (error)
+        JARK_LOG("播放器: 列表枚举失败 {}: {}", jarkUtils::wstringToUtf8(directory.native()), error.message());
+    int unused = -1;
+    jarkUtils::sortImageFileList(files, 0, unused);
+    const auto match = std::find_if(files.begin(), files.end(), [&](const auto& file) {
+        return CompareStringOrdinal(file.c_str(), -1, current.c_str(), -1, TRUE) == CSTR_EQUAL;
+    });
+    playlistTemporary_ = -1;
+    if (match == files.end()) {
+        // 已打开的文件即使被删除/隐藏也不能让当前项丢失；离开它时移除临时项。
+        playlistCurrent_ = refreshing ? std::clamp(oldIndex, 0, static_cast<int>(files.size())) : 0;
+        files.insert(files.begin() + playlistCurrent_, current);
+        playlistTemporary_ = playlistCurrent_;
+    }
+    else {
+        playlistCurrent_ = static_cast<int>(match - files.begin());
+    }
+    playlist_ = std::move(files);
+    playlistNames_.clear();
+    playlistFailed_.assign(playlist_.size(), false);
+    for (const auto& file : playlist_)
+        playlistNames_.push_back(jarkUtils::wstringToUtf8(std::filesystem::path(file).filename().native()));
+    playlistSelected_ = playlistCurrent_;
+    playlistScroll_ = 0.0f;
+    lastPlaylistClick_ = -1;
+    pendingAutoIndex_ = -1;
+    if (refreshing)
+        playlistFailed_[playlistCurrent_] = !playback_.isOpen();
+    if (refreshing && playback_.atEnd())
+        endHandled_ = false; // 刷新不能吞掉已经调度、尚未执行的 EOF 换片。
+    ensurePlaylistItemVisible(playlistCurrent_);
+    markPresentRequested();
+}
+
+void VideoPlayerApp::playPlaylistItem(int index) {
+    if (index < 0 || index >= static_cast<int>(playlist_.size()))
+        return;
+    if (playlistTemporary_ >= 0 && playlistTemporary_ != index) {
+        const int removed = playlistTemporary_;
+        playlist_.erase(playlist_.begin() + removed);
+        playlistNames_.erase(playlistNames_.begin() + removed);
+        playlistFailed_.erase(playlistFailed_.begin() + removed);
+        if (index > removed)
+            --index;
+        playlistTemporary_ = -1;
+    }
+    playlistCurrent_ = index;
+    playlistSelected_ = index;
+    startFile(playlist_[index]);
+    playlistFailed_[index] = !playback_.isOpen();
+    if (!playlistHovered_)
+        ensurePlaylistItemVisible(index);
+}
+
+void VideoPlayerApp::switchPlaylistItem(int direction) {
+    playPlaylistItem(playlistCurrent_ + direction);
+}
+
+float VideoPlayerApp::playlistWidth() const {
+    return showPlaylist_ ? (std::min)(280.0f * uiScale(), winWidth * 0.4f) : 0.0f;
+}
+
+cv::Rect2f VideoPlayerApp::playlistRect() const {
+    return { winWidth - playlistWidth(), 0.0f, playlistWidth(),
+        (std::max)(0.0f, winHeight - barHeight()) };
+}
+
+bool VideoPlayerApp::playlistHit(int x, int y) const {
+    const auto rect = playlistRect();
+    return showPlaylist_ && x >= rect.x && x < rect.x + rect.width && y >= 0 && y < rect.height;
+}
+
+int VideoPlayerApp::playlistItemAt(int x, int y) const {
+    const float header = static_cast<float>(dp(40));
+    if (!playlistHit(x, y) || y < header)
+        return -1;
+    const int index = static_cast<int>((y - header + playlistScroll_) / static_cast<float>(dp(32)));
+    return index < static_cast<int>(playlist_.size()) ? index : -1;
+}
+
+void VideoPlayerApp::ensurePlaylistItemVisible(int index) {
+    const float height = (std::max)(1.0f, playlistRect().height - static_cast<float>(dp(40)));
+    const float row = static_cast<float>(dp(32));
+    const float top = index * row;
+    if (top < playlistScroll_)
+        playlistScroll_ = top;
+    else if (top + row > playlistScroll_ + height)
+        playlistScroll_ = top + row - height;
+    playlistScroll_ = std::clamp(playlistScroll_, 0.0f,
+        (std::max)(0.0f, playlist_.size() * row - height));
+}
+
+void VideoPlayerApp::togglePlaylist() {
+    OnPointerCancel();
+    showPlaylist_ = !showPlaylist_;
+    playlistFocused_ = false;
+    playlistHovered_ = false;
+    lastPlaylistClick_ = -1;
+    if (showPlaylist_)
+        ensurePlaylistItemVisible(playlistCurrent_);
+    updateFitView();
+    placeholderStamp_ = 0;
+    placeholderDirty_ = true;
+    if (!frame_.empty())
+        drawFitFrame();
+    markPresentRequested();
+}
+
+void VideoPlayerApp::drawPlaylist() {
+    auto* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const auto pos = [&](double x, double y) { return ImVec2(origin.x + static_cast<float>(x), origin.y + static_cast<float>(y)); };
+    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
+    if (playlistNoticeUntilMs_) {
+        const float right = (std::max)(1.0f, winWidth - playlistWidth() - static_cast<float>(dp(12)));
+        draw->AddRectFilled(pos(static_cast<float>(dp(8)), static_cast<float>(dp(8))), pos(right, static_cast<float>(dp(44))), ImGui::GetColorU32(ImGuiCol_PopupBg));
+        draw->PushClipRect(pos(static_cast<float>(dp(8)), static_cast<float>(dp(8))), pos(right, static_cast<float>(dp(44))), true);
+        draw->AddText(pos(static_cast<float>(dp(16)), static_cast<float>(dp(16))), text, playlistNotice_.c_str());
+        draw->PopClipRect();
+    }
+    if (!showPlaylist_)
+        return;
+    const auto rect = playlistRect();
+    const float row = static_cast<float>(dp(32));
+    const float top = static_cast<float>(dp(40));
+    const float height = (std::max)(1.0f, rect.height - top);
+    const float maximum = (std::max)(0.0f, playlist_.size() * row - height);
+    playlistScroll_ = std::clamp(playlistScroll_, 0.0f, maximum);
+    draw->AddRectFilled(pos(rect.x, 0), pos(winWidth, rect.height), ImGui::GetColorU32(ImGuiCol_WindowBg));
+    draw->AddLine(pos(rect.x, 0), pos(rect.x, rect.height), ImGui::GetColorU32(ImGuiCol_Border));
+    const std::string heading = std::format("{}  {} / {}", getUIString(kPlaylistTitle), playlistCurrent_ + 1, playlist_.size());
+    draw->PushClipRect(pos(rect.x + static_cast<float>(dp(8)), 0), pos(winWidth - static_cast<float>(dp(8)), top), true);
+    draw->AddText(pos(rect.x + static_cast<float>(dp(12)), static_cast<float>(dp(12))), text, heading.c_str());
+    draw->PopClipRect();
+    draw->PushClipRect(pos(rect.x, top), pos(winWidth, rect.height), true);
+    const int first = static_cast<int>(playlistScroll_ / row);
+    const int last = (std::min)(static_cast<int>(playlist_.size()), first + static_cast<int>(height / row) + 2);
+    for (int index = first; index < last; ++index) {
+        const float y = top + index * row - playlistScroll_;
+        if (index == playlistSelected_)
+            draw->AddRectFilled(pos(rect.x + static_cast<float>(dp(2)), y), pos(winWidth - static_cast<float>(dp(2)), y + row),
+                ImGui::GetColorU32(playlistFocused_ ? ImGuiCol_Header : ImGuiCol_HeaderHovered));
+        if (playlistFailed_[index]) {
+            draw->AddText(pos(rect.x + static_cast<float>(dp(8)), y + static_cast<float>(dp(7))), IM_COL32(235, 100, 90, 255), "!");
+        }
+        else if (index == playlistCurrent_) {
+            const float x = rect.x + static_cast<float>(dp(12)), cy = y + row / 2;
+            const ImU32 accent = themeColor(GlobalVar::currentTheme.CHECK);
+            if (playback_.isPlaying())
+                draw->AddTriangleFilled(pos(x - static_cast<float>(dp(3)), cy - static_cast<float>(dp(5))), pos(x - static_cast<float>(dp(3)), cy + static_cast<float>(dp(5))), pos(x + static_cast<float>(dp(5)), cy), accent);
+            else
+                draw->AddRectFilled(pos(x - static_cast<float>(dp(3)), cy - static_cast<float>(dp(4))), pos(x + static_cast<float>(dp(4)), cy + static_cast<float>(dp(4))), accent);
+        }
+        const auto& name = playlistNames_[index];
+        const float available = rect.width - static_cast<float>(dp(40));
+        std::string label = name;
+        if (ImGui::CalcTextSize(label.c_str()).x > available) {
+            while (!label.empty() && ImGui::CalcTextSize((label + "...").c_str()).x > available) {
+                size_t end = label.size() - 1;
+                while (end && (static_cast<unsigned char>(label[end]) & 0xc0) == 0x80)
+                    --end;
+                label.resize(end); // 按 UTF-8 字符裁短，不能拆开中文或表情编码。
+            }
+            label += "...";
+        }
+        draw->AddText(pos(rect.x + static_cast<float>(dp(26)), y + (row - ImGui::GetFontSize()) / 2), text, label.c_str());
+    }
+    draw->PopClipRect();
+    if (maximum > 0) {
+        const float thumb = (std::max)(static_cast<float>(static_cast<float>(dp(20))), height * height / (playlist_.size() * row));
+        const float y = top + (height - thumb) * playlistScroll_ / maximum;
+        draw->AddRectFilled(pos(winWidth - static_cast<float>(dp(5)), y), pos(winWidth - static_cast<float>(dp(2)), y + thumb), ImGui::GetColorU32(ImGuiCol_ScrollbarGrab));
+    }
+    POINT mouse{};
+    if (GetCursorPos(&mouse) && ScreenToClient(m_hWnd, &mouse)) {
+        const int hovered = playlistItemAt(mouse.x, mouse.y);
+        if (hovered >= 0) {
+            // 列表在前景层，普通 ImGui tooltip 会被它盖住，因此同层绘制完整名称。
+            const float width = (std::max)(1.0f, (std::min)(static_cast<float>(winWidth - dp(24)),
+                ImGui::CalcTextSize(playlistNames_[hovered].c_str()).x + static_cast<float>(dp(16))));
+            const float textHeight = ImGui::CalcTextSize(playlistNames_[hovered].c_str(), nullptr, false,
+                (std::max)(1.0f, width - static_cast<float>(dp(16)))).y;
+            const float x = std::clamp(static_cast<float>(mouse.x), 0.0f, (std::max)(0.0f, winWidth - width));
+            const float y = (std::max)(0.0f, (std::min)(static_cast<float>(mouse.y + dp(24)), rect.height - textHeight - static_cast<float>(dp(16))));
+            draw->AddRectFilled(pos(x, y), pos(x + width, y + textHeight + static_cast<float>(dp(16))), ImGui::GetColorU32(ImGuiCol_PopupBg));
+            draw->AddText(nullptr, 0.0f, pos(x + static_cast<float>(dp(8)), y + static_cast<float>(dp(8))), text, playlistNames_[hovered].c_str(),
+                nullptr, (std::max)(1.0f, width - static_cast<float>(dp(16))));
+        }
+    }
+}
+
+cv::Rect2f VideoPlayerApp::controlButtonRect(int index) const {
+    const float height = barHeight();
+    return { index == 3 ? winWidth - height : index * height, winHeight - height, height, height };
+}
+
+int VideoPlayerApp::controlButtonAt(int x, int y) const {
+    if (!barHit(y) || x < 0 || x >= winWidth)
+        return -1;
+    for (int index = 0; index < 4; ++index) {
+        const auto rect = controlButtonRect(index);
+        if (x >= rect.x && x < rect.x + rect.width)
+            return index;
+    }
+    return -1;
+}
+
+bool VideoPlayerApp::controlButtonEnabled(int index) const {
+    switch (index) {
+    case 0: return playlistCurrent_ > 0;
+    case 1: return playback_.isOpen();
+    case 2: return playlistCurrent_ >= 0 && playlistCurrent_ + 1 < static_cast<int>(playlist_.size());
+    case 3: return true;
+    default: return false;
+    }
+}
+
 float VideoPlayerApp::barHeight() const {
     return kBarHeightLogical * uiScale();
 }
@@ -634,19 +928,19 @@ bool VideoPlayerApp::barVisible() const {
     // 纯音频画面（没有帧可看）下条带**常驻**：整幅画面就剩它一个能看、能操作的东西，
     // 藏起来等于把进度和时间也藏了。
     // 视频仍是"鼠标进入即显示、移开立即隐藏"（不做淡出），拖动把手期间不隐藏
-    return showsAudioScreen() || draggingBar_ || mouseInside_;
+    return showPlaylist_ || !playback_.isOpen() || showsAudioScreen() || draggingBar_ || mouseInside_;
 }
 
 cv::Rect2f VideoPlayerApp::playButtonRect() const {
     const float height = barHeight();
-    return { 0.0f, static_cast<float>(winHeight) - height, height, height };
+    return { height, static_cast<float>(winHeight) - height, height, height };
 }
 
 cv::Rect2f VideoPlayerApp::trackRect() const {
-    // 条带右侧整块就是进度条：贴着播放按钮、一直到窗口右边缘，高度就是整个条带
+    // 左侧三个按钮，右侧一个列表开关，剩余宽度都是进度条。
     const float height = barHeight();
-    return { height, static_cast<float>(winHeight) - height,
-        (std::max)(1.0f, static_cast<float>(winWidth) - height), height };
+    return { height * 3.0f, static_cast<float>(winHeight) - height,
+        (std::max)(1.0f, static_cast<float>(winWidth) - height * 4.0f), height };
 }
 
 int64_t VideoPlayerApp::trackValueToMs(int x) const {
@@ -662,6 +956,24 @@ int64_t VideoPlayerApp::trackValueToMs(int x) const {
 // —— 输入 ——
 
 void VideoPlayerApp::OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) {
+    if (btnState == WM_RBUTTONDOWN && playlistHit(x, y)) {
+        playlistFocused_ = true;
+        const HMENU menu = CreatePopupMenu();
+        if (menu) {
+            // 窄表的 ID 与宽表独立：菜单直接转换该窄表文案。
+            const auto label = jarkUtils::utf8ToWstring(getUIString(kPlaylistRefresh));
+            AppendMenuW(menu, MF_STRING, 1, label.c_str());
+            POINT point{ x, y };
+            ClientToScreen(m_hWnd, &point);
+            const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                point.x, point.y, 0, m_hWnd, nullptr);
+            DestroyMenu(menu);
+            if (command == 1)
+                rebuildPlaylist(playback_.filePath(), true);
+        }
+        markPresentRequested();
+        return;
+    }
     if (btnState == WM_MBUTTONDOWN) {
         toggleInfoPanel();
         return;
@@ -669,21 +981,35 @@ void VideoPlayerApp::OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) {
     if (btnState != WM_LBUTTONDOWN)
         return;
 
-    // 手势只归属于按下命中的区域，不能遗留上一轮按钮/画布状态。
     canvasPressed_ = false;
     playButtonPressed_ = false;
+    pressedControl_ = -1;
+    pressedPlaylistItem_ = -1;
     OnMouseMove(btnState, x, y);
-    if (barHit(y) && x >= 0 && x < winWidth && playback_.isOpen()) {
-        const cv::Rect2f button = playButtonRect();
-        if (x >= button.x && x < button.x + button.width && y >= button.y && y < button.y + button.height) {
-            playButtonPressed_ = true;
+    playlistFocused_ = playlistHit(x, y);
+    if (playlistFocused_) {
+        pressedPlaylistItem_ = playlistItemAt(x, y);
+        if (pressedPlaylistItem_ >= 0) {
+            playlistSelected_ = pressedPlaylistItem_;
             SetCapture(m_hWnd);
-            markPresentRequested();
+        }
+        markPresentRequested();
+        return;
+    }
+    lastPlaylistClick_ = -1;
+    if (barHit(y) && x >= 0 && x < winWidth) {
+        const int control = controlButtonAt(x, y);
+        if (control >= 0) {
+            if (controlButtonEnabled(control)) {
+                pressedControl_ = control;
+                playButtonPressed_ = control == 1;
+                SetCapture(m_hWnd);
+                markPresentRequested();
+            }
             return;
         }
-
-        if (playback_.durationMs() > 0) {
-            // 按住进度条：拖动期间只出关键帧预览（节流），松手才精确跳转
+        const auto track = trackRect();
+        if (x >= track.x && x < track.x + track.width && playback_.durationMs() > 0) {
             draggingBar_ = true;
             SetCapture(m_hWnd);
             playback_.beginScrub(trackValueToMs(x));
@@ -693,7 +1019,7 @@ void VideoPlayerApp::OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) {
     }
 
     // 按下发生在画面上：抬起时算一次"单击画面" = 播放/暂停（见 OnMouseUp）
-    canvasPressed_ = x >= 0 && y >= 0 && x < winWidth && y < winHeight && playback_.isOpen();
+    canvasPressed_ = x >= 0 && y >= 0 && x < winWidth && y < winHeight && playback_.isOpen() && !infoPanelHit(x, y);
     if (!canvasPressed_)
         return;
 
@@ -711,10 +1037,13 @@ void VideoPlayerApp::OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) {
         return;
 
     const bool scrubbing = draggingBar_;
-    const bool playPressed = playButtonPressed_;
+    const int control = pressedControl_;
+    const int item = pressedPlaylistItem_;
     const bool canvasPressed = canvasPressed_;
-    // ReleaseCapture 同步重入 WM_CAPTURECHANGED：先结束归属，避免重复 endScrub 或误切播放。
+    // 释放捕获会同步重入取消回调：先清除手势归属，再执行换片。
     draggingBar_ = false;
+    pressedControl_ = -1;
+    pressedPlaylistItem_ = -1;
     playButtonPressed_ = false;
     canvasPressed_ = false;
     if (GetCapture() == m_hWnd)
@@ -725,10 +1054,35 @@ void VideoPlayerApp::OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) {
         markPresentRequested();
         return;
     }
-    if (playPressed) {
-        const cv::Rect2f button = playButtonRect();
-        if (x >= button.x && x < button.x + button.width && y >= button.y && y < button.y + button.height)
-            playback_.togglePlay();
+    if (item >= 0) {
+        if (item == playlistItemAt(x, y)) {
+            const int64_t now = steadyNowMs();
+            if (item == lastPlaylistClick_ && now - lastPlaylistClickMs_ <= GetDoubleClickTime()) {
+                lastPlaylistClick_ = -1;
+                if (item == playlistCurrent_ && playback_.isOpen()) {
+                    if (playback_.isPaused())
+                        playback_.resume(); // 暂停继续，EOF 重播；播放中不调用播放器。
+                }
+                else
+                    playPlaylistItem(item);
+            }
+            else {
+                lastPlaylistClick_ = item;
+                lastPlaylistClickMs_ = now;
+            }
+        }
+        markPresentRequested();
+        return;
+    }
+    if (control >= 0) {
+        if (control == controlButtonAt(x, y) && controlButtonEnabled(control)) {
+            switch (control) {
+            case 0: switchPlaylistItem(-1); break;
+            case 1: playback_.togglePlay(); break;
+            case 2: switchPlaylistItem(1); break;
+            case 3: togglePlaylist(); break;
+            }
+        }
         markPresentRequested();
         return;
     }
@@ -736,7 +1090,7 @@ void VideoPlayerApp::OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) {
     // 画面上单击 = 播放/暂停（按下也在画面上才算，避免"按在条带上、抬在画面上"被当成单击）
     if (canvasPressed) {
         const bool inside = x >= 0 && y >= 0 && x < winWidth && y < winHeight && playback_.isOpen();
-        if (inside && !barHit(y)) {
+        if (inside && !barHit(y) && !playlistHit(x, y) && !infoPanelHit(x, y)) {
             playback_.togglePlay();
             markPresentRequested();
         }
@@ -744,7 +1098,7 @@ void VideoPlayerApp::OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) {
 }
 
 bool VideoPlayerApp::OnMouseRelease(WPARAM button, int x, int y, WPARAM state) {
-    if (button != WM_LBUTTONUP || !(draggingBar_ || playButtonPressed_ || canvasPressed_))
+    if (button != WM_LBUTTONUP || !(draggingBar_ || pressedControl_ >= 0 || pressedPlaylistItem_ >= 0 || canvasPressed_))
         return false;
     OnMouseUp(button, x, y, state);
     return true;
@@ -752,7 +1106,9 @@ bool VideoPlayerApp::OnMouseRelease(WPARAM button, int x, int y, WPARAM state) {
 
 void VideoPlayerApp::OnPointerCancel() {
     canvasPressed_ = false; // 失焦/失捕获：这次按下不再算单击
-    const bool playPressed = playButtonPressed_;
+    const bool playPressed = pressedControl_ >= 0 || pressedPlaylistItem_ >= 0;
+    pressedControl_ = -1;
+    pressedPlaylistItem_ = -1;
     playButtonPressed_ = false;
     const bool scrubbing = draggingBar_;
     draggingBar_ = false;
@@ -772,6 +1128,14 @@ void VideoPlayerApp::OnMouseMove(WPARAM btnState, int x, int y) {
     const bool overButton = inBar && playback_.isOpen() &&
         x >= playButtonRect().x && x < playButtonRect().x + playButtonRect().width &&
         y >= playButtonRect().y && y < playButtonRect().y + playButtonRect().height;
+    const int hovered = controlButtonAt(x, y);
+    if (hoveredControl_ != hovered || playlistHovered_ != playlistHit(x, y)) {
+        hoveredControl_ = hovered;
+        playlistHovered_ = playlistHit(x, y);
+        markPresentRequested();
+    }
+    if (playlistHovered_)
+        markPresentRequested(); // 暂停时悬停完整文件名也需要呈现。
     const bool barWasVisible = barShown_;
     mouseInside_ = inside && inBar;
 
@@ -795,12 +1159,21 @@ void VideoPlayerApp::OnMouseMove(WPARAM btnState, int x, int y) {
 
 void VideoPlayerApp::OnMouseLeave() {
     mouseInside_ = false;
+    playlistHovered_ = false;
+    hoveredControl_ = -1;
     playButtonHovered_ = false;
     markPresentRequested();
 }
 
 void VideoPlayerApp::OnMouseWheel(UINT nFlags, short zDelta, int x, int y) {
     (void)nFlags;
+
+    if (playlistHit(x, y)) {
+        playlistScroll_ -= zDelta / static_cast<float>(WHEEL_DELTA) * dp(96);
+        lastPlaylistClick_ = -1;
+        markPresentRequested();
+        return;
+    }
 
     // 信息面板内的滚轮只滚面板内容，不穿透成音量（与看图那边 EXIF 面板同一套规则）
     if (infoPanelHit(x, y)) {
@@ -826,6 +1199,9 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
                 dispatchPath(picked);
         } break;
 
+        case VK_LEFT: switchPlaylistItem(-1); break;
+        case VK_RIGHT: switchPlaylistItem(1); break;
+
         case 'W':   // Ctrl+W 退出
             requestExit();
             break;
@@ -837,7 +1213,29 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
         return;
     }
 
+    if (showPlaylist_ && playlistFocused_ && !playlist_.empty()) {
+        if (keyValue == VK_UP || keyValue == VK_DOWN) {
+            playlistSelected_ = std::clamp(playlistSelected_ + (keyValue == VK_UP ? -1 : 1),
+                0, static_cast<int>(playlist_.size()) - 1);
+            ensurePlaylistItemVisible(playlistSelected_);
+            lastPlaylistClick_ = -1;
+            markPresentRequested();
+            return;
+        }
+        if (keyValue == VK_RETURN) {
+            if (playlistSelected_ == playlistCurrent_ && playback_.isOpen()) {
+                if (playback_.isPaused())
+                    playback_.resume();
+            }
+            else
+                playPlaylistItem(playlistSelected_);
+            markPresentRequested();
+            return;
+        }
+    }
+
     switch (keyValue) {
+    case 'L': togglePlaylist(); break;
     case VK_SPACE: // 播放/暂停；停在结尾时按它从头重播
         playback_.togglePlay();
         markPresentRequested();

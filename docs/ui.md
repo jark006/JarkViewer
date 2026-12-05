@@ -11,6 +11,7 @@
 - 浅色控件使用白填充与灰边框；每次应用主题都重设 `FrameBorderSize`，防止切回深色后残留。回归 `test_theme_controls.py`。
 - 前景绘制列表使用屏幕空间，客户区坐标先经 `uiPos()` 加主视口原点。`mainRes.png` 雪碧图切片 UV 内缩半像素，避免放大后串入邻格。
 - 折行文本统一使用 `jark::ui::drawWrappedText()`，查看器 EXIF 与播放器信息面板共用，不再各维护一份测量/裁剪/滚动算法。
+- 文件名字体不随界面语言限制：Segoe UI 合并中文/韩文与系统泰文字体（Leelawadee UI，缺失时依次尝试 Leelawadee、Tahoma），使列表及信息面板能够显示泰文名称；泰文合并保留分数字宽。音频底板的 `TextRenderer` 也按需追加一个系统泰文字体，与东亚回退各取一个候选，文件数据仍按路径共享。回归 `test_player_filename_fonts.py` 使用实际列表像素核验泰文字形。
 - 图标统一定义在 `UiHost.h` 的 `jark::ui::icon`，优先普通几何字形；使用 Fluent/MDL2 私用码位前用图标探针确认存在。
 - 同窗口控件标签须有独立 ImGui ID，必要时附 `##名字`。样式 Push/Pop 不依赖循环中会被点击修改的状态，避免失配触发错误恢复闪红框。
 

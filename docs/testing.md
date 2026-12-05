@@ -16,7 +16,9 @@
 | ICC、SVG、文件排序 | 分别跑 `--color-test`、`--svg-test`、`--sort-test` |
 | 缩略图服务、Shell 链路 | `--thumbnail-test`、`--shell-thumbnail`、导航 GUI 回归 |
 | MediaPlayer / MediaDecoder / VideoPlayback / AudioOutput | `--video-test`（含纯音频）、`--playback-test`、`--audio-test`、`--hw-test` |
+| 非零时间轴、共同前导空段 | `--timeline-test`、`test_player_timeline.py`（零/正起点、单流、音画先后、跳转和 EOF；`--real-media` 只读验证真实文件） |
 | 音频频谱 | `--spectrum-test`，实开音频确认按播放位置显示 |
+| 播放器列表、切片、自动连播 | `test_player_playlist.py`（硬件/WARP、视频/音频、坏文件、刷新、首尾、焦点与布局） |
 | 播放器绘制、条带 | `test_player_resize.ps1`、`test_player_scaling.ps1`，硬解相关变更也用硬解语料验证 |
 | GPU 画布、采样、硬解帧传递、刷新节拍 | `test_gpu_rendering.py`：实际窗口像素、透明棋盘、超宽图、4K60 播放/暂停 CPU；核对 GPU 帧命中及 `hw_readbacks=0` |
 | 窗口几何、全屏、交接 | `test_placement_memory.ps1` |
@@ -32,6 +34,7 @@
 | 子窗口、原生标题栏与模态输入 | `test_native_modal_windows.py`，再跑受影响窗口的专项回归 |
 | 子窗口缩放黑帧与拉伸 | `test_native_modal_windows.py --geometry-only`，在硬件与 WARP 下连续采样实际桌面像素。用测试节拍拉长重绘间隔，检查设置页固定控件像素和松手前的布局 |
 | 子窗口缩小时的内边缘色块 | `test_native_modal_windows.py --resize-edges`，在硬件与 WARP 下分别用深浅主题拖动设置窗口的左、右、下边框，采样右侧与底部内边缘 |
+| 文件名泰文字体回退 | `test_player_filename_fonts.py`（硬件/WARP、列表/音频画布字形和完整名称提示；可用 `--media` 只读验证真实文件） |
 | 命令行语言覆盖、多语言 | `test_language_override.ps1`、`--lang-test`，文案改动检查对应界面 |
 | 字符串表、格式清单、工程列表、不变量检查 | `check_source_invariants.ps1`；修改检查逻辑时再跑 `verify_source_invariant_checks.ps1` |
 | 探针控制台/重定向、WP2 计时 | `test_probe_redirection.py` |
@@ -96,6 +99,7 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `--shell-thumbnail <图片> --out-dir <目录>` | Shell 缩略图提取、方向和透明度 |
 | `--batch-test` | 原子保存、同批输入保护、失败保留、16 位透明图转换 |
 | `--lang-test` | 窄/宽字符串表抽样，辅助检查 ID 与文案 |
+| `--timeline-test <媒体...>` | 原始时间戳、共同起点、跳转下界、暂停预览、拖动、重播与 EOF |
 | `--video-test <媒体...>` | 暂停、双向 seek 首帧、单帧、EOF、重播、拖动；纯音频走无帧断言 |
 | `--playback-test <媒体...>` | 交付率、间隔、时钟倍速、最大停滞，对照媒体时长 |
 | `--audio-test <音频>` | 音量 0 的真实 XAudio2 提交、时钟、背压、flush、暂停 |
@@ -150,6 +154,9 @@ python -I tools/test_edge_hover.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_gui_focus.py
 python -I tools/test_exif_refresh.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_music_player.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_player_playlist.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_player_timeline.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_player_filename_fonts.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_live_resize.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_fullscreen_escape.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file <问题音频>
@@ -158,6 +165,8 @@ python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file
 `test_native_modal_windows.py` 在硬件和 WARP 下用主窗口右下边缘按钮打开设置，等子窗口出现后在其外松手，再验证首个真实点击切换复选框。`test_print_preview.py --wheel-only` 可定向验证滑块滚轮。导航语料要有足够同目录图片（建议 20 张），缩略图带两侧可能留空，应点击当前图相邻的实际项目。文字回归必须同时断言输入变化和画布预览，不能只保存截图；Unicode `WM_CHAR` 只覆盖上屏结果，候选窗组字还需真实输入法检查。
 
 `test_music_player.py` 在 TEMP 生成带非方形 JPEG/PNG 封面的 MP3/FLAC/M4A、无封面 WAV，以及同时有普通视频轨和封面的 MP4。GPU/WARP 窗口回归检查音乐条带常驻、视频条带自动隐藏、暂停/播放中跳转保留状态、以松手坐标精确定位、取消按钮手势、频谱与圆形封面旋转、暂停冻结及小窗口布局。拖动用松手前的屏幕像素验证填充位置和时间字形变化，不能依靠截图消息或松手后的刷新补救。所有输入前验证前台 HWND；受影响的媒体状态机与频谱另跑 `--video-test <上述媒体...> --out <TEMP报告>` 和 `--spectrum-test --out <TEMP报告>`。
+
+`test_player_playlist.py` 在 TEMP 生成自然排序视频、故意损坏媒体、音频分组和较长列表，核验单击选择/双击播放、当前进度保留、列表焦点、Ctrl+左右、失败手动停留/自动跳过、刷新后临时项移除、真实 EOF 连播、末尾停止、画面比例及全屏/小窗口布局。GUI 串行，每次输入确认前台，报告包含 exe 哈希及截图。`test_music_player.py` 的单媒体语料各放独立目录，避免连播干扰 seek 与音频布局验证。
 
 播放器信息面板输入验证：使用上述 TEMP 副本打开音乐及视频，暂停后交替以中键、TAB、I 显隐面板，确认无需移动鼠标就能刷新、三个入口共享同一显隐状态，播放状态和音量保持不变；播放中重复中键显隐，确认不误触暂停或 seek。
 
