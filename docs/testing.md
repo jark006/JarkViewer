@@ -151,7 +151,7 @@ python -I tools/test_fullscreen_escape.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file <问题音频>
 ```
 
-`test_print_preview.py --wheel-only` 可定向验证滑块滚轮。导航语料要有足够同目录图片（建议 20 张），缩略图带两侧可能留空，应点击当前图相邻的实际项目。文字回归必须同时断言输入变化和画布预览，不能只保存截图；Unicode `WM_CHAR` 只覆盖上屏结果，候选窗组字还需真实输入法检查。
+`test_native_modal_windows.py` 在硬件和 WARP 下用主窗口右下边缘按钮打开设置，等子窗口出现后在其外松手，再验证首个真实点击切换复选框。`test_print_preview.py --wheel-only` 可定向验证滑块滚轮。导航语料要有足够同目录图片（建议 20 张），缩略图带两侧可能留空，应点击当前图相邻的实际项目。文字回归必须同时断言输入变化和画布预览，不能只保存截图；Unicode `WM_CHAR` 只覆盖上屏结果，候选窗组字还需真实输入法检查。
 
 `test_music_player.py` 在 TEMP 生成带非方形 JPEG/PNG 封面的 MP3/FLAC/M4A、无封面 WAV，以及同时有普通视频轨和封面的 MP4。GPU/WARP 窗口回归检查音乐条带常驻、视频条带自动隐藏、暂停/播放中跳转保留状态、以松手坐标精确定位、取消按钮手势、频谱与圆形封面旋转、暂停冻结及小窗口布局。拖动用松手前的屏幕像素验证填充位置和时间字形变化，不能依靠截图消息或松手后的刷新补救。所有输入前验证前台 HWND；受影响的媒体状态机与频谱另跑 `--video-test <上述媒体...> --out <TEMP报告>` 和 `--spectrum-test --out <TEMP报告>`。
 

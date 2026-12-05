@@ -1,4 +1,4 @@
-"""独立原生模态窗口回归：五类窗口、四个设置页、标题栏关闭/ESC/Alt+F4、输入阻止与重开。
+"""独立原生模态窗口回归：首次点击、五类窗口、四个设置页、关闭、输入阻止与重开。
 
 python -I tools/test_native_modal_windows.py --exe x64/Release/JarkViewer.exe
 程序、设置、生成图片、截图和报告均在 TEMP；真实输入前检查前台，结束恢复焦点和鼠标。
@@ -28,6 +28,8 @@ gdi.BitBlt.argtypes = [wt.HDC, ct.c_int, ct.c_int, ct.c_int, ct.c_int,
                       wt.HDC, ct.c_int, ct.c_int, wt.DWORD]
 user.ClientToScreen.argtypes = [wt.HWND, ct.POINTER(wt.POINT)]
 user.GetDpiForWindow.argtypes = [wt.HWND]
+user.WindowFromPoint.argtypes = [wt.POINT]
+user.WindowFromPoint.restype = wt.HWND
 
 
 def sample_resize_frames(hwnd, stop, reference):
@@ -92,6 +94,50 @@ def main():
     user.GetWindowRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
     user.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
     user.SendMessageW.restype = wt.LPARAM
+
+    def first_click(session, owner):
+        def move(hwnd, x, y):
+            require_foreground(hwnd)
+            point = wt.POINT(round(x), round(y))
+            if not user.ClientToScreen(hwnd, ct.byref(point)) or not user.SetCursorPos(point.x, point.y):
+                raise ct.WinError(ct.get_last_error())
+            time.sleep(0.15)
+            return point
+
+        require_foreground(owner)
+        user.ShowWindow(owner, 3)  # 最大化后，右下角的设置入口位于居中的子窗口之外。
+        time.sleep(0.4)
+        rect = wt.RECT()
+        user.GetClientRect(owner, ct.byref(rect))
+        scale = user.GetDpiForWindow(owner) / 96
+        entry = move(owner, rect.right - 10 * scale, rect.bottom * 0.875)
+        require_foreground(owner)
+        user.mouse_event(2, 0, 0, 0, 0)
+        try:
+            child = wait_modal_window(session.proc.pid, owner)
+            session.hwnd = child
+            check(user.WindowFromPoint(entry) != child, f"{session.directory.name}: 打开设置的按键在子窗口外松开")
+        finally:
+            user.mouse_event(4, 0, 0, 0, 0)
+
+        scale = user.GetDpiForWindow(child) / 96
+        move(child, 3 * scale, 62 * scale)
+        before = capture_client(child, session.directory / "first-click-before.png")
+        x, y, radius = round(28 * scale), round(62 * scale), round(5 * scale)
+        move(child, x, y)
+        require_foreground(child)
+        user.mouse_event(2, 0, 0, 0, 0)
+        try:
+            time.sleep(0.08)
+        finally:
+            user.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(0.15)
+        move(child, 3 * scale, 62 * scale)
+        after = capture_client(child, session.directory / "first-click-after.png")
+        check(np.any(before[y-radius:y+radius, x-radius:x+radius] != after[y-radius:y+radius, x-radius:x+radius]),
+              f"{session.directory.name}: 首次点击即切换设置复选框")
+        close_modal_window(child, owner)
+        session.hwnd = owner
 
     def geometry(hwnd, name, session, owner):
         scale = user.GetDpiForWindow(hwnd) / 96
@@ -199,6 +245,8 @@ def main():
             environment["JARKVIEWER_TEST_REFRESH_RATE"] = "10"
         with Session(args.exe.resolve(), source, root, pipeline, no_ui=False, env_overrides=environment) as session:
             owner = session.hwnd
+            if not args.geometry_only:
+                first_click(session, owner)
             resize(owner, 500, 360)  # 子窗口尺寸必须独立于较小的主客户区。
             for name, shortcut, ctrl in [("settings", 0x70, False), ("association", 0x71, False),
                                          ("help", 0x72, False), ("about", 0x73, False),

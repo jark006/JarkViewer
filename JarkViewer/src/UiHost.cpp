@@ -434,6 +434,13 @@ bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
     window.autoResize = (flags & ImGuiWindowFlags_AlwaysAutoResize) != 0;
     window.frame = *open ? ImGui::GetFrameCount() : -1;
     if (*open && !ownerDisabled_ && ::IsWindowEnabled(hwnd_)) {
+        if (::GetCapture() == hwnd_) {
+            // 禁用主窗口会取消 Win32 捕获，松开时主窗口可能收不到消息。
+            // 先结束 ImGui 中的旧按键手势，子窗口的首次点击才能形成新的按下事件。
+            ImGuiIO& io = ImGui::GetIO();
+            for (int button = 0; button < ImGuiMouseButton_COUNT; ++button)
+                io.AddMouseButtonEvent(button, false);
+        }
         // EnableWindow 同步取消主画布手势；不能仅靠 WantCapture*，移开鼠标也必须保持模态。
         ownerDisabled_ = true;
         ::EnableWindow(hwnd_, FALSE);

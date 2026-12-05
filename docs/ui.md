@@ -21,6 +21,7 @@ vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和
 - `WndProc` 根据 `UiHost::processMessage()` 返回值提前返回，已处理的 `WM_IME_COMPOSITION` 不能再交 `DefWindowProc`，否则中文上屏重复。
 - 不调用不可逆的线程级 `ImmDisableIME()`。UiHost 平时摘下 IME 上下文，`io.WantTextInput` 时挂回；候选窗位置由后端按文本光标设置。
 - 工具窗口显示期间用 `EnableWindow(FALSE)` 禁用主 HWND，并阻止主窗口的鼠标、键盘、菜单和拖放输入。`endModalWindow()` 传入关闭后的真实可见状态，平台窗口先隐藏再恢复主 HWND；主窗口原本已被禁用时不能擅自启用，用户切到其它程序时不能抢回前台。新工具窗登记 `anyWindowVisible()` / `closeTopWindow()`，Esc 关闭已聚焦工具窗。
+- 禁用主 HWND 前，如果主窗口仍持有鼠标捕获，向 ImGui 的事件队列补上鼠标按键释放。通过主窗口边缘按钮打开设置时，即使松手位置在设置窗外，设置控件也能响应首次点击。
 - 工具窗打开保存、打印、目录选择和消息框时指定 `UiHost::dialogOwner()`，保持嵌套对话框的 Win32 模态与焦点归属。原生工具窗的移窗/缩放循环复用主窗口的高精度出帧泵；上下文销毁前回收所有平台 HWND 与窗口过程状态。回归 `test_native_modal_windows.py`。
 - Ctrl 快捷键打开工具窗时清理自己的 Ctrl 状态，避免释放消息被工具窗接走后卡住。
 - `OnMouseRelease` 在 UI 捕获判断之前收尾已有手势，`OnPointerCancel` 处理失焦/取消/异常失捕获。正常抬起时后端 `ReleaseCapture()` 会同步重入，`m_processingMouseRelease` 区分这种情况。
