@@ -8,6 +8,7 @@
 
 - 尺寸经 `uiScale()` / `dp()` 或 UiHost 缩放。工具窗统一使用 `UiHost::beginModalWindow()` / `endModalWindow(visible)`：强制独立视口、原生 Win32 标题栏与边框，内容继续使用 ImGui 控件。下拉框和提示框保留现有行为。
 - 工具窗口默认尺寸经 `fitWindowSizeToMonitorWorkArea()` 限制到显示器工作区，独立于主客户区大小。Win32 `WM_GETMINMAXINFO` 守住最小尺寸，系统边框负责缩放；重命名窗口按内容自动调整大小。新增控件要检查最小窗口下的可达性，底部固定按钮/说明按真实高度预留。
+- 设置窗口默认客户区为 680 × 680 个逻辑像素，为文件关联页的扩展名列表和底部说明留出空间。工作区高度不足或手动缩小时，列表仍可滚动。
 - 浅色控件使用白填充与灰边框；每次应用主题都重设 `FrameBorderSize`，防止切回深色后残留。回归 `test_theme_controls.py`。
 - 前景绘制列表使用屏幕空间，客户区坐标先经 `uiPos()` 加主视口原点。`mainRes.png` 雪碧图切片 UV 内缩半像素，避免放大后串入邻格。
 - 折行文本统一使用 `jark::ui::drawWrappedText()`，查看器 EXIF 与播放器信息面板共用，不再各维护一份测量/裁剪/滚动算法。

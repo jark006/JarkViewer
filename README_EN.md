@@ -206,6 +206,7 @@ Press `Ctrl + B` to process images in the current folder:
 - **External editor**: open the current image in a program specified in Settings.
 - **Move to recycle bin**: the confirmation prompt can be disabled in Settings.
 - **Explorer thumbnails**: `JarkThumbnailProvider.dll` provides thumbnails for JXL, AVIF, HEIC, macOS ICNS and other formats. Select formats on the File association page in Settings and apply to register the thumbnail extension for eligible formats. Windows Shell handles ICO, CUR, and ANI, which you can still associate with JarkViewer for opening. Thumbnail registration is skipped if the DLL is not beside the main executable.
+- **File association list**: The default Settings window shows all extensions when the screen work area is large enough.
 - **File properties**: opens the system properties dialog.
 
 ## 📹 Live Photos and video export

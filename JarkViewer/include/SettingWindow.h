@@ -59,7 +59,7 @@ public:
         const std::string title = jarkUtils::wstringToUtf8(getUIStringW(39).c_str()) + "###settings";
 
         ImGui::SetNextWindowSize(
-            jark::ui::fitWindowSizeToMonitorWorkArea({ 680.0f * scale, 640.0f * scale }), ImGuiCond_FirstUseEver);
+            jark::ui::fitWindowSizeToMonitorWorkArea({ 680.0f * scale, 680.0f * scale }), ImGuiCond_FirstUseEver);
         if (focusRequested_) {
             const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
             ImGui::SetNextWindowPos(center, ImGuiCond_Always, { 0.5f, 0.5f });
