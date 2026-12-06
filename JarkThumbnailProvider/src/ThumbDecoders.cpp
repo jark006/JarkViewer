@@ -550,8 +550,13 @@ bool decodeDds(std::span<const uint8_t> data, ThumbBitmap& out) {
     const DirectX::ScratchImage* finalScratch = &scratch;
 
     if (DirectX::IsCompressed(metadata.format)) {
+        DXGI_FORMAT decompressedFormat = DXGI_FORMAT_UNKNOWN;
+        if (metadata.GetAlphaMode() == DirectX::TEX_ALPHA_MODE_OPAQUE &&
+            (metadata.format == DXGI_FORMAT_BC1_UNORM || metadata.format == DXGI_FORMAT_BC1_UNORM_SRGB)) {
+            decompressedFormat = DirectX::IsSRGB(metadata.format) ? DXGI_FORMAT_B8G8R8X8_UNORM_SRGB : DXGI_FORMAT_B8G8R8X8_UNORM;
+        }
         hr = DirectX::Decompress(scratch.GetImages(), scratch.GetImageCount(), metadata,
-            DXGI_FORMAT_UNKNOWN, workspace);
+            decompressedFormat, workspace);
         if (FAILED(hr)) {
             return false;
         }

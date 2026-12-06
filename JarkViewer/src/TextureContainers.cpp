@@ -1,7 +1,7 @@
 #include "AdditionalImageFormats.h"
 #include "ImageBinaryReader.h"
 
-#include <dxgiformat.h>
+#include "DirectXTex.h"
 #include <algorithm>
 #include <array>
 
@@ -17,6 +17,7 @@ struct Pixels {
     std::array<uint8_t, 4> rgba{};
     bool repack = false;
     uint32_t special = 0;
+    DirectX::TEX_ALPHA_MODE alphaMode = DirectX::TEX_ALPHA_MODE_UNKNOWN;
     size_t size(uint32_t w, uint32_t h) const {
         return block ? size_t((w + 3) / 4) * ((h + 3) / 4) * block : size_t(w) * h * bytes;
     }
@@ -26,7 +27,13 @@ Pixels packed(uint32_t bytes, std::array<uint8_t, 4> rgba, bool srgb = false) {
     return { uint32_t(srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM), bytes, 0, rgba, true };
 }
 Pixels direct(DXGI_FORMAT format, uint32_t bytes) { return { uint32_t(format), bytes }; }
-Pixels block(DXGI_FORMAT format, uint32_t bytes) { Pixels p{ uint32_t(format) }; p.block = bytes; return p; }
+Pixels block(DXGI_FORMAT format, uint32_t bytes,
+    DirectX::TEX_ALPHA_MODE alphaMode = DirectX::TEX_ALPHA_MODE_UNKNOWN) {
+    Pixels pixels{ uint32_t(format) };
+    pixels.block = bytes;
+    pixels.alphaMode = alphaMode;
+    return pixels;
+}
 Pixels special(uint32_t format, uint32_t bytes, std::array<uint8_t, 4> rgba = {}) {
     auto p = packed(bytes, rgba); p.special = format; return p;
 }
@@ -35,10 +42,13 @@ Pixels ktxPixels(uint32_t type, uint32_t typeSize, uint32_t format, uint32_t int
     if (!type && !format) {
         require(typeSize == 1);
         switch (internal) {
-        case 0x83f0: case 0x83f1: return block(DXGI_FORMAT_BC1_UNORM, 8);
+        // KTX 的 RGB BC1 三色块把索引 3 解为不透明黑，DDS 需显式标记不透明。
+        case 0x83f0: return block(DXGI_FORMAT_BC1_UNORM, 8, DirectX::TEX_ALPHA_MODE_OPAQUE);
+        case 0x83f1: return block(DXGI_FORMAT_BC1_UNORM, 8);
         case 0x83f2: return block(DXGI_FORMAT_BC2_UNORM, 16);
         case 0x83f3: return block(DXGI_FORMAT_BC3_UNORM, 16);
-        case 0x8c4c: case 0x8c4d: return block(DXGI_FORMAT_BC1_UNORM_SRGB, 8);
+        case 0x8c4c: return block(DXGI_FORMAT_BC1_UNORM_SRGB, 8, DirectX::TEX_ALPHA_MODE_OPAQUE);
+        case 0x8c4d: return block(DXGI_FORMAT_BC1_UNORM_SRGB, 8);
         case 0x8c4e: return block(DXGI_FORMAT_BC2_UNORM_SRGB, 16);
         case 0x8c4f: return block(DXGI_FORMAT_BC3_UNORM_SRGB, 16);
         case 0x8dbb: return block(DXGI_FORMAT_BC4_UNORM, 8);
@@ -110,7 +120,7 @@ void word(std::vector<uint8_t>& data, uint32_t value) {
     for (int i = 0; i < 4; ++i) data.push_back(uint8_t(value >> (i * 8)));
 }
 
-std::vector<uint8_t> ddsHeader(uint32_t width, uint32_t height, uint32_t dxgi, uint32_t arrays, bool cube) {
+std::vector<uint8_t> ddsHeader(uint32_t width, uint32_t height, const Pixels& pixels, uint32_t arrays, bool cube) {
     std::vector<uint8_t> data;
     word(data, 0x20534444); word(data, 124); word(data, 0x1007);
     word(data, height); word(data, width); word(data, 0); word(data, 0); word(data, 1);
@@ -119,7 +129,7 @@ std::vector<uint8_t> ddsHeader(uint32_t width, uint32_t height, uint32_t dxgi, u
     for (int i = 0; i < 5; ++i) word(data, 0);
     word(data, cube || arrays > 1 ? 0x1008 : 0x1000); word(data, cube ? 0xfe00 : 0);
     word(data, 0); word(data, 0); word(data, 0);
-    word(data, dxgi); word(data, 3); word(data, cube ? 4 : 0); word(data, arrays); word(data, 0);
+    word(data, pixels.dxgi); word(data, 3); word(data, cube ? 4 : 0); word(data, arrays); word(data, pixels.alphaMode);
     return data;
 }
 
@@ -173,9 +183,9 @@ std::vector<uint8_t> ktx(std::span<const uint8_t> data) {
             require(value.find("S=l") == std::string_view::npos); // 横向镜像不静默忽略。
         }
     }
-    auto out = ddsHeader(width, height, pixels.dxgi, 1, faces == 6);
-    for (uint32_t level = 0; level < std::max(1u, levels); ++level) {
-        uint32_t w = std::max(1u, width >> level), h = std::max(1u, height >> level);
+    auto out = ddsHeader(width, height, pixels, 1, faces == 6);
+    for (uint32_t level = 0; level < (std::max)(1u, levels); ++level) {
+        uint32_t w = (std::max)(1u, width >> level), h = (std::max)(1u, height >> level);
         size_t row = pixels.block ? size_t((w + 3) / 4) * pixels.block : size_t(w) * pixels.bytes;
         size_t stride = pixels.block ? row : (row + 3) & ~size_t(3);
         size_t bytes = stride * (pixels.block ? (h + 3) / 4 : h);
@@ -211,9 +221,9 @@ std::vector<uint8_t> vtf(std::span<const uint8_t> data) {
     else if (lowWidth && lowHeight) offset += vtfPixels(lowFormat).size(lowWidth, lowHeight);
     // VTF mip 从小到大存储，每级含所有帧/面；DDS 输出保留完整分辨率的帧和立方体面。
     for (uint32_t level = 1; level < levels; ++level)
-        offset += uint64_t(pixels.size(std::max(1u, width >> level), std::max(1u, height >> level))) * frames * faces;
+        offset += uint64_t(pixels.size((std::max)(1u, width >> level), (std::max)(1u, height >> level))) * frames * faces;
     r.seek(offset);
-    auto out = ddsHeader(width, height, pixels.dxgi, frames, cube);
+    auto out = ddsHeader(width, height, pixels, frames, cube);
     size_t bytes = pixels.size(width, height), row = pixels.block ? size_t((width + 3) / 4) * pixels.block : size_t(width) * pixels.bytes;
     for (uint32_t frame = 0; frame < frames; ++frame) for (uint32_t face = 0; face < faces; ++face) {
         auto surface = r.take(bytes);

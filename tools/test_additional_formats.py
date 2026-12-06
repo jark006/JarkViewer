@@ -197,8 +197,8 @@ def vtf(pixels, pixel_format=0, payload=None):
     return bytes(header) + (pixels.tobytes() if payload is None else payload)
 
 
-def compressed_ktx(internal, block):
-    return b"\xabKTX 11\xbb\r\n\x1a\n" + struct.pack("<13I", 0x04030201, 0, 1, 0, internal, 0x1908,
+def compressed_ktx(internal, block, base=0x1908):
+    return b"\xabKTX 11\xbb\r\n\x1a\n" + struct.pack("<13I", 0x04030201, 0, 1, 0, internal, base,
         4, 4, 0, 0, 1, 1, 0) + struct.pack("<I", len(block)) + block
 
 
@@ -348,6 +348,14 @@ def main():
     struct.pack_into("<I", srgb, 28, 0x8c43)
     cases["srgb.ktx"] = (bytes(srgb), midgray)
     cases["srgb-bc1.ktx"] = (compressed_ktx(0x8c4d, struct.pack("<HHI", 0x8410, 0, 0)), np.full((4, 4, 4), [132, 130, 132, 255], np.uint8))
+    # 三色块每行取索引 0,3,3,0。索引 3 在 RGB 中是不透明黑，在 RGBA 中是透明黑。
+    bc1_block = struct.pack("<HHI", 0x8410, 0xffff, 0x3c3c3c3c)
+    bc1_formats = (("bc1-rgb.ktx", 0x83f0, 0x1907), ("bc1-srgb.ktx", 0x8c4c, 0x1907),
+                   ("bc1-rgba.ktx", 0x83f1, 0x1908), ("bc1-srgba.ktx", 0x8c4d, 0x1908))
+    for name, internal, base in bc1_formats:
+        expected = np.full((4, 4, 4), [132, 130, 132, 255], np.uint8)
+        expected[:, 1:3] = [0, 0, 0, 255 if base == 0x1907 else 0]
+        cases[name] = (compressed_ktx(internal, bc1_block, base), expected)
     red = np.full((11, 17, 4), [255, 0, 0, 255], np.uint8)
     cases["rgb565.vtf"] = (vtf(red, 4, b"\x1f\0" * (17 * 11)), red)
     cases["bgr565.vtf"] = (vtf(red, 17, b"\0\xf8" * (17 * 11)), red)
@@ -547,6 +555,21 @@ def main():
         spec = importlib.util.spec_from_file_location("gui_helpers", REPO / "tools/test_gpu_rendering.py")
         gui = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(gui)
+        for name, _, _ in bc1_formats:
+            with gui.Session(exe, root / name, root, "gui-" + name.replace(".", "-"), one_to_one=True) as session:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and " 4x4 (" not in gui.title(session.hwnd):
+                    session.require_foreground()
+                    time.sleep(.05)
+                assert " 4x4 (" in gui.title(session.hwnd), gui.title(session.hwnd)
+                screenshot = np.asarray(session.shot("bc1-alpha"))
+                cy, cx = np.array(screenshot.shape[:2]) // 2
+                center = screenshot[cy, cx, :3].tolist()
+                if cases[name][1][2, 2, 3] == 255:
+                    assert center == [0, 0, 0], (name, center)
+                else:
+                    assert center in ([40, 40, 40], [60, 60, 60]), (name, center)
+                gui_results.append({"name": name, "title": gui.title(session.hwnd), "center_rgb": center})
         for name in ("drawing.kra", "drawing.ora", "tiled.xcf", "rgba.aseprite", "rgba.ktx", "rgba.vtf", "drawing.svgz", "drawing.emf", "drawing.wmf"):
             expected = cases[name][1]
             with gui.Session(exe, root / name, root, "gui-" + name.replace(".", "-"), one_to_one=True) as session:

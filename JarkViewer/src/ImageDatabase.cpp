@@ -921,8 +921,14 @@ ImageAsset ImageDatabase::loadDDS(wstring_view path, std::span<const uint8_t> bu
     bool needChannelSwap = false;
 
     if (IsCompressed(metadata.format)) {
+        // BC1 解压默认保留单比特 alpha。对显式不透明的 BC1，BGRX 保留黑色并补齐不透明度。
+        DXGI_FORMAT decompressedFormat = DXGI_FORMAT_UNKNOWN;
+        if (metadata.GetAlphaMode() == TEX_ALPHA_MODE_OPAQUE &&
+            (metadata.format == DXGI_FORMAT_BC1_UNORM || metadata.format == DXGI_FORMAT_BC1_UNORM_SRGB)) {
+            decompressedFormat = IsSRGB(metadata.format) ? DXGI_FORMAT_B8G8R8X8_UNORM_SRGB : DXGI_FORMAT_B8G8R8X8_UNORM;
+        }
         hr = Decompress(scratchImage.GetImages(), scratchImage.GetImageCount(), metadata,
-                        DXGI_FORMAT_UNKNOWN, workspace);
+                        decompressedFormat, workspace);
         if (FAILED(hr)) {
             JARK_LOG("DDS Decompress(all) failed: {:08X}", static_cast<unsigned>(hr));
             return makeError();

@@ -251,7 +251,7 @@ PSD / PSB 优先读取兼容性合成图，支持 8/16 位 RGB、灰度与 CMYK�
 - **Krita / OpenRaster**：读取 `.kra` / `.ora` 内的完整合成图；缺少合成图时提示解码失败，不用低分辨率缩略图代替原图。
 - **GIMP XCF**：支持常见 RGB、灰度、索引色，Raw / RLE / zlib 压缩，以及稳定版本的整数与浮点高位深图像；保留图层隐藏、偏移、不透明度、蒙版、组和常用 RGB 混合模式。支持 XCF v0–3、v7–13；开发版的不确定像素端序、LCh 混合和非破坏滤镜等尚未支持的效果会明确失败。带不透明度或蒙版的穿透组暂不支持。
 - **Aseprite**：支持 `.aseprite` / `.ase` 的 RGB、灰度、索引色、完整动画与帧时长、关联 cel、调色板变化、组、19 种混合模式和内嵌 tilemap。缺失的外部 tileset、带缩放或小数坐标的 cel 暂不支持。
-- **KTX / VTF**：支持 KTX 1 的常用未压缩像素和 BC1–BC7，以及 VTF 7.0–7.5 的常用像素格式与 DXT 压缩；显示最高分辨率，立方体纹理显示展开图，VTF 多帧按纹理数组展示。KTX2、ETC / ASTC、体纹理和 KTX 数组暂不支持。HDR 纹理沿用 DDS 的 SDR 显示转换。
+- **KTX / VTF**：支持 KTX 1 的常用未压缩像素和 BC1–BC7，以及 VTF 7.0–7.5 的常用像素格式与 DXT 压缩。KTX 1 的 RGB BC1 保持不透明，RGBA BC1 保留单比特透明度，包含两者的 sRGB 变体。显示最高分辨率，立方体纹理显示展开图，VTF 多帧按纹理数组展示。KTX2、ETC / ASTC、体纹理和 KTX 数组暂不支持。HDR 纹理沿用 DDS 的 SDR 显示转换。
 - **WMF / EMF**：使用 Windows 原生 GDI 与系统字体，在白底上绘制，并随缩放重新光栅化；支持压缩的 `.emz` / `.wmz`，暂不支持 EMF+ 记录。SVGZ 复用完整 SVG 渲染链路。
 - **扩展名补齐**：`.wdp` / `.hdp` 使用 JPEG XR 解码，`.hif` 使用 HEIF 解码。
 
