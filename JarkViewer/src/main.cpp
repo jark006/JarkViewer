@@ -1387,7 +1387,7 @@ public:
         case ContextMenu::chooseTargetDir: {
             const std::wstring chosen = jarkUtils::SelectFolder(m_hWnd);
             if (!chosen.empty())
-                wcscpy_s(GlobalVar::settingParameter.copyTargetDir, chosen.c_str());
+                GlobalVar::settingParameter.copyTargetDir = chosen;
         }break;
 
         case ContextMenu::openWithEditor: {
@@ -1397,7 +1397,7 @@ public:
         case ContextMenu::chooseEditor: {
             const std::wstring chosen = jarkUtils::SelectFile(m_hWnd);
             if (!chosen.empty())
-                wcscpy_s(GlobalVar::settingParameter.externalEditor, chosen.c_str());
+                GlobalVar::settingParameter.externalEditor = chosen;
         }break;
 
         case ContextMenu::deleteImage: {
@@ -2433,11 +2433,11 @@ public:
             imgFileList[curFileIdx] == m_wndCaption)
             return;
 
-        if (GlobalVar::settingParameter.copyTargetDir[0] == 0) {
+        if (GlobalVar::settingParameter.copyTargetDir.empty()) {
             const std::wstring chosen = jarkUtils::SelectFolder(m_hWnd);
             if (chosen.empty())
                 return;
-            wcscpy_s(GlobalVar::settingParameter.copyTargetDir, chosen.c_str());
+            GlobalVar::settingParameter.copyTargetDir = chosen;
         }
 
         const std::wstring target = GlobalVar::settingParameter.copyTargetDir;
@@ -2517,11 +2517,11 @@ public:
             imgFileList[curFileIdx] == m_wndCaption)
             return;
 
-        if (GlobalVar::settingParameter.externalEditor[0] == 0) {
+        if (GlobalVar::settingParameter.externalEditor.empty()) {
             const std::wstring chosen = jarkUtils::SelectFile(m_hWnd);
             if (chosen.empty())
                 return;
-            wcscpy_s(GlobalVar::settingParameter.externalEditor, chosen.c_str());
+            GlobalVar::settingParameter.externalEditor = chosen;
         }
 
         const std::wstring editor = GlobalVar::settingParameter.externalEditor;

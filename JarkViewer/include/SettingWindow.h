@@ -312,9 +312,7 @@ private:
     }
 
     void restoreDefaultExtensions() {
-        memcpy(GlobalVar::settingParameter.extCheckedListStr,
-            SettingParameter::defaultExtList.data(),
-            SettingParameter::defaultExtList.length() + 1);
+        GlobalVar::settingParameter.extCheckedListStr = SettingParameter::defaultExtList;
 
         checkedExt_.clear();
         for (const auto& ext : jarkUtils::splitString(GlobalVar::settingParameter.extCheckedListStr, ",")) {
@@ -359,10 +357,7 @@ private:
         if (!checkedList.empty() && checkedList.back() == ',')
             checkedList.pop_back();
 
-        if (checkedList.empty())
-            memset(GlobalVar::settingParameter.extCheckedListStr, 0, 4);
-        else
-            memcpy(GlobalVar::settingParameter.extCheckedListStr, checkedList.data(), checkedList.length() + 1);
+        GlobalVar::settingParameter.extCheckedListStr = std::move(checkedList);
     }
 
     // —— 帮助 ——

@@ -474,6 +474,9 @@
     <ClCompile Include="src\Localization.cpp">
       <Filter>Core</Filter>
     </ClCompile>
+    <ClCompile Include="src\SettingsStore.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
     <ClCompile Include="src\stringRes.cpp">
       <Filter>Core</Filter>
     </ClCompile>
@@ -636,6 +639,9 @@
       <Filter>Core</Filter>
     </ClInclude>
     <ClInclude Include="include\MappedFileReader.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\SettingsStore.h">
       <Filter>Core</Filter>
     </ClInclude>
     <ClInclude Include="include\stringRes.h">

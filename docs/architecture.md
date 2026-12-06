@@ -29,7 +29,8 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 | 职责 | 入口文件或符号 |
 | --- | --- |
 | 看图状态、目录列表、切图、操作队列 | `main.cpp` / `JarkViewerApp` |
-| Win32 消息、D3D 设备、窗口几何、设置读写 | `D3D11App.{h,cpp}` |
+| Win32 消息、D3D 设备、窗口几何 | `D3D11App.{h,cpp}` |
+| 设置持久化、2.0 配置导入 | `SettingsStore.{h,cpp}` |
 | ImGui、DPI、主题、IME、纹理池 | `UiHost.{h,cpp}` |
 | 格式嗅探、解码、EXIF、缓存 | `FormatSniffer`、`ImageDatabase`、`ImageAssetCache.h` |
 | 画布、重采样、SVG、ICC | `GpuCanvasRenderer`、`CanvasRenderer`、`ImageResampler`、`VectorImage`、`SVGPreprocessor`、`ColorManager` |
@@ -54,10 +55,10 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 
 ## 持久设置
 
-`SettingParameter` 按固定 4096 字节整体持久化。保留成员偏移和旧字段占位，新增设置复用明确预留空间并验证旧设置兼容；不要随意重排、删除或扩张布局。
+`SettingParameter` 是运行时模型。`SettingsStore` 使用已内置的 TinyXML2 在程序同目录读写 `JarkViewer.db`，内容为 UTF-8 XML。当前根元素为 `<JarkViewerSettings version="1">`，窗口几何保存在 `window`，其余选项是具名元素的 `value` 属性。新增字段登记到 `visitPreferences()` 并提供默认值。当前版本读取缺失字段时使用默认值，保存时保留未知节点。
 
-`showNavigator`、`enableZoomSmoothing`、`allowVideoHardwareDecode` 原位改为正向开关（1=显示/启用），首次启动默认 true；旧配置中的这三项直接按新含义读取，接受选择反转，不做语义迁移。
+按内容识别正式 2.0 的配置（4096 字节、`JarkViewerSetting` 文件头）和当前 XML。导入时把 `hideNavigator`、`disableZoomSmoothing`、`disableVideoHardwareDecode` 转成对应正向值。首次正常退出时用 XML 原子替换同一个 `JarkViewer.db`。保存失败保留原文件，下次可重试。较早的 AppData 配置不参与导入。损坏或版本未知的文件原样保留，当前进程使用默认设置。
 
-`loadSettings()` 整体赋值，命令行/环境变量临时覆盖要在读盘后应用。`--lang` 经 `pendingLanguageOverride` 传递，保存时恢复原语言，临时覆盖不落盘。
+`loadSettings()` 整体赋值，命令行/环境变量临时覆盖要在读盘后应用。`--lang` 经 `pendingLanguageOverride` 传递，保存时用原语言写入，临时覆盖不落盘。
 
 查看器与播放器共用 `rect` / `showCmd` / `monitorDevice`，窗口几何互相继承。全屏退出保存进入全屏前的 `WINDOWPLACEMENT`，包含最大化状态；不能保存无边框满屏矩形，也不能简单跳过保存而丢掉进全屏前的调整。

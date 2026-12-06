@@ -51,6 +51,8 @@ Alternative downloads: [SourceForge mirror](https://sourceforge.net/projects/jar
 
 The main executable runs on its own. To use JarkViewer's File Explorer thumbnail extension, place `JarkThumbnailProvider.dll` in the same folder. See [File management and format association](#-file-management-and-format-association) for registration.
 
+Settings are stored as XML in `JarkViewer.db` beside the executable. Existing settings carry over automatically when upgrading from 2.0.
+
 ### 📦 Winget
 
 ```powershell
@@ -127,8 +129,6 @@ The Help page in Settings (`F3`) also provides a shortcut reference.
 - **Scaling quality**: images, animations and video always use antialiasing below 100%, and preserve pixel alignment at 100%. Above 100%, **Settings → General → Smooth enlarged images** selects smooth filtering or nearest-neighbour sampling. Transparent images keep their checkerboard background, with filtering that reduces color fringes at transparent edges.
 - **Languages and themes**: Simplified Chinese / Traditional Chinese / English / Japanese / Korean / Russian, following the system or selected manually, with light and dark themes.
 - **Context menu**: copy EXIF / file path / image data, open the file location, and access file management, video export, printing, editing and other common actions.
-
-Upgrade note: the navigator, smooth enlargement and hardware video decoding remain enabled by default. When using a settings file from an older version, the three saved switch states will be reversed; review them in **Settings → General**.
 
 ## 🎬 Player (video / audio)
 

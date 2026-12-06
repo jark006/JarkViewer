@@ -24,6 +24,7 @@ from PIL import Image, ImageDraw
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gui_modal import InputState, capture_client, close_modal_window, require_foreground, wait_modal_window
+from settings_fixture import SETTINGS_NAME, read_settings, write_settings
 
 
 def main():
@@ -39,20 +40,10 @@ def main():
     ImageDraw.Draw(image).rectangle((1180, 880, 1219, 919), fill=(255, 0, 0))
     image.save(source)
     source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-    settings_file = root / "JarkViewer.db"
-    settings = bytearray(4096)
-    settings[:17] = b"JarkViewerSetting"
-    struct.pack_into("<4iI", settings, 32, 0, 0, 1000, 800, 1)
-    struct.pack_into("<III", settings, 52, 100, 100, 1)
-    settings[67] = 0  # showNavigator：关闭鸟瞰，避免红色缩略图参与像素定位。
-    settings[70:72] = bytes([1, 1])
-    struct.pack_into("<IIII", settings, 72, 0, 0, 5, 2)
-    settings[1210] = 0  # enableZoomSmoothing：避免静止重采样影响红色标记的位置测量。
-    settings[1211] = 1  # 维持默认允许视频硬解。
-    # 只改原 reserve 第一个 uint32，其余保留字节和关联清单必须原样往返。
-    settings[1216:3296] = bytes((index * 13 + 7) % 256 for index in range(2080))
-    settings[3296:3304] = b"png,jpg\0"
-    settings_file.write_bytes(settings)
+    settings_file = root / SETTINGS_NAME
+    write_settings(settings_file, rect=(0, 0, 1000, 800), showNavigator=False,
+                   isAllowRotateAnimation=False, isAllowZoomAnimation=False, UI_Mode=2,
+                   enableZoomSmoothing=False, extCheckedListStr="png,jpg", futurePreference="retained")
     print(f"Artifacts: {root}", flush=True)
     results = []
 
@@ -232,17 +223,18 @@ def main():
         check(np.max(np.abs(marker(hwnd, f"{label}-mouse-restored") - origin)) <= 1, "拖回原位置")
 
     def verify_settings(value):
-        saved = settings_file.read_bytes()
-        check(len(saved) == 4096 and struct.unpack_from("<I", saved, 1212)[0] == value,
-              "选项按原设置布局持久化", expected=value)
-        check(saved[1216:3296] == settings[1216:3296] and saved[3296:] == settings[3296:],
-              "保留区域与关联清单字节未改变")
+        saved = read_settings(settings_file)
+        check(saved.find("reverseWasdPan").get("value") == str(value),
+              "平移反向选项已持久化", expected=value)
+        check(saved.find("futurePreference").get("value") == "retained" and
+              saved.find("extCheckedListStr").get("value") == "png,jpg",
+              "未知设置与关联清单保持原值")
 
     for phase in ("initial", "restart", "invalid"):
         if phase == "invalid":
-            saved = bytearray(settings_file.read_bytes())
-            struct.pack_into("<I", saved, 1212, 99)
-            settings_file.write_bytes(saved)
+            saved = read_settings(settings_file)
+            saved.find("reverseWasdPan").set("value", "99")
+            saved.write(settings_file, encoding="utf-8")
         process = subprocess.Popen([exe, "--lang", "0", source], cwd=root,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         input_state.track(process.pid)

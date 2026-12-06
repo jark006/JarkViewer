@@ -41,17 +41,14 @@ vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和
 
 ## 设置与多语言
 
-设置布局与覆盖顺序见 [持久设置](architecture.md#持久设置)。持久字段的布局与语义包括：
+设置格式、2.0 导入和覆盖顺序见 [持久设置](architecture.md#持久设置)。
 
-| 字段 | 布局与语义 |
+| 字段 | 语义 |
 | --- | --- |
-| `legacyRightClickAction` | 旧右键动作字段保留占位；右键当前只打开菜单 |
-| `showNavigator` | 偏移 67，原 `reserve2` 原位复用；1 表示显示，首次启动默认开启 |
-| `enableZoomSmoothing` | 偏移 1210，复用原对齐填充；1 表示放大时平滑，首次启动默认开启 |
-| `allowVideoHardwareDecode` | 偏移 1211，复用原对齐填充；1 表示允许优先硬解，失败仍回退软解，首次启动默认开启 |
-| `reverseWasdPan` | 使用原 reserve 的首个 uint32（偏移 1212），reserve 后移至 1216；关联清单仍在 3296，总长 4096。读到大于 1 的值回落为 0 |
-
-鸟瞰、放大平滑和视频硬解按正向值直接绑定勾选框，不再使用临时取反变量。旧设置文件的这三个字节按新语义读取，原选择会反转，不做版本迁移；结构大小和字段偏移保持不变。
+| `showNavigator` | 显示鸟瞰图，默认开启 |
+| `enableZoomSmoothing` | 超过 100% 时使用平滑插值，默认开启 |
+| `allowVideoHardwareDecode` | 允许优先硬解，失败仍回退软解，默认开启 |
+| `reverseWasdPan` | 1 表示反转键盘平移，默认 0；越界值回落为 0 |
 
 WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋转后尺寸夹取的规则保留。回归 `test_wasd_pan.py`。
 

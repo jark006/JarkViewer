@@ -2,7 +2,7 @@
 
 python -I tools/test_theme_controls.py --exe x64/Release/JarkViewer.exe
 依赖 Pillow/numpy 和 PowerShell 7；串行驱动测试窗口，所有设置与截图位于独立 TEMP 目录。
-通过白色连通区域定位空复选框/单选框；设置行布局或 4096 字节设置结构变化时需同步。
+通过白色连通区域定位空复选框/单选框；设置行布局变化时需同步。
 """
 
 import argparse
@@ -10,12 +10,16 @@ import ctypes as ct
 import json
 from pathlib import Path
 import shutil
-import struct
 import subprocess
+import sys
 import tempfile
 
 import numpy as np
 from PIL import Image
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from settings_fixture import SETTINGS_NAME, write_settings
 
 
 def empty_controls(image, scale):
@@ -90,14 +94,7 @@ def main():
         # RECT 是物理像素，随 DPI 放大窗口，确保底部语言行也在可见区域内。
         window_width, window_height = round(1000 * scale), round(800 * scale)
         child_width = round(680 * scale) + 2 * frame
-        settings = bytearray(4096)
-        settings[:17] = b"JarkViewerSetting"
-        struct.pack_into("<4iI", settings, 32, 0, 0, window_width, window_height, 1)
-        struct.pack_into("<III", settings, 52, 100, 100, 1)
-        settings[67:72] = bytes([1, 1, 1, 1, 1])
-        settings[1210:1212] = bytes([1, 1])  # 平滑与视频硬解的正向默认值。
-        struct.pack_into("<IIII", settings, 72, 0, 0, 5, mode)
-        (root / "JarkViewer.db").write_bytes(settings)
+        write_settings(root / SETTINGS_NAME, rect=(0, 0, window_width, window_height), UI_Mode=mode)
         command = ["pwsh", "-NoProfile", "-File", str(capture_script), "-Exe", str(exe),
                    "-Argument", "--lang 0", "-Keys", "{F1}", "-Out", str(root / f"{name}.png"),
                    "-Window", "child", "-Screen", "-WaitMs", "800", "-AfterKeysMs", "400", "-LogicWidth", str(child_width)]

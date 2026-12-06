@@ -124,165 +124,46 @@ inline constexpr ThemeColor lightTheme{
     0xFFCDD7E8, 0xFFCDD7E8, 0xFF4CC2FF, 0xFFDDDDDD, 0xFFFFFFFF, 0xFF3C26BA,
 };
 
-// 不要随意更改此结构体的成员顺序或大小，否则会导致设置文件无法兼容
-// 设置文件大小固定为4096字节
-// 显示/启用开关按正向值读写；旧版取反的三个字节按新含义读取，不做迁移。
+// 运行时设置。持久化字段在 SettingsStore.cpp 按名称读写。
 struct SettingParameter {
-    // 常见格式
-    static inline std::string_view defaultExtList{ 
-        "apng,avif,bmp,gif,heic,heif,ico,jfif,jp2,jpe,jpeg,jpg,jxl,jxr,livp,pbm,pfm,pgm,png,pnm,ppm,qoi,svg,tga,tif,tiff,webp,wp2" };
+    static constexpr std::string_view defaultExtList{
+        "apng,avif,bmp,gif,heic,heif,ico,jfif,jp2,jpe,jpeg,jpg,jxl,jxr,livp,pbm,pfm,pgm,pnm,ppm,qoi,svg,tga,tif,tiff,webp,wp2" };
 
-    uint8_t header[32];
-    RECT rect{};                           // 窗口大小位置
-    uint32_t showCmd = SW_MAXIMIZE;        // 窗口模式
+    RECT rect{};
+    uint32_t showCmd = SW_MAXIMIZE;
+    std::wstring monitorDevice;            // 最后使用的显示器设备名，空表示未记录
 
-    uint32_t printerBrightness = 100;      // 亮度调整 (0 ~ 200)
-    uint32_t printerContrast = 100;        // 对比度调整 (0 ~ 200)
-    uint32_t printercolorMode = 1;         // 颜色打印模式 0=彩色, 1=灰度, 2=黑白文档, 3=黑白抖动
-    bool printerInvertColors = false;      // 是否反相
-    bool printerBalancedBrightness = false;// 是否均衡亮度 文档优化
+    uint32_t printerBrightness = 100;      // 0 ~ 200
+    uint32_t printerContrast = 100;        // 0 ~ 200
+    uint32_t printercolorMode = 1;         // 0: 彩色，1: 灰度，2: 黑白文档，3: 黑白抖动
+    bool printerInvertColors = false;
+    bool printerBalancedBrightness = false;
 
-    bool isOneToOnePreferred = false;      // 打开图片时优先1:1
-    bool showNavigator = true;             // 显示鸟瞰图；原 reserve2 原位复用
-
+    bool isOneToOnePreferred = false;
+    bool showNavigator = true;
     bool isAllowRotateAnimation = true;
     bool isAllowZoomAnimation = true;
-    bool enableColorManagement = true;      // ICC色彩管理
-    bool isNoteBeforeDelete = true;         // 删除前提示
-    uint32_t switchImageAnimationMode = 0;  // 0: 无动画  1:上下滑动  2:左右滑动
+    bool enableColorManagement = true;
+    bool isNoteBeforeDelete = true;
+    uint32_t switchImageAnimationMode = 0;  // 0: 无动画，1: 上下，2: 左右
 
-    uint32_t pptOrder = 0;                  // 幻灯片模式  0: 顺序  1:逆序  2:随机
-    uint32_t pptTimeout = 5;                // 幻灯片模式  切换间隔 1 ~ 300 秒
+    uint32_t pptOrder = 0;                  // 0: 顺序，1: 逆序，2: 随机
+    uint32_t pptTimeout = 5;                // 1 ~ 300 秒
+    uint32_t UI_Mode = 0;                   // 0: 跟随系统，1: 浅色，2: 深色
+    uint32_t UI_LANG = static_cast<uint32_t>(jark::languageToSetting(jark::languageFromSystem()));
 
-    uint32_t UI_Mode = 0;                   // 界面主题 0:跟随系统  1:浅色  2:深色
-    uint32_t UI_LANG = 0;                   // 界面语言：0:简体中文 1:繁體中文 2:English 3:日本語 4:한국어 5:Русский（见 Localization.h）
+    bool livePhotoAutoPlaySound = false;    // 仅影响实况自动播放
+    std::wstring copyTargetDir;
+    std::wstring externalEditor;
+    std::string extCheckedListStr{ defaultExtList };
 
-    uint32_t legacyRightClickAction = 0;    // 已废弃：旧"右键点击行为"（0 菜单 / 1 退出程序）。
-                                            // 右键现在固定打开菜单；字段原位保留——删它会改变
-                                            // 结构体布局，旧设置文件会被整体错读
-
-    // 最后使用的显示器设备名（MONITORINFOEXW::szDevice，如 \\.\DISPLAY2），空=未知、按主显示器。
-    // 从 reserve 里原位划出 64 字节，结构体总布局不变（见下方 offsetof 断言）；
-    // 旧设置此段为零，走"没有记录"的回退路径。
-    wchar_t monitorDevice[CCHDEVICENAME] = {};
-
-    // 实况照片自动播放时是否出声（默认静音，对齐系统照片应用的习惯；
-    // 鼠标悬停「实况」角标、按空格都是主动操作，会直接播放并出声，不受此项影响）
-    bool livePhotoAutoPlaySound = false;
-
-    wchar_t copyTargetDir[260] = {};        // 复制/移动图片的目标文件夹（空=未设置，首次使用时选择）
-    wchar_t externalEditor[260] = {};       // 外部编辑器程序路径（空=未设置，首次使用时选择）
-
-    uint32_t sortMode = 0;                  // 文件列表排序 0:名称(自然序) 1:修改时间(新→旧) 2:文件大小(大→小)
-    bool stopAtListEnd = false;             // 浏览到最后/第一张时停住，不首尾循环（幻灯片同理）
-    bool blackFullscreenBackground = false; // 全屏时画布用纯黑背景（默认为当前主题背景色）
-    // 超过 100% 放大时使用平滑插值；缩小始终抗锯齿，100% 保持像素对齐。
-    // 占原对齐填充字节，保持已有字段偏移；正向存储，首次启动默认开启。
-    bool enableZoomSmoothing = true;
-    // 允许优先尝试视频硬件解码（D3D11VA），不可用或失败时仍回退软解。
-    // 取消勾选可强制软解以绕开驱动花屏；同样占原对齐填充字节。
-    bool allowVideoHardwareDecode = true;
-
-    // 从原 reserve 首项划出，旧设置为 0 时维持既有键盘平移方向；不影响播放器或鼠标拖动。
+    uint32_t sortMode = 0;                  // 0: 自然序，1: 修改时间，2: 文件大小
+    bool stopAtListEnd = false;
+    bool blackFullscreenBackground = false;
+    bool enableZoomSmoothing = true;        // 仅控制超过 100% 的放大插值
+    bool allowVideoHardwareDecode = true;   // D3D11VA 不可用时回退软解
     uint32_t reverseWasdPan = 0;
-
-    uint32_t reserve[520]; // 原 800，依次划给 monitorDevice(64) + livePhotoAutoPlaySound(4) + 两个路径(2×520) + 排序与浏览开关(8) + WASD 反向(4)
-
-    char extCheckedListStr[800];
-
-    SettingParameter() {
-        memcpy(extCheckedListStr, defaultExtList.data(), defaultExtList.length() + 1);
-        UI_LANG = static_cast<uint32_t>(jark::languageToSetting(jark::languageFromSystem()));
-    }
-
-    SettingParameter(const SettingParameter& other) {
-        memcpy(extCheckedListStr, defaultExtList.data(), defaultExtList.length() + 1);
-        UI_LANG = static_cast<uint32_t>(jark::languageToSetting(jark::languageFromSystem()));
-
-        memcpy(this, &other, sizeof(SettingParameter));
-        ValidateParameters();
-    }
-
-    SettingParameter& operator=(const SettingParameter& other) {
-        if (this != &other) {
-            memcpy(this, &other, sizeof(SettingParameter));
-            ValidateParameters();
-        }
-        return *this;
-    }
-
-    // 检查参数
-    void ValidateParameters() {
-        // 窗口位置大小检查：坐标是虚拟屏幕系，允许副屏的负坐标，
-        // 但矩形要和某块显示器有交集，完全落在显示器之外（屏幕拔了/换布局）才重置
-        if (rect.right <= rect.left) {
-            rect.right = rect.left + 800; // 默认宽度
-        }
-        if (rect.bottom <= rect.top) {
-            rect.bottom = rect.top + 600; // 默认高度
-        }
-        if (!::MonitorFromRect(&rect, MONITOR_DEFAULTTONULL)) {
-            rect = {};
-        }
-
-        // 窗口模式检查 - 仅限 SW_MAXIMIZE SW_NORMAL
-        if (showCmd != SW_NORMAL && showCmd != SW_MAXIMIZE) {
-            showCmd = SW_MAXIMIZE;
-        }
-
-        // 亮度调整范围检查 (0 ~ 200)
-        if (printerBrightness > 200) printerBrightness = 100;
-
-        // 对比度调整范围检查 (0 ~ 200)
-        if (printerContrast > 200) printerContrast = 100;
-
-        // 颜色模式检查 - 0=彩色, 1=灰度, 2=黑白文档, 3=黑白抖动
-        if (printercolorMode > 3) printercolorMode = 1;
-
-        // 动画模式检查 (0~2)
-        if (switchImageAnimationMode > 2) switchImageAnimationMode = 0;
-
-        // 幻灯片模式检查 (0~2)
-        if (pptOrder > 2) pptOrder = 0;
-
-        // 幻灯片切换间隔检查 (1~300秒)
-        if (pptTimeout < 1) pptTimeout = 2;
-        else if (pptTimeout > 300) pptTimeout = 5;
-
-        // 界面主题检查 (0~2)
-        if (UI_Mode > 2) UI_Mode = 0; // 超出范围则设为跟随系统
-
-        // 语言检查：索引范围为 0 ~ jark::kLanguageCount-1
-        if (UI_LANG >= jark::kLanguageCount)
-            UI_LANG = static_cast<uint32_t>(jark::kSimplifiedChineseIndex);
-
-        // 右键点击行为检查 (0~1)
-        if (legacyRightClickAction > 1) legacyRightClickAction = 0;
-
-        // 文件列表排序检查 (0~2)
-        if (sortMode > 2) sortMode = 0;
-        if (reverseWasdPan > 1) reverseWasdPan = 0;
-
-        // 确保扩展名列表字符串以空字符结尾
-        extCheckedListStr[sizeof(extCheckedListStr) - 1] = 0;
-    }
 };
-
-static_assert(sizeof(SettingParameter) == 4096, "sizeof(SettingParameter) != 4096");
-static_assert(offsetof(SettingParameter, showNavigator) == 67);
-static_assert(offsetof(SettingParameter, legacyRightClickAction) == 92);
-static_assert(offsetof(SettingParameter, monitorDevice) == 96);
-static_assert(offsetof(SettingParameter, livePhotoAutoPlaySound) == 160);
-static_assert(offsetof(SettingParameter, copyTargetDir) == 162);   // bool 后按 wchar_t 的对齐(2)排
-static_assert(offsetof(SettingParameter, externalEditor) == 682);
-static_assert(offsetof(SettingParameter, sortMode) == 1204);
-static_assert(offsetof(SettingParameter, stopAtListEnd) == 1208);
-static_assert(offsetof(SettingParameter, blackFullscreenBackground) == 1209);
-static_assert(offsetof(SettingParameter, enableZoomSmoothing) == 1210); // 占原对齐填充
-static_assert(offsetof(SettingParameter, allowVideoHardwareDecode) == 1211); // 同上，也是对齐填充
-static_assert(offsetof(SettingParameter, reverseWasdPan) == 1212);
-static_assert(offsetof(SettingParameter, reserve) == 1216);
-static_assert(offsetof(SettingParameter, extCheckedListStr) == 3296);
 
 struct rcFileInfo {
     uint8_t* ptr = nullptr;
@@ -551,7 +432,6 @@ struct GlobalVar {
     static inline ThemeColor currentTheme = deepTheme;
 
     static inline wstring settingPath;
-    static inline string_view settingHeader{ "JarkViewerSetting" };
     static inline SettingParameter settingParameter;
 
     // 命令行 `--lang` 的临时语言覆盖。设置文件是在**窗口对象构造时**才读盘的，而读盘是整体

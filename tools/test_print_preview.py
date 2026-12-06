@@ -12,7 +12,6 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +23,7 @@ from PIL import Image
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gui_modal import InputState, capture_client, close_modal_window, require_foreground, wait_modal_window
+from settings_fixture import SETTINGS_NAME, read_settings
 
 
 def dither_reference(width, height, brightness=80, contrast=100, gray=128):
@@ -259,9 +259,8 @@ def main():
                 user.PostMessageW(owner, 0x10, 0, 0)
                 if process.wait(timeout=15) != 0:
                     raise RuntimeError("abnormal shutdown")
-                # 4096 字节设置：header[32] + RECT[16] + showCmd[4]，之后是两个 uint32。
-                settings = (folder / "JarkViewer.db").read_bytes()
-                if len(settings) != 4096 or struct.unpack_from("<II", settings, 52) != (81, 101):
+                settings = read_settings(folder / SETTINGS_NAME)
+                if (settings.find("printerBrightness").get("value"), settings.find("printerContrast").get("value")) != ("81", "101"):
                     raise RuntimeError("wheel values were not saved as brightness=81, contrast=101")
                 if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
                     raise RuntimeError("wheel adjustment modified source file")

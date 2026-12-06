@@ -23,7 +23,7 @@
 | GPU 画布、采样、硬解帧传递、刷新节拍 | `test_gpu_rendering.py`：实际窗口像素、透明棋盘、超宽图、4K60 播放/暂停 CPU；核对 GPU 帧命中及 `hw_readbacks=0` |
 | 窗口几何、全屏、交接 | `test_placement_memory.ps1` |
 | 导航浮层 | `--navigation-test`、`test_navigation.ps1` |
-| 设置开关的存储语义 | `test_navigation.ps1 -CheckSettings`、`--resample-test`、`test_gpu_rendering.py`；同步配置模板后跑 `test_wasd_pan.py`、`test_help_page.py`、`test_theme_controls.py` |
+| 设置持久化与迁移 | `test_settings_storage.py`、`test_language_override.ps1`、`test_placement_memory.ps1`、`test_navigation.ps1 -CheckSettings`；涉及开关再跑相应的 GPU、WASD、帮助页和主题回归 |
 | 边缘按钮、暂停动图控制条、悬停显隐 | `test_edge_hover.py`：GPU/WARP、大/小窗口、图标像素变化、移开隐藏、翻页点击及预览带 |
 | EXIF显隐、面板滚轮、静止图操作刷新 | `test_exif_refresh.py`：GPU/WARP、60/320Hz模拟、TAB/I/中键独立刷新及滚轮隔离 |
 | 显示刷新节拍、跨屏时序、高频输入 | `test_frame_pacer.py` 时序自检；`test_display_pacing.py` + PresentMon 实际拖动捕获 |
@@ -44,7 +44,7 @@
 - PowerShell 用 `pwsh`，Python 脚本用 `python -I`。Python 回归通常需要 Pillow / numpy，媒体语料生成需要命令行 ffmpeg / ffprobe；这与应用内的静态 FFmpeg 是两回事。
 - 生成语料、设置、缩略图缓存、导出、截图与报告使用独立 TEMP 目录。真实语料 `D:/Downloads/test` 只读；测试前后核对原文件哈希和修改时间。
 - 会触碰设置/缓存的 GUI 验证必须使用独立 exe 副本。部分专用脚本自行复制，通用 `capture_window.ps1` 和导航等脚本不会替你隔离，调用前确认。`test_navigation.ps1 -CheckSettings` 明确要求 TEMP 副本。
-- 手工生成的设置固定 4096 字节；`showNavigator`（67）、`enableZoomSmoothing`（1210）、`allowVideoHardwareDecode`（1211）按正向值写入，默认都为 1。隐藏鸟瞰或关闭平滑/硬解写 0，不能再按旧字段取反。
+- GUI 测试用 `settings_fixture.py` 将 XML 写入副本旁的 `JarkViewer.db`。鸟瞰、放大平滑与视频硬解使用正向布尔值。只有 2.0 迁移回归生成旧的二进制布局。
 - GUI 脚本串行执行，会操作鼠标键盘；运行时避免同时操作测试窗口。修改布局后同步坐标、DPI 换算与就绪条件。
 - 使用 `Session` 的窗口回归在移动鼠标前确认测试 HWND 已成为前台，无法取得前台或途中失焦立即停止；结束后恢复原前台与鼠标位置，尊重用户主动切换。不能只调用 `SetForegroundWindow` 而忽略结果；窗口尺寸使用实际客户区值，不能假定请求尺寸未被最小尺寸限制修改。
 - 成功截图不代表语义通过。优先像素、状态和文件字节断言；看图窗口须等标题出现原图尺寸再截图，不能把 256px 渐进预览算作原图。播放器标题只有文件名，须单独判断就绪。
@@ -135,6 +135,7 @@ python -I tools/test_psd_decode.py --real-corpus D:/Downloads/test/psd
 下列占位路径要替换；通用脚本的 `-Exe` 应指向事先放在 TEMP 的独立副本。
 
 ```powershell
+python -I tools/test_settings_storage.py --exe x64/Release/JarkViewer.exe
 pwsh tools/test_cache_budget.ps1 -Exe x64/Release/JarkViewer.exe -Image <中等图片> -Copies 12
 pwsh tools/test_navigation.ps1 -Exe <TEMP副本.exe> -Image <图片> -OutDirectory <截图目录> -CheckSettings
 pwsh tools/test_player_resize.ps1 -Exe <TEMP副本.exe> -Video <视频> -OutDirectory <截图目录>
@@ -161,6 +162,8 @@ python -I tools/test_live_resize.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_fullscreen_escape.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file <问题音频>
 ```
+
+`test_settings_storage.py` 在 TEMP 通过正常启动和退出验证 2.0 开关组合、同名原子替换、保存失败后的重试、窗口几何、Unicode 路径、关联、临时语言、无效字段回默认以及损坏或未知版本的保护。可追加 `--legacy-db <2.0生成的配置副本>` 核验正式版生成的设置。
 
 `test_native_modal_windows.py` 在硬件和 WARP 下用主窗口右下边缘按钮打开设置，等子窗口出现后在其外松手，再验证首个真实点击切换复选框。`test_print_preview.py --wheel-only` 可定向验证滑块滚轮。导航语料要有足够同目录图片（建议 20 张），缩略图带两侧可能留空，应点击当前图相邻的实际项目。文字回归必须同时断言输入变化和画布预览，不能只保存截图；Unicode `WM_CHAR` 只覆盖上屏结果，候选窗组字还需真实输入法检查。
 

@@ -5,6 +5,9 @@
 build
 x64
 
+# 本机便携配置
+JarkViewer.db
+
 # 解码自检报告与批量输出
 decode-probe.txt
 

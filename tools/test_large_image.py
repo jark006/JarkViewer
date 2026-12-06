@@ -8,7 +8,6 @@ import ctypes as C
 from ctypes import wintypes as W
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -21,6 +20,7 @@ import numpy as np
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_gpu_rendering import Session, title, user, MemoryInfo, psapi
+from settings_fixture import SETTINGS_NAME, read_settings
 
 
 def main():
@@ -48,12 +48,8 @@ def main():
     input_dir.mkdir(exist_ok=True)
     isolated_image = input_dir / image.name
     shutil.copy2(image, isolated_image)
-    # Session's exe isolation must also protect the legacy migration location.
-    (root / "appdata").mkdir(exist_ok=True)
     report = dict(image=str(image), input_sha256=digest, warp=args.warp,
                   smoothing_enabled=not args.no_smoothing, zooms=[])
-    original_appdata = os.environ.get("APPDATA")
-    os.environ["APPDATA"] = str(root / "appdata")
     try:
         start = time.monotonic()
         env = {"JARKVIEWER_STARTUP_TRACE": str(root / "startup.txt"),
@@ -162,7 +158,8 @@ def main():
             report["decoded_thumbnail_provided"] = "巨幅缩略图：复用已解码显示层级" in log
             report["warp_verified"] = "WARP software" in log and "模拟硬件设备不可用" in log
             report["cpu_canvas_verified"] = "D3D11 画布路径：CPU canvas" in log
-            report["persisted_smoothing_flag"] = bool((s.directory / "JarkViewer.db").read_bytes()[1210])
+            settings = read_settings(s.directory / SETTINGS_NAME)
+            report["persisted_smoothing_flag"] = settings.find("enableZoomSmoothing").get("value") == "true"
             if report["persisted_smoothing_flag"] != report["smoothing_enabled"]:
                 raise RuntimeError("smoothing setting was not retained")
             if args.warp and not (report["warp_verified"] and report["cpu_canvas_verified"]):
@@ -177,10 +174,6 @@ def main():
         report["input_unchanged"] = before.st_mtime_ns == after.st_mtime_ns and before.st_size == after.st_size \
             and digest == hashlib.sha256(image.read_bytes()).hexdigest()
         (root / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-        if original_appdata is None:
-            os.environ.pop("APPDATA", None)
-        else:
-            os.environ["APPDATA"] = original_appdata
         print(f"Report: {root / 'report.json'}", flush=True)
     passed = report.get("pan_passed") and report["input_unchanged"]
     if args.enlarge or args.enlarge_only:

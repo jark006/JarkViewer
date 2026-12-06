@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +23,7 @@ from PIL import Image
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gui_modal import InputState, capture_client, close_modal_window, require_foreground, wait_modal_window
+from settings_fixture import SETTINGS_NAME, write_settings
 
 
 def main():
@@ -153,14 +153,7 @@ def main():
 
     for language in map(int, args.languages.split(",")):
         for mode in (1, 2):
-            settings = bytearray(4096)
-            settings[:17] = b"JarkViewerSetting"
-            struct.pack_into("<4iI", settings, 32, 0, 0, 1100, 850, 1)
-            struct.pack_into("<III", settings, 52, 100, 100, 1)
-            settings[67:72] = bytes([1, 1, 1, 1, 1])
-            settings[1210:1212] = bytes([1, 1])  # 平滑与视频硬解的正向默认值。
-            struct.pack_into("<IIII", settings, 72, 0, 0, 5, mode)
-            (root / "JarkViewer.db").write_bytes(settings)
+            write_settings(root / SETTINGS_NAME, rect=(0, 0, 1100, 850), UI_Mode=mode)
             process = subprocess.Popen([exe, "--lang", str(language)], cwd=root,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             input_state.track(process.pid)

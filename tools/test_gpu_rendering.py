@@ -14,14 +14,17 @@ import os
 from pathlib import Path
 import re
 import shutil
-import struct
 import subprocess
+import sys
 import tempfile
 import time
 
 import numpy as np
 from PIL import Image
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from settings_fixture import SETTINGS_NAME, write_settings
 
 user = C.WinDLL("user32", use_last_error=True)
 gdi = C.WinDLL("gdi32", use_last_error=True)
@@ -176,20 +179,11 @@ def key(hwnd, vk):
 
 def settings(path, smooth=True, hardware=True, one_to_one=False, switch_animation=0, rotate_animation=False,
              ui_mode=2):
-    data = bytearray(4096)
-    data[:17] = b"JarkViewerSetting"
-    struct.pack_into("<4iI3I", data, 32, 30, 30, 830, 630, 1, 100, 100, 1)
-    data[66] = one_to_one
-    data[67] = 0  # showNavigator: hide navigator, leave image pixels unobstructed
-    data[68] = rotate_animation
-    data[71] = 1
-    struct.pack_into("<I", data, 72, switch_animation)
-    struct.pack_into("<III", data, 80, 5, ui_mode, 2)  # slideshow seconds, theme, English
-    data[1210] = smooth
-    data[1211] = hardware
-    extensions = b"png,bmp,gif,svg"
-    data[3296:3296 + len(extensions)] = extensions
-    path.write_bytes(data)
+    write_settings(path, isOneToOnePreferred=one_to_one, showNavigator=False,
+                   isAllowRotateAnimation=rotate_animation, isAllowZoomAnimation=False,
+                   enableColorManagement=False, switchImageAnimationMode=switch_animation,
+                   UI_Mode=ui_mode, UI_LANG=2, enableZoomSmoothing=smooth,
+                   allowVideoHardwareDecode=hardware, extCheckedListStr="png,bmp,gif,svg")
 
 
 class Session:
@@ -207,7 +201,7 @@ class Session:
         self.directory.mkdir()
         self.exe = self.directory / "JarkViewer.exe"
         shutil.copy2(exe, self.exe)
-        settings(self.directory / "JarkViewer.db", smooth, hardware, one_to_one, switch_animation, rotate_animation,
+        settings(self.directory / SETTINGS_NAME, smooth, hardware, one_to_one, switch_animation, rotate_animation,
                  ui_mode)
         env = dict(os.environ, TEMP=str(self.directory), TMP=str(self.directory), JARKVIEWER_LOG="1")
         env.pop("JARKVIEWER_NO_UI", None)
@@ -364,10 +358,6 @@ def main():
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("--seconds must be positive")
-    # Old migration code can remove this legacy file even for an isolated executable.
-    legacy = Path(os.environ["APPDATA"]) / "JarkViewer.db"
-    if legacy.exists():
-        raise RuntimeError(f"legacy settings migration would touch user data: {legacy}")
     try:
         user.SetProcessDpiAwarenessContext(C.c_void_p(-4))
     except AttributeError:

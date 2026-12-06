@@ -1,5 +1,6 @@
 #include "D3D11App.h"
 
+#include "SettingsStore.h"
 #include "UiHost.h"
 
 #include <algorithm>
@@ -102,48 +103,9 @@ void D3D11App::SafeRelease(Interface*& pInterfaceToRelease) {
 }
 
 void D3D11App::loadSettings() {
-    auto exePath = jarkUtils::getCurrentAppPath();
-    size_t lastSlash = exePath.find_last_of(L'\\');
-    if (lastSlash == std::wstring::npos) {
-        GlobalVar::settingPath = L"JarkViewer.db";
-        return;
-    }
-
-    GlobalVar::settingPath = exePath.substr(0, lastSlash) + L"\\JarkViewer.db";
-
-    PWSTR appDataPath = nullptr;
-    std::wstring oldSettingPath;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, NULL, &appDataPath))) {
-        oldSettingPath = std::wstring(appDataPath) + L"\\JarkViewer.db";
-        CoTaskMemFree(appDataPath);
-        appDataPath = nullptr;
-    }
-
-    SettingParameter tmp;
-    bool loaded = false;
-
-    auto f = _wfopen(oldSettingPath.c_str(), L"rb");
-    if (f) {
-        auto readLen = fread(&tmp, 1, sizeof(SettingParameter), f);
-        fclose(f);
-
-        if (readLen == sizeof(SettingParameter) && !memcmp(GlobalVar::settingHeader.data(), tmp.header, GlobalVar::settingHeader.length())) {
-            GlobalVar::settingParameter = tmp;
-            loaded = true;
-            DeleteFileW(oldSettingPath.c_str());
-        }
-    }
-
-    if (!loaded) {
-        f = _wfopen(GlobalVar::settingPath.c_str(), L"rb");
-        if (f) {
-            auto readLen = fread(&tmp, 1, sizeof(SettingParameter), f);
-            fclose(f);
-
-            if (readLen == sizeof(SettingParameter) && !memcmp(GlobalVar::settingHeader.data(), tmp.header, GlobalVar::settingHeader.length()))
-                GlobalVar::settingParameter = tmp;
-        }
-    }
+    const auto directory = std::filesystem::path(jarkUtils::getCurrentAppPath()).parent_path();
+    GlobalVar::settingPath = (directory / L"JarkViewer.db").native();
+    GlobalVar::settingParameter = jark::loadSettings(GlobalVar::settingPath);
 
     // 命令行 `--lang` 是**临时**覆盖，必须放在读盘之后：上面那次整体赋值会把窗口创建之前
     // 设好的分量冲掉（曾经就是这样，命令行参数在界面上完全不起作用）。同时记下文件里的原值，
@@ -161,12 +123,12 @@ void D3D11App::loadSettings() {
         setting.rect = { 0, 0, 800, 600 }; // 尺寸先保证非零（最大化时 rect 是空的）
 
     HMONITOR targetMonitor = nullptr;
-    if (setting.monitorDevice[0]) {
+    if (!setting.monitorDevice.empty()) {
         struct MonitorSearch {
             const wchar_t* name;
             HMONITOR monitor;
         };
-        MonitorSearch search{ setting.monitorDevice, nullptr };
+        MonitorSearch search{ setting.monitorDevice.c_str(), nullptr };
         ::EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
             auto* found = reinterpret_cast<MonitorSearch*>(data);
             MONITORINFOEXW info{};
@@ -241,20 +203,15 @@ void D3D11App::saveSettings() const {
         MONITORINFOEXW info{};
         info.cbSize = sizeof(MONITORINFOEXW);
         if (::GetMonitorInfoW(monitor, &info))
-            wcscpy_s(GlobalVar::settingParameter.monitorDevice, info.szDevice);
+            GlobalVar::settingParameter.monitorDevice = info.szDevice;
     }
 
     // 命令行 `--lang` 只临时换语言：写盘时换回设置文件里的原值，别把它记成用户的设置
+    auto settings = GlobalVar::settingParameter;
     if (GlobalVar::persistedLanguage.has_value())
-        GlobalVar::settingParameter.UI_LANG = *GlobalVar::persistedLanguage;
-
-    memcpy(GlobalVar::settingParameter.header, GlobalVar::settingHeader.data(), GlobalVar::settingHeader.length());
-
-    auto f = _wfopen(GlobalVar::settingPath.c_str(), L"wb");
-    if (f) {
-        fwrite(&GlobalVar::settingParameter, 1, sizeof(SettingParameter), f);
-        fclose(f);
-    }
+        settings.UI_LANG = *GlobalVar::persistedLanguage;
+    if (!jark::saveSettings(GlobalVar::settingPath, settings))
+        JARK_LOG("无法保存设置文件: {}", jarkUtils::wstringToUtf8(GlobalVar::settingPath));
 }
 
 HRESULT D3D11App::Initialize(HINSTANCE hInstance) {
