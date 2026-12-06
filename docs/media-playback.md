@@ -30,7 +30,7 @@
 
 保留媒体原始 PTS；`MediaInfo::startTimeMs` 在应用 `StreamFilter` 前取所选视频/音频流的最早有效起点（忽略内嵌封面），两路线程共用。起播时钟、音频提交位置从该处开始；seek、快退、Home 与拖动目标均不能回到共同起点之前。音轨晚于视频时按 PTS 补静音，保留原有相对偏移；有编码视频帧的黑场不属于无数据空段。
 
-`durationMs` 表示原始时间轴的结束位置。FFmpeg 容器时长是跨度，非零起点时按 `start_time + duration` 得到上界，避免早截尾部。暂停定位到视频首帧前的纯音频段时允许预览首帧，正常起播按视频 PTS 交付。`--timeline-test` 和 `test_player_timeline.py` 覆盖原始 PTS、起播、进度点选、快退、拖动、重播、EOF 和真实文件的早期画面。
+`durationMs` 表示原始时间轴的结束位置。Matroska/WebM 头部的 Segment Duration 从 Segment 零点计，直接用作结束位置。缺少此字段时沿用 FFmpeg 流探测的时长；容器给出媒体跨度时按 `start_time + duration` 换算。暂停定位到视频首帧前的纯音频段时允许预览首帧，正常起播按视频 PTS 交付。`--timeline-test` 和 `test_player_timeline.py` 覆盖原始 PTS、起播、进度点选、快退、拖动、重播、EOF 和真实文件的早期画面。
 
 ## 音频缓冲生命周期
 

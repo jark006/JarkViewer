@@ -49,7 +49,7 @@ Download `JarkViewer.exe` from [GitHub Releases](https://github.com/jark006/Jark
 
 Alternative downloads: [SourceForge mirror](https://sourceforge.net/projects/jarkviewer.mirror/), [Lanzou Cloud](https://jark006.lanzout.com/b0ko7mczg), [Baidu Cloud](https://pan.baidu.com/s/1ka7p__WVw2du3mnOfqWceQ?pwd=6666) (cloud extraction code: `6666`).
 
-The main executable runs on its own. File Explorer thumbnails require the bundled `JarkThumbnailProvider.dll` in the same folder; see [File management and format association](#-file-management-and-format-association) for registration.
+The main executable runs on its own. To use JarkViewer's File Explorer thumbnail extension, place `JarkThumbnailProvider.dll` in the same folder. See [File management and format association](#-file-management-and-format-association) for registration.
 
 ### 📦 Winget
 
@@ -158,7 +158,7 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 
 - **Audio playback**: shows the file name directly below the live spectrum in larger text, with the full path beneath it in smaller text and the progress bar always visible. Embedded artwork is center-cropped into a circular record without a center hole; files without artwork use a record with grooves and a music-note label. Both rotate slowly above the spectrum and stop when paused. Clicking or dragging the progress bar preserves the previous playing or paused state.
 - **Audio compatibility**: supports WAVE files preceded by ID3 tags, including files named `.mp3` with MP3 audio inside a WAVE container. Playback failures show a media decoding message.
-- **Media timeline**: preserves original timestamps and skips the shared leading interval without audio or video data when starting or seeking. Relative audio/video timing is retained; encoded black frames play normally. Progress shows the original timeline position.
+- **Media timeline**: preserves original timestamps and skips the shared leading interval without audio or video data when starting or seeking. Relative audio/video timing is retained, and encoded black frames play normally. Progress shows the original timeline position. MKV and WebM files with nonzero start times advance the playlist at their original timeline endpoint.
 - **Same-folder playback**: files in the current folder are listed in natural filename order, with video and audio grouped separately. Hidden/system files and subfolders are excluded. Dropping multiple files uses the first file as the entry point; it does not create a queue across folders.
 - **End of playback**: automatically plays subsequent items and stops at the end of the list; `Space` restarts the current file. Automatic playback reports and skips files it cannot open; a failed manual selection stays on the error screen so you can choose another file.
 - **Filename display**: the playlist, media information panel and audio screen text use system Thai font fallback to avoid missing-glyph boxes in Thai names.
@@ -205,7 +205,7 @@ Press `Ctrl + B` to process images in the current folder:
 - **Copy / move to a target folder**: change the destination at any time. Existing files are preserved by using names such as `name (2).ext`; cross-drive moves copy first and delete the source after a successful copy.
 - **External editor**: open the current image in a program specified in Settings.
 - **Move to recycle bin**: the confirmation prompt can be disabled in Settings.
-- **Explorer thumbnails**: `JarkThumbnailProvider.dll` provides thumbnails for JXL / AVIF / HEIC and other formats. Select formats on the File association page in Settings and apply to register both associations and thumbnails. Thumbnail registration is skipped if the DLL is not beside the main executable.
+- **Explorer thumbnails**: `JarkThumbnailProvider.dll` provides thumbnails for JXL, AVIF, HEIC, macOS ICNS and other formats. Select formats on the File association page in Settings and apply to register the thumbnail extension for eligible formats. Windows Shell handles ICO, CUR, and ANI, which you can still associate with JarkViewer for opening. Thumbnail registration is skipped if the DLL is not beside the main executable.
 - **File properties**: opens the system properties dialog.
 
 ## 📹 Live Photos and video export

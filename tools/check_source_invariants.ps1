@@ -369,12 +369,14 @@ Report ($probeConsole -notmatch 'freopen_s\([^\r\n]*CONOUT\$[^\r\n]*stderr') `
 
 # 18. 新格式必须同步导航、嗅探、Shell 关联，并由两个工程编译同一套实现。
 $thumbnailRegistrar = Read-Source "JarkViewer/include/ThumbnailRegistrar.h"
-$additionalExtensions = @('svgz', 'kra', 'ora', 'wdp', 'hdp', 'hif', 'xcf', 'aseprite', 'ase', 'ktx', 'vtf', 'wmf', 'emf', 'emz', 'wmz')
+$thumbnailExtensions = [regex]::Match($thumbnailRegistrar, '(?s)kThumbnailEligibleExtensions\s*=.*?\}\);').Value
+$additionalExtensions = @('icns', 'svgz', 'kra', 'ora', 'wdp', 'hdp', 'hif', 'xcf', 'aseprite', 'ase', 'ktx', 'vtf', 'wmf', 'emf', 'emz', 'wmz')
 $additionalMissing = @($additionalExtensions | Where-Object {
     -not $supportExt.Contains($_) -or $snifferCpp -notmatch ('L"' + $_ + '",\s*FileFormat::') -or
-    $thumbnailRegistrar -notmatch ('L"' + $_ + '"')
+    $thumbnailExtensions -notmatch ('L"' + $_ + '"')
 })
 Report ($additionalMissing.Count -eq 0) "新增图像格式同步导航、嗅探和缩略图关联"
+Report ($thumbnailExtensions -notmatch 'L"(?:ico|icon|cur|ani)"') "Windows 图标和光标扩展名不注册 JarkViewer 缩略图处理器"
 $viewerProject = Read-Source "JarkViewer/JarkViewer.vcxproj"
 $thumbnailProject = Read-Source "JarkThumbnailProvider/JarkThumbnailProvider.vcxproj"
 $sharedMissing = @(@('AdditionalImageFormats', 'TextureContainers', 'XcfDecoder', 'AsepriteDecoder') | Where-Object {

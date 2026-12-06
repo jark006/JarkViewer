@@ -595,6 +595,11 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
     }
     impl.formatContext.reset(rawContext);
 
+    // Matroska/WebM 的 Segment Duration 从 Segment 的零点计，已包含首包前的偏移。
+    // 要在流探测补出估算时长前记录头部值，避免把估算的媒体跨度当成绝对终点。
+    const int64_t segmentEndUs = std::strcmp(rawContext->iformat->name, "matroska,webm") == 0
+        ? rawContext->duration : AV_NOPTS_VALUE;
+
     if (avformat_find_stream_info(impl.formatContext.get(), nullptr) < 0) {
         JARK_LOG("avformat_find_stream_info failed");
         return nullptr;
@@ -716,10 +721,12 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
         info.formatName = impl.formatContext->iformat->name;
     info.bitRate = (std::max)(int64_t{ 0 }, impl.formatContext->bit_rate);
 
-    // FFmpeg 的 duration 是媒体跨度，不是原始 PTS 上界。起播保留非零 PTS 后，
-    // 进度条/EOF 必须使用 start_time + duration，不能把结尾提前截掉共同起始偏移。
+    // 容器给出的跨度要换算成进度条和 EOF 共用的原始 PTS 上界。
     int64_t endUs = streamEndUs;
-    if (impl.formatContext->duration != AV_NOPTS_VALUE && impl.formatContext->duration > 0) {
+    if (segmentEndUs > 0) {
+        endUs = segmentEndUs;
+    }
+    else if (impl.formatContext->duration > 0) {
         const int64_t startUs = impl.formatContext->start_time != AV_NOPTS_VALUE
             ? impl.formatContext->start_time : mediaStartUs.value_or(0);
         endUs = startUs > 0 && impl.formatContext->duration > (std::numeric_limits<int64_t>::max)() - startUs

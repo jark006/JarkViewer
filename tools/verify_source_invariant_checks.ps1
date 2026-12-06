@@ -208,6 +208,9 @@ Test-Break "自检 stderr 被强制接到控制台" @{
 Test-Break "新增图像格式遗漏扩展名路由" @{
     "JarkViewer/src/FormatSniffer.cpp" = @('{ L"vtf", FileFormat::Vtf },', '{ L"vtf2", FileFormat::Vtf },')
 }
+Test-Break "缩略图扩展错误接管 Windows 光标" @{
+    "JarkViewer/include/ThumbnailRegistrar.h" = @('L"tga", L"wp2", L"x3f",', 'L"tga", L"wp2", L"x3f", L"cur",')
+}
 Test-Break "缩略图工程遗漏共享 Aseprite 解码源" @{
     "JarkThumbnailProvider/JarkThumbnailProvider.vcxproj" = @('ClCompile Include="..\JarkViewer\src\AsepriteDecoder.cpp"', 'None Include="..\JarkViewer\src\AsepriteDecoder.cpp"')
 }

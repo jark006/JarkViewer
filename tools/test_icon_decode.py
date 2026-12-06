@@ -26,7 +26,8 @@ def encoded(image, fmt="PNG"):
 
 
 def cursor(payload, side=16, kind=2):
-    return struct.pack("<HHHBBBBHHII", 0, kind, 1, side, side, 0, 0, 7, 9, len(payload), 22) + payload
+    first_field, second_field = (1, 32) if kind == 1 else (7, 9)
+    return struct.pack("<HHHBBBBHHII", 0, kind, 1, side, side, 0, 0, first_field, second_field, len(payload), 22) + payload
 
 
 def chunk(tag, data, big=False):
@@ -73,6 +74,7 @@ def main():
     # ICNS RLE：每个颜色通道两个 128 像素 run，和 PackBits 的控制码不同。
     rle = b"".join(bytes([253, value, 253, value]) for value in (50, 100, 150))
     cases = {
+        "windows.ico": (cursor(encoded(first), kind=1), np.asarray(first)),
         "png.cur": (cur, np.asarray(first)),
         "dib.cur": (cursor(dib), np.asarray(first)),
         "modern.icns": (icns((b"icp4", encoded(first))), np.asarray(first)),
@@ -87,20 +89,31 @@ def main():
     except OSError:
         jp2 = None
     paths = []
+    native_icons = 0
+    icns_thumbnails = 0
     for name, (data, expected) in cases.items():
         path = root / name
         path.write_bytes(data)
         paths.append(path)
         actual = thumb(data)
+        if path.suffix in (".ico", ".cur"):
+            assert actual is None, f"provider handled Windows icon: {name}"
+            native_icons += 1
+            continue
         assert actual is not None, name
         # Shell 的 DIB 输出为预乘 alpha。
         premult = expected.copy()
         premult[..., :3] = (premult[..., :3].astype(np.uint16) * premult[..., 3:4] + 127) // 255
         assert np.max(np.abs(actual.astype(int) - premult.astype(int))) <= 1, name
+        icns_thumbnails += 1
     animation = ani([cur, cursor(encoded(second))])
     (root / "sequence.ani").write_bytes(animation)
     paths.append(root / "sequence.ani")
-    assert np.array_equal(thumb(animation), np.asarray(second))
+    assert thumb(animation) is None, "provider handled Windows ANI"
+    native_icons += 1
+    tga = encoded(second.convert("RGB"), "TGA")
+    assert tga[:4] == b"\0\0\x02\0"
+    assert np.array_equal(thumb(tga), np.asarray(second)), "TGA shares the CUR prefix"
     # 内容嗅探必须覆盖错扩展名与无扩展名。
     for name, data in (("cursor.jpg", cur), ("icon", cases["modern.icns"][0]), ("animation.png", animation)):
         (root / name).write_bytes(data)
@@ -134,8 +147,9 @@ def main():
         result = subprocess.run([str(exe), "--probe", str(path), "--full", "--out", str(root / f"bad-{index}.txt")],
                                 cwd=root, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
         assert result.returncode != 0, f"bad input accepted: {index}"
-    (root / "result.json").write_text(json.dumps({"passed": True, "pixel_cases": len(cases), "bad_cases": len(bad),
-                                                "jpeg2000": jp2 is not None}, indent=2), encoding="utf-8")
+    (root / "result.json").write_text(json.dumps({"passed": True, "viewer_pixel_cases": len(cases) + 1,
+                                                "icns_thumbnails": icns_thumbnails, "native_icons": native_icons,
+                                                "bad_cases": len(bad), "jpeg2000": jp2 is not None}, indent=2), encoding="utf-8")
     print("PASS", flush=True)
 
 

@@ -16,7 +16,7 @@
 | ICC、SVG、文件排序 | 分别跑 `--color-test`、`--svg-test`、`--sort-test` |
 | 缩略图服务、Shell 链路 | `--thumbnail-test`、`--shell-thumbnail`、导航 GUI 回归 |
 | MediaPlayer / MediaDecoder / VideoPlayback / AudioOutput | `--video-test`（含纯音频）、`--playback-test`、`--audio-test`、`--hw-test` |
-| 非零时间轴、共同前导空段 | `--timeline-test`、`test_player_timeline.py`（零/正起点、单流、音画先后、跳转和 EOF；`--real-media` 只读验证真实文件） |
+| 非零时间轴、共同前导空段 | `--timeline-test`、`test_player_timeline.py`（零/正起点、单流、音画先后、跳转和 EOF，Matroska/WebM 用包时间戳核对终点，并在硬件/WARP 下实测 MKV 连播。`--real-media` 只读验证真实文件） |
 | 音频频谱 | `--spectrum-test`，实开音频确认按播放位置显示 |
 | 播放器列表、切片、自动连播 | `test_player_playlist.py`（硬件/WARP、视频/音频、坏文件、刷新、首尾、焦点与布局） |
 | 播放器绘制、条带 | `test_player_resize.ps1`、`test_player_scaling.ps1`，硬解相关变更也用硬解语料验证 |
@@ -118,7 +118,7 @@ Get-Content -LiteralPath "$corpus/decode.txt" -Encoding utf8
 
 生成集包含故意损坏、错扩展名、无扩展名和方向样本，不能要求每个文件解码成功；需要按预期核对失败原因。要自动汇总预期结果，使用下面的审计入口。
 
-CUR/ANI/ICNS 专项回归：`python -I tools/test_icon_decode.py`。生成 PNG/DIB 光标、ANI 重复序列与时长、ICNS PNG/JPEG 2000、RGB 原始/RLE 与黑白掩码样本，核对查看器批量 PNG 导出和本轮缩略图 DLL 像素；拒绝截断、坏索引与坏长度。程序副本、设置、语料和报告均在 TEMP。
+ICO/CUR/ANI/ICNS 专项回归使用 `python -I tools/test_icon_decode.py`。生成 ICO、PNG/DIB 光标、ANI 重复序列与时长、ICNS PNG/JPEG 2000、RGB 原始/RLE 与黑白掩码样本，核对查看器批量 PNG 导出及本轮缩略图 DLL 的 ICNS 像素。直接调用 DLL 时验证它跳过 Windows Shell 负责的 ICO/CUR/ANI，并继续解码前缀与 CUR 相同的 TGA。另验证截断、坏索引与坏长度的拒绝结果。程序副本、设置、语料和报告均在 TEMP。
 
 新增绘画/纹理/矢量格式专项回归：`python -I tools/test_additional_formats.py`。需要构建所用的 MSVC、Windows SDK、Pillow / numpy；在 TEMP 编译一个测试桥接 DLL，验证完整 Aseprite 动画各帧，再核对查看器、Shell DLL 与批量 PNG 输出。涵盖 SVGZ、KRA/ORA、XCF 分块与压缩/高位深/蒙版/组/空图层、Aseprite 关联 cel、KTX/VTF、WMF/EMF/EMZ/WMZ、BC6H 与损坏输入；报告位置由脚本打印。
 

@@ -117,11 +117,12 @@ public:
     }
 
 private:
+    // Windows Shell 自行处理 ICO/CUR/ANI，打开方式关联无需注册缩略图处理器。
     static constexpr auto kThumbnailEligibleExtensions = std::to_array<std::wstring_view>({
         L"3fr", L"apng", L"ari", L"arw", L"avif", L"avifs", L"bay", L"blp", L"cap",
         L"cr2", L"cr3", L"crw", L"dcr", L"dcs", L"dds", L"dng", L"drf",
         L"eip", L"erf", L"exr", L"fff", L"gpr", L"hdr", L"heic", L"heif",
-        L"iiq", L"jp2", L"jxl", L"jxr", L"k25", L"kdc", L"lep", L"livp",
+        L"icns", L"iiq", L"jp2", L"jxl", L"jxr", L"k25", L"kdc", L"lep", L"livp",
         L"mdc", L"mef", L"mos", L"mrw", L"nef", L"nrw", L"orf", L"pbm",
         L"pcx", L"pef", L"pfm", L"pgm", L"pic", L"pnm", L"ppm", L"psb", L"psd",
         L"psdt", L"ptx", L"pxm", L"qoi", L"r3d", L"raf", L"ras", L"raw",

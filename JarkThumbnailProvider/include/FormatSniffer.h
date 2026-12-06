@@ -6,8 +6,7 @@
 namespace JarkThumbnail {
 enum class Format {
     Unknown = 0,
-    Cur,
-    Ani,
+    WindowsIcon,
     Icns,
     Jxl,
     Avif,

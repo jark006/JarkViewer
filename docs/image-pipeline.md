@@ -9,7 +9,7 @@
 - PSD/PSB 优先共用 `PsdDecoder`，从映射字节读取兼容性合成图；PSB 的图层区长度为 64 位、RLE 行长度为 32 位。支持 8/16 位 RGB、灰度、CMYK 与 Raw/RLE/ZIP/ZIP prediction。CMYK 反相墨量先还原，再用内嵌 ICC 转 sRGB（无有效 ICC 时用算术转换），输出附 sRGB profile，避免显示/批处理再次套用 CMYK 标签。
 - 图像资源 1057（Version Info）的 `hasRealMergedData=false` 表示文件尾部只是占位，不能当作成功的白图；此时按从底到顶的记录顺序合成普通 8/16 位 RGB 图层，处理隐藏、偏移/画布裁剪、独立透明通道、图层 opacity 和 fill opacity。图层像素是直通 alpha，不进行合成图的白底消光还原；正的额外通道也不能误作透明度。16 位信息可在 `Lr16` 附加块中。组、有效蒙版、调整层、图层效果、剪贴和特殊混合模式暂不重建，返回失败，需保存兼容性合成图。不能仅凭全白像素猜测合成图缺失。
 - 8/16 位解码失败后不再回退读取占位合成图。其它位深的旧 RGB PSD 仍保留 psd_sdk → stb 兜底；顺序不能反，否则部分 16 位 RLE 图会静默全透明。缩略图工程使用同一解码器。
-- ICO/CUR 按目录横向展示多尺寸图像；CUR 的热点字段不作为 DIB 位深。ANI 解析 RIFF/ACON 的 `anih`、`LIST/fram`、`seq `、`rate`，每帧选最大尺寸，按 1/60 秒单位换算时长并保持序列中的重复帧；不支持 AF_ICON 未设置的裸位图 ANI。ICNS 横向展示 PNG/JPEG 2000、旧式 32 位 RGB（原始/RLE）与 1 位黑白图标，应用独立透明掩码；旧式 4/8 位索引图标与嵌套外观暂不支持。缩略图选 ICNS 最大尺寸、ANI 序列首帧。容器长度/索引越界与损坏 RLE 返回失败。
+- ICO/CUR 按目录横向展示多尺寸图像；CUR 的热点字段不作为 DIB 位深。ANI 解析 RIFF/ACON 的 `anih`、`LIST/fram`、`seq `、`rate`，每帧选最大尺寸，按 1/60 秒单位换算时长并保持序列中的重复帧；不支持 AF_ICON 未设置的裸位图 ANI。ICNS 横向展示 PNG/JPEG 2000、旧式 32 位 RGB（原始/RLE）与 1 位黑白图标，应用独立透明掩码；旧式 4/8 位索引图标与嵌套外观暂不支持。缩略图 DLL 选取 ICNS 最大尺寸，ICO/CUR/ANI 由 Windows Shell 处理。查看器预览带需要本地兜底时使用查看器自身解码，ANI 取序列首帧。容器长度/索引越界与损坏 RLE 返回失败。
 - EXIF 后处理统一由 `applyExifInfo()` 按 `ExifPolicy` 执行，避免在各格式分支重复旋转/补元数据。
 - 解码入口兜住 C++ 异常并返回失败结果，不能让异常越过后台线程入口终止进程。短文件名和无扩展名也能按内容解码。
 - 解码失败保持 `primaryFrame` 为空，以 `PlaceholderKind` 区分 UnsupportedFormat / DecodeFailed / FileMissing；不能把提示图当作成功解码的像素交给批处理。

@@ -1,5 +1,6 @@
 #include "FormatSniffer.h"
 #include "AdditionalImageFormats.h"
+#include "IconContainers.h"
 
 #include <algorithm>
 #include <array>
@@ -90,6 +91,18 @@ bool looksLikeSvg(std::span<const uint8_t> data) noexcept {
 }
 
 Format sniffFormat(std::span<const uint8_t> data) noexcept {
+    if (matchesFourCc(data, 0, { 'R', 'I', 'F', 'F' }) && matchesFourCc(data, 8, { 'A', 'C', 'O', 'N' })) {
+        return Format::WindowsIcon;
+    }
+    if (data.size() >= 22 && data[0] == 0 && data[1] == 0 && (data[2] == 1 || data[2] == 2) && data[3] == 0) {
+        // 无调色板的 TGA 也可能以 00 00 02 00 开头，需同时匹配图标目录。
+        const size_t count = data[4] | (size_t(data[5]) << 8);
+        const size_t directoryEnd = 6 + count * 16;
+        const size_t length = jark::icons::le32(data, 14);
+        const size_t offset = jark::icons::le32(data, 18);
+        if (count > 0 && offset >= directoryEnd && offset <= data.size() && length > 0 && length <= data.size() - offset)
+            return Format::WindowsIcon;
+    }
     switch (jark::formats::sniff(data)) {
     case jark::formats::Kind::Gzip: return Format::Gzip;
     case jark::formats::Kind::PaintZip: return Format::PaintZip;
@@ -104,9 +117,7 @@ Format sniffFormat(std::span<const uint8_t> data) noexcept {
         return Format::Unknown;
     }
 
-    if (startsWith(data, { 0, 0, 2, 0 })) return Format::Cur;
     if (matchesFourCc(data, 0, { 'i', 'c', 'n', 's' })) return Format::Icns;
-    if (matchesFourCc(data, 0, { 'R', 'I', 'F', 'F' }) && matchesFourCc(data, 8, { 'A', 'C', 'O', 'N' })) return Format::Ani;
 
     if (startsWith(data, { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' }) ||
         startsWith(data, { 'G', 'I', 'F', '8' }) ||

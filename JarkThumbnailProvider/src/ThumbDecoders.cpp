@@ -1479,24 +1479,9 @@ bool decodeThumbnail(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitma
             std::vector<uint8_t> dds;
             return jark::formats::textureToDds(data, dds) && decodeDds(dds, out);
         }
-        case Format::Cur: {
-            std::vector<uint8_t> ico(data.begin(), data.end());
-            ico[2] = 1;
-            if (ico.size() < 6) return false;
-            size_t count = ico[4] | size_t(ico[5]) << 8;
-            if (!count || count > (ico.size() - 6) / 16) return false;
-            for (size_t i = 0; i < count; ++i) {
-                size_t p = 6 + i * 16;
-                ico[p + 4] = 1; ico[p + 5] = 0;
-                ico[p + 6] = ico[p + 7] = 0;
-            }
-            return decodeWic(ico, out);
-        }
-        case Format::Ani: {
-            jark::icons::Ani ani;
-            if (!jark::icons::parseAni(data, ani)) return false;
-            return decodeThumbnail(ani.icons[ani.sequence[0]], maxEdge, out);
-        }
+        case Format::WindowsIcon:
+            // ICO/CUR/ANI 由 Windows Shell 处理，按内容识别也能阻止错扩展名进入通用解码兜底。
+            return false;
         case Format::Icns: {
             auto images = jark::icons::decodeIcns(data, [&](auto bytes, jark::icons::Bitmap& img) {
                 ThumbBitmap decoded;
