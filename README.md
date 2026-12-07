@@ -217,7 +217,7 @@ scoop install extras/jarkviewer
 | 图片 | JPEG、PNG、WebP、HEIC、AVIF、JPEG XL、SVG / SVGZ、PSD / PSB、Krita、OpenRaster、XCF、Aseprite、KTX / VTF、WMF / EMF 等 |
 | 动图 | Aseprite、ANI、GIF、WebP、APNG、JPEG XL、AVIF |
 | 图标与光标 | ICO、CUR、ANI、macOS ICNS |
-| 实况 | iOS LIVP、Android MotionPhoto / MicroVideo |
+| 实况 | iOS LIVP（JPEG / HEIC 照片）、Android MotionPhoto / MicroVideo |
 | RAW | Canon CR2 / CR3、Nikon NEF、Sony ARW、DNG 等 |
 | 视频与音频 | MP4、MKV、MOV、MP3、FLAC、WAV 等 |
 

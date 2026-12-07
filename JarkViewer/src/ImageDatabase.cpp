@@ -2838,38 +2838,32 @@ ImageAsset ImageDatabase::loadLivp(wstring_view path, std::span<const uint8_t> f
         return { ImageFormat::None, {}, {}, {}, exifInfo };
     }
 
-    cv::Mat img;
-    if (imageExt == "heic" || imageExt == "heif") {
-        img = loadHeic(path, imageFileData);
-    }
-    else if (imageExt == "jpg" || imageExt == "jpeg") {
-        img = loadImageOpenCV(path, imageFileData);
-    }
+    // 部分设备将 HEIC 条目命名为 .jpg；解码、方向和 ICC 必须依据内容保持一致。
+    const auto imageFormat = jark::sniffFileFormat(imageFileData);
+    const bool isHeif = imageFormat == jark::FileFormat::Heif ||
+        (imageFormat == jark::FileFormat::Unknown && (imageExt == "heic" || imageExt == "heif"));
+    cv::Mat img = isHeif ? loadHeic(path, imageFileData) : loadImageOpenCV(path, imageFileData);
 
     const auto exifDetail = ExifParse::getExifDetail(path, imageFileData.data(), imageFileData.size());
-    if (imageExt == "jpg" || imageExt == "jpeg") { //heic 已经在解码过程应用了裁剪/旋转/镜像等操作
+    if (!isHeif) { // HEIC 已经在解码过程应用了裁剪/旋转/镜像等操作
         handleExifOrientation(exifDetail.orientation, img);
     }
     const int imageOrientation = exifDetail.orientation;
     auto exifInfo = ExifParse::getSimpleInfo(path, img.cols, img.rows, fileBuf.data(), fileBuf.size()) + exifDetail.text;
 
-    if (videoFileData.empty()) {
-        ImageAsset stillAsset{ ImageFormat::Still, img, {}, {}, exifInfo };
-        stillAsset.orientation = imageOrientation;
-        return stillAsset;
-    }
-
     // 视频交给实时播放器播放（带声音），静态图作为首帧展示；
     // 不再预解码成帧序列——一段短视频解成上百帧动辄上百 MB 内存。
     ImageAsset imageAsset{ ImageFormat::Still, img, {}, {}, exifInfo };
     imageAsset.orientation = imageOrientation;
-    auto videoSource = std::make_shared<jark::VideoSource>();
-    videoSource->data = std::move(videoFileData);
-    videoSource->extension = jarkUtils::utf8ToWstring(videoExt); // zip 里的条目名，导出时保持原样
-    imageAsset.videoSource = std::move(videoSource);
+    if (!videoFileData.empty()) {
+        auto videoSource = std::make_shared<jark::VideoSource>();
+        videoSource->data = std::move(videoFileData);
+        videoSource->extension = jarkUtils::utf8ToWstring(videoExt); // zip 里的条目名，导出时保持原样
+        imageAsset.videoSource = std::move(videoSource);
+    }
 
     if (GlobalVar::settingParameter.enableColorManagement) {
-        imageAsset.iccProfile = (imageExt == "heic" || imageExt == "heif") ?
+        imageAsset.iccProfile = isHeif ?
             readHeifIccProfile(imageFileData) :
             ColorManager::readEmbeddedIccProfile(path, imageFileData);
     }

@@ -217,7 +217,7 @@ Press `Ctrl + B` to process images in the current folder:
 | Images | JPEG, PNG, WebP, HEIC, AVIF, JPEG XL, SVG / SVGZ, PSD / PSB, Krita, OpenRaster, XCF, Aseprite, KTX / VTF, WMF / EMF and more |
 | Animations | Aseprite, ANI, GIF, WebP, APNG, JPEG XL, AVIF |
 | Icons and cursors | ICO, CUR, ANI, macOS ICNS |
-| Live Photos | iOS LIVP, Android MotionPhoto / MicroVideo |
+| Live Photos | iOS LIVP (JPEG / HEIC photos), Android MotionPhoto / MicroVideo |
 | RAW | Canon CR2 / CR3, Nikon NEF, Sony ARW, DNG and more |
 | Video and audio | MP4, MKV, MOV, MP3, FLAC, WAV and more |
 

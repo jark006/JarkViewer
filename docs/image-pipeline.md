@@ -107,6 +107,8 @@
 
 `loadMotionPhoto` / `loadLivp` 将静态图放在 `primaryFrame`，完整媒体容器放在 `videoSource`，播放时由 `MediaPlayer` 解码一次，不预解成所有视频帧。
 
+LIVP 解包后按静态图内容选择 JPEG / HEIF 解码器，条目扩展名只在内容未知时兜底；存在 `.jpg` 条目实际存放 HEIC 的设备输出。EXIF 方向与 ICC 读取跟随实际解码格式，避免 HEIF 已应用旋转后再次旋转；不带视频的包同样保留静态图 ICC。专项回归为 `python -I tools/test_livp_decode.py --real-file <只读LIVP文件>`，覆盖错名条目、stored / deflate、EXIF 方向、静态/带视频包、像素及原视频字节。
+
 视频提取按以下途径查找，不能缺少无可靠 XMP 长度时的兜底：
 
 1. 按 `Item:Length` / `MicroVideoOffset` 反推尾部起点，在附近用 MP4 `ftyp` 盒校正；厂商可能另带尾块。

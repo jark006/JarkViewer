@@ -75,6 +75,8 @@ JPEG 保存质量的界面回归使用 `python -I tools/test_jpeg_quality.py --e
 
 批量实况视频导出使用 `python -I tools/test_batch_video_export.py --exe x64/Release/JarkViewer.exe --gui --out <TEMP新报告目录>`，依赖 FFmpeg/ffprobe、Pillow 和 numpy。在 TEMP 生成带声音的 MP4/MOV、LIVP、带 XMP 长度/厂商尾块/无长度标记的 MotionPhoto 和侧车对，逐字节核对导出容器并检查音视频轨，覆盖普通/损坏图片、同批输入与侧车保护、重名追加序号、覆盖及失败保留。`--gui` 串行检查硬件/WARP 下混合选择、切换任务、最小窗口执行及正常退出；`--real-corpus <实况目录>` 追加只读真实语料，并核对输入哈希和修改时间。取消和锁定目标另由 `--batch-test` 固定验证。
 
+LIVP 静态图解码使用 `python -I tools/test_livp_decode.py --real-file <只读LIVP文件>`，依赖 Pillow，所有产物在独立 TEMP。生成 JPEG 内容与 JPEG/HEIF 条目名的组合，检查 stored / deflate、EXIF 6 和批量 PNG 像素；真实样本追加 HEIC 内容错名、静态/带视频包、独立解码像素对照及原视频字节验证，并核对输入 SHA-256 和修改时间。
+
 重命名回归使用 `python -I tools/test_rename_order.py --exe x64/Release/JarkViewer.exe --out <TEMP新报告目录>`。在硬件/WARP 的隔离副本下连续改名，用标题序号、实际画布像素、解码和 GPU 上传日志核对浏览顺序、倍率/平移/旋转与缓存保持；同名冲突和文件共享锁分别验证校验/磁盘失败路径，重新打开目录后验证恢复实际排序。仅改名合成图片，核对前后文件哈希，报告为 `report.json`。
 
 超大图实机对照使用 `python -I tools/test_large_image.py --exe <原版或新版.exe> --image <只读原图> --size 43890x38875 --out <TEMP报告目录>`。脚本把输入复制到隔离目录，避免邻图预读干扰；以标题末尾的实际尺寸确认原图接管（文件名含尺寸不能算就绪），记录逐次缩放、平移像素变化、工作集和原图 SHA-256。新版可追加 `--expect-single-decode` 验证缩略图没有重复完整解码。计时含稳定等待和截图，不代表单帧 GPU 时间。`python -I tools/test_jxl_decode.py --exe <新版.exe> --out <TEMP报告目录>` 用 FFmpeg/libjxl 生成无损 RGB、灰度和透明样本，并在 100% 下比对实际窗口像素。GUI 串行执行。
