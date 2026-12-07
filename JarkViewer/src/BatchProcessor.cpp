@@ -6,6 +6,7 @@
 
 #include "ImageAdjust.h"
 #include "ImageDatabase.h"
+#include "MediaPlayer.h"
 #include "jarkUtils.h"
 
 #include <algorithm>
@@ -242,8 +243,19 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
     std::set<std::wstring> producedTargets;
     // 即使允许覆盖输出，也不能毁掉同批次的另一个输入（例如 a.jpg + a.png → PNG）。
     std::set<std::wstring> sourceKeys;
-    for (const auto& file : files)
+    for (const auto& file : files) {
         sourceKeys.insert(pathKey(file));
+        if (options.task == BatchTask::ExportVideo) {
+            // 同名侧车也是输入；另一张同名实况的输出不能在轮到它之前改写视频。
+            for (const auto* extension : { L".mov", L".mp4" }) {
+                auto sidecar = std::filesystem::path(file);
+                sidecar.replace_extension(extension);
+                std::error_code error;
+                if (std::filesystem::exists(sidecar, error))
+                    sourceKeys.insert(pathKey(sidecar));
+            }
+        }
+    }
 
     size_t index = 0;
     for (const auto& sourcePath : files) {
@@ -295,7 +307,24 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
             continue;
         }
 
-        // —— 转换 / 缩放 / 旋转 ——
+        // 视频与单张导出共用解码路由，保留完整容器，不能经过图像调整或重新编码。
+        std::shared_ptr<VideoSource> video;
+        if (options.task == BatchTask::ExportVideo) {
+            auto asset = batchDecoder().myLoader(sourcePath);
+            if (asset.primaryFrame.empty() && asset.frames.empty()) {
+                ++result.failed;
+                result.messages.push_back(std::format(L"无法解码: {}", sourcePath));
+                continue;
+            }
+            video = std::move(asset.videoSource);
+            if (!video || video->data.empty()) {
+                ++result.skipped;
+                result.messages.push_back(std::format(L"没有实况视频，跳过: {}", sourcePath));
+                continue;
+            }
+        }
+
+        // —— 转换 / 缩放 / 旋转 / 视频导出 ——
         const bool inPlace = options.task == BatchTask::Rotate && options.outputDirectory.empty();
 
         std::filesystem::path target;
@@ -303,8 +332,8 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
             target = source; // 就地旋转（界面会提示）
         }
         else {
-            const std::wstring extension = options.outputExtension.empty() ?
-                lowerExtension(source) : options.outputExtension;
+            const std::wstring extension = video ? (video->extension.empty() ? L"mp4" : video->extension) :
+                (options.outputExtension.empty() ? lowerExtension(source) : options.outputExtension);
             const auto directory = options.outputDirectory.empty() ?
                 source.parent_path() : std::filesystem::path(options.outputDirectory);
             target = directory / (source.stem().wstring() + L"." + extension);
@@ -315,7 +344,7 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
             const std::wstring targetExtension = target.extension().wstring();
             const std::wstring sourceKey = pathKey(source);
             for (int suffix = 1; producedTargets.contains(pathKey(target)) ||
-                (pathKey(target) != sourceKey && sourceKeys.contains(pathKey(target))); ++suffix)
+                ((video || pathKey(target) != sourceKey) && sourceKeys.contains(pathKey(target))); ++suffix)
                 target = directory / (stem + L"_" + std::to_wstring(suffix) + targetExtension);
         }
 
@@ -327,7 +356,21 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
         }
 
         std::wstring error;
-        if (processImageFile(sourcePath, target.wstring(), options, error)) {
+        bool succeeded = false;
+        if (video) {
+            if (target.has_parent_path())
+                std::filesystem::create_directories(target.parent_path(), errorCode);
+            if (errorCode)
+                error = L"无法创建输出目录";
+            else if (!jarkUtils::writeFileAtomically(target.wstring(), video->data, options.overwrite))
+                error = std::format(L"写入文件失败: 0x{:08X}", GetLastError());
+            else
+                succeeded = true;
+        }
+        else {
+            succeeded = processImageFile(sourcePath, target.wstring(), options, error);
+        }
+        if (succeeded) {
             ++result.succeeded;
             if (!inPlace)
                 producedTargets.insert(pathKey(target));

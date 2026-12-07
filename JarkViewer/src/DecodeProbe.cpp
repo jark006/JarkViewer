@@ -315,7 +315,7 @@ namespace {
     std::string runLanguageTest() {
         std::string report;
         const uint32_t sampleIds[] = { 1, 2, 28, 39, 41, 54, 124, 126, 127, 129, 146, 149, 151, 156, 165, 190, 191, 192, 193,
-            196, 197, 198, 199, 200, 213 }; // 含导航/音频/打印提示/分类帮助/WASD 反向文案
+            196, 197, 198, 199, 200, 213, 222, 223 }; // 含导航/音频/打印提示/分类帮助/实况导出文案
         const uint32_t wideIds[] = { 1, 13, 30, 49 };            // 窗口标题/窗口创建失败/删除到回收站/批量无图提示
 
         const uint32_t savedLanguage = GlobalVar::settingParameter.UI_LANG;
@@ -485,6 +485,53 @@ namespace {
         auto shortImage = database.myLoader(L"x");
         std::filesystem::current_path(oldDirectory);
         check(!shortImage.primaryFrame.empty(), "one-character relative file name decodes by content");
+
+        // 这里只核对原样提取与取消边界，不解码视频；可播放容器由专项脚本生成并验收。
+        const auto live = directory / L"live.jpg";
+        const auto nextLive = directory / L"next-live.jpg";
+        std::vector<uint8_t> videoBytes(MIN_VIDEO_BUFF_SIZE, 0x5a);
+        check(jarkUtils::writeFileAtomically(live.wstring(), redBytes) &&
+            jarkUtils::writeFileAtomically(nextLive.wstring(), redBytes) &&
+            jarkUtils::writeFileAtomically((directory / L"live.mov").wstring(), videoBytes) &&
+            jarkUtils::writeFileAtomically((directory / L"next-live.mov").wstring(), videoBytes),
+            "create isolated still/sidecar pairs for video extraction");
+        options = {};
+        options.task = BatchTask::ExportVideo;
+        options.outputDirectory = (directory / L"video-output").wstring();
+        options.outputExtension = L"png"; // 视频必须按自身的扩展名输出。
+        options.applyAdjustments = options.invertColors = options.flipHorizontal = true;
+        options.rotationDegrees = 90;
+        result = runBatch({ live.wstring(), aPng.wstring(), nextLive.wstring() }, options,
+            [](size_t current, size_t, const std::wstring&) { return current < 3; });
+        const auto videoOutput = directory / L"video-output" / L"live.mov";
+        check(result.succeeded == 1 && result.skipped == 1 && result.failed == 0 &&
+            read(videoOutput) == videoBytes && !std::filesystem::exists(directory / L"video-output" / L"next-live.mov"),
+            "video export copies original MOV bytes, skips stills and stops before the next input");
+        result = runBatch({ nextLive.wstring() }, options,
+            [](size_t, size_t, const std::wstring&) { return false; });
+        check(result.succeeded == 0 && result.failed == 0 && result.skipped == 0 &&
+            !std::filesystem::exists(directory / L"video-output" / L"next-live.mov"),
+            "cancellation before the first input produces no output");
+        result = runBatch({ live.wstring() }, options);
+        check(result.skipped == 1 && result.failed == 0 && read(videoOutput) == videoBytes,
+            "video export respects no-overwrite");
+        options.overwrite = true;
+        locked = CreateFileW(videoOutput.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        result = runBatch({ live.wstring() }, options);
+        if (locked != INVALID_HANDLE_VALUE) CloseHandle(locked);
+        check(locked != INVALID_HANDLE_VALUE && result.failed == 1 && result.succeeded == 0 &&
+            read(videoOutput) == videoBytes, "failed video replacement preserves the locked target");
+        const auto broken = directory / L"broken.jpg";
+        check(jarkUtils::writeFileAtomically(broken.wstring(), std::vector<uint8_t>{ 1, 2, 3 }),
+            "create corrupt video-export input");
+        result = runBatch({ broken.wstring(), nextLive.wstring() }, options);
+        check(result.failed == 1 && result.succeeded == 1 &&
+            read(directory / L"video-output" / L"next-live.mov") == videoBytes,
+            "video export reports corrupt input and continues with the next file");
+        check(read(live) == redBytes && read(nextLive) == redBytes &&
+            read(directory / L"live.mov") == videoBytes && read(directory / L"next-live.mov") == videoBytes,
+            "video extraction preserves photo and sidecar inputs");
         bool temporaryLeft = false;
         for (const auto& item : std::filesystem::directory_iterator(directory))
             temporaryLeft |= item.path().filename().wstring().starts_with(L".jark-");
@@ -3777,6 +3824,11 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
             outputFormatGiven = true;
             continue;
         }
+        if (argv[i] == L"--export-video") {
+            batchOptions.task = jark::BatchTask::ExportVideo;
+            batchOptions.outputExtension.clear();
+            continue;
+        }
         if (argv[i] == L"--scale-percent" && i + 1 < argv.size()) {
             batchOptions.task = jark::BatchTask::Scale;
             batchOptions.scaleMode = jark::ScaleMode::Percent;
@@ -3963,7 +4015,8 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     if (batchTest) {
         if (targets.empty()) {
             std::println("usage: JarkViewer.exe --probe --batch <file...> [--out-dir 目录] [--to 格式] [--quality N] [--rotate 90|180|270] [--flip-h|--flip-v] [--gray] [--invert] [--rename 前缀] [--overwrite]\n"
-                "       缩放: [--scale-percent N | --scale-width N | --scale-height N | --scale-size 宽x高 | --max-edge N] [--scale-algo 0..5]");
+                "       缩放: [--scale-percent N | --scale-width N | --scale-height N | --scale-size 宽x高 | --max-edge N] [--scale-algo 0..5]\n"
+                "       提取实况原视频: --export-video（保留 MP4/MOV 等原格式，不转码）");
             return 2;
         }
         // 缩放任务不指定 --to 时保持原格式（与界面一致）

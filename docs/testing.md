@@ -29,7 +29,7 @@
 | EXIF显隐、面板滚轮、静止图操作刷新 | `test_exif_refresh.py`：GPU/WARP、60/320Hz模拟、TAB/I/中键独立刷新及滚轮隔离 |
 | 显示刷新节拍、跨屏时序、高频输入 | `test_frame_pacer.py` 时序自检；`test_display_pacing.py` + PresentMon 实际拖动捕获 |
 | 编辑与标注 | `--annotate`、`test_editor_text.ps1`；JPEG 保存质量另跑 `test_jpeg_quality.py` |
-| 批处理、文件写入、任务生命周期 | `--batch-test`、`test_batch_lifecycle.py`；质量控件跑 `test_jpeg_quality.py`；涉及颜色/深度另跑 `--color-test` |
+| 批处理、文件写入、任务生命周期 | `--batch-test`、`test_batch_lifecycle.py`；质量控件跑 `test_jpeg_quality.py`；实况视频导出跑 `test_batch_video_export.py --gui`；涉及颜色/深度另跑 `--color-test` |
 | 打印、抖动、预览滑块 | `--print-test`、`test_print_preview.py` |
 | 主题、帮助页 | 分别跑 `test_theme_controls.py`、`test_help_page.py` |
 | 子窗口、原生标题栏与模态输入 | `test_native_modal_windows.py`，再跑受影响窗口的专项回归 |
@@ -70,6 +70,8 @@ pwsh tools/verify_source_invariant_checks.ps1
 ## 无界面探针
 
 JPEG 保存质量的界面回归使用 `python -I tools/test_jpeg_quality.py --exe x64/Release/JarkViewer.exe --out <TEMP新报告目录>`。它在独立 exe/设置下生成图片，验证编辑另存、覆盖、1–100 范围、PNG 像素保持、批量转换/缩放和最小窗口可达性；使用 Pillow 读取实际 JPEG 量化表确认质量，不能只按文件体积判断。报告目录需为本次新目录，结果写入 `report.json`，保留截图与输出文件；`--batch-only` 可定向重跑批处理部分。
+
+批量实况视频导出使用 `python -I tools/test_batch_video_export.py --exe x64/Release/JarkViewer.exe --gui --out <TEMP新报告目录>`，依赖 FFmpeg/ffprobe、Pillow 和 numpy。在 TEMP 生成带声音的 MP4/MOV、LIVP、带 XMP 长度/厂商尾块/无长度标记的 MotionPhoto 和侧车对，逐字节核对导出容器并检查音视频轨，覆盖普通/损坏图片、同批输入与侧车保护、重名追加序号、覆盖及失败保留。`--gui` 串行检查硬件/WARP 下混合选择、切换任务、最小窗口执行及正常退出；`--real-corpus <实况目录>` 追加只读真实语料，并核对输入哈希和修改时间。取消和锁定目标另由 `--batch-test` 固定验证。
 
 重命名回归使用 `python -I tools/test_rename_order.py --exe x64/Release/JarkViewer.exe --out <TEMP新报告目录>`。在硬件/WARP 的隔离副本下连续改名，用标题序号、实际画布像素、解码和 GPU 上传日志核对浏览顺序、倍率/平移/旋转与缓存保持；同名冲突和文件共享锁分别验证校验/磁盘失败路径，重新打开目录后验证恢复实际排序。仅改名合成图片，核对前后文件哈希，报告为 `report.json`。
 

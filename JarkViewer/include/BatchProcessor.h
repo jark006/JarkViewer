@@ -17,6 +17,7 @@ enum class BatchTask {
     Scale = 1,   // 缩放尺寸
     Rename = 2,  // 批量重命名
     Rotate = 3,  // 旋转 / 翻转
+    ExportVideo = 4, // 提取实况原视频，不转码
 };
 
 // 缩放方式

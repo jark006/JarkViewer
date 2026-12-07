@@ -1,6 +1,6 @@
 #pragma once
 
-// 批量处理窗口（ImGui 版）：转换格式、缩放、重命名、旋转翻转。
+// 批量处理窗口（ImGui 版）：转换格式、提取实况视频、缩放、重命名、旋转翻转。
 // 处理逻辑仍在 BatchProcessor（可脱离界面验证），界面由主窗口的 DrawUi() 每帧驱动。
 
 #include "BatchProcessor.h"
@@ -203,11 +203,19 @@ private:
     }
 
     void drawConvertPanel(float scale) {
+        const char* formats[] = { "png", "jpg", "webp", "bmp", "tif", ui(kStrOriginalVideo) };
         int format = static_cast<int>(formatIndex_);
-        ImGui::SetNextItemWidth(140.0f * scale);
-        if (ImGui::Combo(ui(kStrOutputFormat), &format, kOutputFormats, IM_ARRAYSIZE(kOutputFormats)))
+        ImGui::SetNextItemWidth((formatIndex_ == kVideoFormatIndex ? 260.0f : 140.0f) * scale);
+        if (ImGui::Combo(ui(kStrOutputFormat), &format, formats, IM_ARRAYSIZE(formats)))
             formatIndex_ = static_cast<uint32_t>(format);
-        options_.outputExtension = jarkUtils::utf8ToWstring(kOutputFormats[formatIndex_]);
+        if (formatIndex_ == kVideoFormatIndex) {
+            options_.task = jark::BatchTask::ExportVideo;
+            options_.outputExtension.clear();
+            ImGui::TextWrapped("%s", ui(kStrOriginalVideoHint));
+            drawOutputSection(scale);
+            return;
+        }
+        options_.outputExtension = jarkUtils::utf8ToWstring(formats[formatIndex_]);
 
         ImGui::Checkbox(ui(kStrApplyAdjust), &options_.applyAdjustments);
         if (options_.applyAdjustments) {
@@ -379,7 +387,7 @@ private:
         // 缩放保持输入格式；混合选择时此参数只作用于 JPEG / WebP 输出。
         const bool lossyOutput = options_.task == jark::BatchTask::Convert
             ? options_.outputExtension == L"jpg" || options_.outputExtension == L"webp"
-            : std::any_of(selected_.begin(), selected_.end(), [this](size_t index) {
+            : options_.task == jark::BatchTask::Scale && std::any_of(selected_.begin(), selected_.end(), [this](size_t index) {
                 if (index >= files_.size())
                     return false;
                 auto extension = std::filesystem::path(files_[index]).extension().wstring();
@@ -552,8 +560,7 @@ private:
             });
     }
 
-    // 输出格式（与 BatchProcessor 的 writeEncoded 支持范围一致）
-    static constexpr const char* const kOutputFormats[] = { "png", "jpg", "webp", "bmp", "tif" };
+    static constexpr uint32_t kVideoFormatIndex = 5;
 
     // 字符串表 ID（与 stringRes.cpp 中批量处理段落对应）
     static constexpr uint32_t kStrFileList = 59;
@@ -616,6 +623,8 @@ private:
     static constexpr uint32_t kStrStartNumber = 194;  // 起始序号
     static constexpr uint32_t kStrLossyQuality = 220;
     static constexpr uint32_t kStrQualityHint = 221;
+    static constexpr uint32_t kStrOriginalVideo = 222;
+    static constexpr uint32_t kStrOriginalVideoHint = 223;
 
     bool visible_ = false;
     bool focusRequested_ = false;

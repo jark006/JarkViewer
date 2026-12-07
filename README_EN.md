@@ -187,6 +187,7 @@ The left pair demonstrates Document mode; the right pair demonstrates Dithering.
 Press `Ctrl + B` to process images in the current folder:
 
 - **Convert formats**: including HEIC / AVIF / RAW inputs, with JPEG, PNG, WebP, BMP, TIFF and other output formats.
+- **Batch export Live Photo videos**: select "Live Photo video (MP4/MOV)" under Convert formats to extract videos with their original format and audio, without re-encoding. Images without video are skipped.
 - **JPEG / WebP quality**: choose an output quality of 1–100 when converting to these formats or resizing JPEG / WebP images.
 - **Resize**: by percentage, width, height, custom dimensions (stretching allowed), or maximum long edge (shrink only).
 - **Rotate / flip**.
