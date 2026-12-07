@@ -1200,11 +1200,15 @@ public:
                 smoothShift = true;
             }break;
 
+            case VK_OEM_PLUS:
+            case VK_ADD:
             case VK_UP: {
-                // 方向键以窗口客户区中心为锚点，由绘制时的视图状态计算偏移。
+                // 方向键与加减键以窗口客户区中心为锚点，由绘制时的视图状态计算偏移。
                 operateQueue.push({ ActionENUM::zoomIn, kActionPointNone, kActionPointNone });
             }break;
 
+            case VK_OEM_MINUS:
+            case VK_SUBTRACT:
             case VK_DOWN: {
                 operateQueue.push({ ActionENUM::zoomOut, kActionPointNone, kActionPointNone });
             }break;
@@ -1214,11 +1218,13 @@ public:
                 operateQueue.push({ ActionENUM::zoomFix });
             }break;
 
+            case VK_OEM_4: // [
             case VK_PRIOR:
             case VK_LEFT: {
                 operateQueue.push({ ActionENUM::preImg });
             }break;
 
+            case VK_OEM_6: // ]
             case VK_NEXT:
             case VK_RIGHT: {
                 operateQueue.push({ ActionENUM::nextImg });
@@ -1269,19 +1275,11 @@ public:
             }break;
 
             case VK_F1: {
-                operateQueue.push({ ActionENUM::setting, 0 });
-            }break;
-
-            case VK_F2: {
-                operateQueue.push({ ActionENUM::setting, 1 });
-            }break;
-
-            case VK_F3: {
                 operateQueue.push({ ActionENUM::setting, 2 });
             }break;
 
-            case VK_F4: {
-                operateQueue.push({ ActionENUM::setting, 3 });
+            case VK_F2: {
+                operateQueue.push({ ActionENUM::renameImage });
             }break;
 
             case VK_ESCAPE: { // 主画面 ESC：全屏先回到窗口模式；工具窗口仍保留自己的关闭行为。

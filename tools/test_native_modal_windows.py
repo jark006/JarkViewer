@@ -20,7 +20,7 @@ from PIL import Image
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gui_modal import capture_client, close_modal_window, modal_windows, require_foreground, wait_modal_window
+from gui_modal import capture_client, close_modal_window, modal_windows, require_foreground, select_settings_tab, wait_modal_window
 from test_gpu_rendering import BitmapInfo, Session, gdi, key, resize, title, user
 
 
@@ -290,6 +290,7 @@ def main():
                 key(owner, 0x70)
                 child = wait_modal_window(session.proc.pid, owner)
                 session.hwnd = child
+                select_settings_tab(child, 0)
                 geometry(child, "settings", session, owner)
                 close_modal_window(child, owner)
                 session.hwnd = owner
@@ -305,10 +306,10 @@ def main():
             if not args.geometry_only:
                 first_click(session, owner)
             resize(owner, 500, 360)  # 子窗口尺寸必须独立于较小的主客户区。
-            for name, shortcut, ctrl in [("settings", 0x70, False), ("association", 0x71, False),
-                                         ("help", 0x72, False), ("about", 0x73, False),
-                                         ("print", ord("P"), True), ("editor", ord("E"), True),
-                                         ("batch", ord("B"), True), ("rename", ord("R"), True)]:
+            for name, shortcut, ctrl, settings_tab in [("settings", 0x70, False, 0), ("association", 0x70, False, 1),
+                                         ("help", 0x70, False, 2), ("about", 0x70, False, 3),
+                                         ("print", ord("P"), True, None), ("editor", ord("E"), True, None),
+                                         ("batch", ord("B"), True, None), ("rename", 0x71, False, None)]:
                 if args.geometry_only and name in ("association", "help", "about"):
                     continue
                 for iteration in range(1 if args.geometry_only else 2):
@@ -321,6 +322,8 @@ def main():
                         user.keybd_event(0x11, 0, 2, 0)
                     child = wait_modal_window(session.proc.pid, owner)
                     session.hwnd = child
+                    if settings_tab is not None:
+                        select_settings_tab(child, settings_tab)
                     style = user.GetWindowLongW(child, -16) & 0xffffffff
                     check(child != owner and style & 0x00c80000 == 0x00c80000 and not style & 0x40000000,
                           f"{pipeline}/{name}/{iteration}: 独立 HWND 与系统标题栏/关闭菜单")

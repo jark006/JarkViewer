@@ -81,8 +81,8 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 
 | Action | How |
 | --- | --- |
-| Next / previous image | `←` `→`, or click / use the wheel on the left or right window edge |
-| Zoom | Wheel in the window center; numpad `5` toggles between 1:1 and fit-to-window |
+| Next / previous image | `←` `→`, `[` `]`, or click / use the wheel on the left or right window edge |
+| Zoom | Wheel in the window center, or `+` / `-`; numpad `5` toggles between 1:1 and fit-to-window |
 | Pan | Mouse drag, or `W` `A` `S` `D` |
 | Image info (EXIF) | Middle click, `TAB` or `I` |
 | Fullscreen | Double-click the window, `F` or `F11` |
@@ -93,8 +93,8 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 
 | Action | How |
 | --- | --- |
-| Next / previous image | `Click/Wheel` on the left/right window edge, `←` `→`, `PgUp` `PgDn`, `Space` (next image when a still image is shown) |
-| Zoom | `Wheel` in the window center. `↑` and `↓` zoom in and out around the window center. `5` (numpad `5`) toggles between 1:1 and fit-to-window |
+| Next / previous image | `Click/Wheel` on the left/right window edge, `←` `→`, `[` `]`, `PgUp` `PgDn`, `Space` (next image when a still image is shown) |
+| Zoom | `Wheel` in the window center. `↑` / `↓` and `+` / `-` zoom around the window center. Both the main keyboard's `+` / `=` key and numpad plus/minus are supported. `5` (numpad `5`) toggles between 1:1 and fit-to-window |
 | Rotate | `Click/Wheel` on the top-left or top-right corner, `Q` `E` |
 | Pan | Mouse drag, `W` `A` `S` `D`; enable **Settings → General → Reverse WASD panning** to reverse keyboard panning |
 | Image info (EXIF) | `Middle click`, `TAB` or `I` |
@@ -108,14 +108,15 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 | Print | `Click` the bottom-left corner, `Ctrl + P` |
 | Edit and annotate | `Ctrl + E` |
 | Batch processing | `Ctrl + B` |
-| Rename | `Ctrl + R` |
+| Rename | `F2`, `Ctrl + R` |
 | Split an animation | `Ctrl + S` saves every frame as a separate PNG |
-| Settings | `F1` General, `F2` File association, `F3` Help, `F4` About |
+| Help | `F1` |
+| Settings | Context menu → Settings, or the bottom-right corner button; switch between General, File association, Help and About in the settings window |
 | Exit fullscreen / quit | `ESC` exits fullscreen first, or quits in windowed mode; `Ctrl + W` quits directly |
 
 </details>
 
-The Help page in Settings (`F3`) also provides a shortcut reference.
+The Help page in Settings (`F1`) also provides a shortcut reference.
 
 ### 🔎 Browsing features
 
@@ -196,7 +197,7 @@ Press `Ctrl + B` to process images in the current folder:
 
 ## 📁 File management and format association
 
-- **Rename** (`Ctrl + R`): preserves the extension, browsing order and current view. Reopening the folder or changing the sort mode applies the sort order again.
+- **Rename** (`F2` / `Ctrl + R`): preserves the extension, browsing order and current view. Reopening the folder or changing the sort mode applies the sort order again.
 - **Copy / move to a target folder**: adds a number to duplicate names without overwriting existing files.
 - **External editor**: open the current image in a program specified in Settings.
 - **Move to recycle bin**: the confirmation prompt can be disabled in Settings.

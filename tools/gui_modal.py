@@ -69,6 +69,23 @@ def close_modal_window(hwnd, owner, timeout=10):
     raise RuntimeError("closing modal window did not restore its owner")
 
 
+def select_settings_tab(hwnd, index):
+    """按当前标签栏布局切页；非首个标签的坐标用于英文界面的隔离测试。"""
+    require_foreground(hwnd)
+    scale = user.GetDpiForWindow(hwnd) / 96
+    point = wt.POINT(round((30, 110, 180, 240)[index] * scale), round(18 * scale))
+    user.ClientToScreen(hwnd, ct.byref(point))
+    user.SetCursorPos(point.x, point.y)
+    time.sleep(0.15)
+    require_foreground(hwnd)
+    user.mouse_event(2, 0, 0, 0, 0)
+    try:
+        time.sleep(0.06)
+    finally:
+        user.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.25)
+
+
 def capture_client(hwnd, path):
     # Win32 后端的独立交换链不响应 WM_PRINTCLIENT，PrintWindow 会读到黑图。
     # 只在确认前台后读取实际桌面的客户区，验证用户真正看到的内容。

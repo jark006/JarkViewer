@@ -2,12 +2,12 @@
 #
 # Usage examples:
 #   pwsh tools/capture_window.ps1 -Exe x64/Release/JarkViewer.exe -Argument "img.svg" -Out shot.png
-#   pwsh tools/capture_window.ps1 -Exe ... -Argument "img.png" -Keys "{F1}" -Window smallest -Out settings.png
-#   pwsh tools/capture_window.ps1 -Exe ... -Keys "{F1}" -Window smallest -Click "41,95" -Out clicked.png
+#   pwsh tools/capture_window.ps1 -Exe ... -Argument "img.png" -Keys "{F1}" -Window smallest -Out help.png
+#   pwsh tools/capture_window.ps1 -Exe ... -Keys "{F1}" -Window smallest -GeneralTab -Click "41,95" -Out clicked.png
 #   pwsh tools/capture_window.ps1 -Exe ... -Argument "img.png" -Hover "20,300" -Out hover.png
 #
 # -Window main      : main window (default)
-# -Window smallest  : smallest visible window (e.g. the settings window opened by F1)
+# -Window smallest  : smallest visible window (e.g. the help page opened by F1)
 # -Window child     : smallest visible window that is not the main one (settings/editor/batch)
 # -Click "x,y"      : click at logical client coordinates; physical scale is derived from
 #                     the window width and -LogicWidth (default 1000)
@@ -24,6 +24,7 @@ param(
     [ValidateSet("main", "smallest", "child")]
     [string]$Window = "main",
     [string]$Click = "",
+    [switch]$GeneralTab,        # after F1 opens Help, select the General tab before other clicks
     [string]$Hover = "",
     [string]$Drag = "",
     [string]$RightClick = "",    # right click at logical client coords (context menu)
@@ -170,14 +171,17 @@ try {
         }
     }
 
-    if ($Click -ne "") {
+    $clickSequence = @()
+    if ($GeneralTab) { $clickSequence += "30,18" }
+    if ($Click -ne "") { $clickSequence += $Click }
+    foreach ($clickPoint in $clickSequence) {
         [void](Activate-Window $hwnd)
 
         $windowRect = New-Object JarkCapture+RECT
         [void][JarkCapture]::GetWindowRect($hwnd, [ref]$windowRect)
         $scale = ($windowRect.Right - $windowRect.Left) / [double]$LogicWidth
 
-        $parts = $Click.Split(",")
+        $parts = $clickPoint.Split(",")
         $point = New-Object JarkCapture+POINT
         $point.X = [int]([int]$parts[0] * $scale)
         $point.Y = [int]([int]$parts[1] * $scale)

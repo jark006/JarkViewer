@@ -95,9 +95,9 @@ def main():
         window_width, window_height = round(1000 * scale), round(800 * scale)
         child_width = round(680 * scale) + 2 * frame
         write_settings(root / SETTINGS_NAME, rect=(0, 0, window_width, window_height), UI_Mode=mode)
-        command = ["pwsh", "-NoProfile", "-File", str(capture_script), "-Exe", str(exe),
+        command = ["pwsh.exe", "-NoProfile", "-File", str(capture_script), "-Exe", str(exe),
                    "-Argument", "--lang 0", "-Keys", "{F1}", "-Out", str(root / f"{name}.png"),
-                   "-Window", "child", "-Screen", "-WaitMs", "800", "-AfterKeysMs", "400", "-LogicWidth", str(child_width)]
+                   "-Window", "child", "-GeneralTab", "-Screen", "-WaitMs", "800", "-AfterKeysMs", "400", "-LogicWidth", str(child_width)]
         # 控件定位来自截图的物理像素；让捕获脚本按物理窗口宽度换算，避免二次 DPI 缩放。
         if click:
             command.extend(["-Click", f"{click[0] - frame},{click[1] - title}"])

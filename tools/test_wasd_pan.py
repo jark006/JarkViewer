@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gui_modal import InputState, capture_client, close_modal_window, require_foreground, wait_modal_window
+from gui_modal import InputState, capture_client, close_modal_window, require_foreground, select_settings_tab, wait_modal_window
 from settings_fixture import SETTINGS_NAME, read_settings, write_settings
 
 
@@ -179,8 +179,9 @@ def main():
         key("W")
 
     def toggle(hwnd):
-        key(0x70)  # F1
+        key(0x70)  # F1 打开帮助，再切至常规页。
         child = wait_modal_window(process.pid, hwnd)
+        select_settings_tab(child, 0)
         scale = user.GetDpiForWindow(child) / 96
         move(child, 178 * scale, 242 * scale)  # 第六行右列，原生客户区没有 ImGui 标题栏。
         user.mouse_event(2, 0, 0, 0, 0)

@@ -11,6 +11,7 @@
 | 解码路由、格式、EXIF、方向 | 生成语料的 `--probe --full`；EXIF 编码另跑 `--exif-test`；实开相关格式确认原图接管 |
 | 几何、旋转、缩放 | `--navigation-test`、`--resample-test` |
 | WASD 平移、反向设置、方向键缩放锚点 | `test_wasd_pan.py` |
+| 看图快捷键、功能键映射 | `test_viewer_shortcuts.py`（硬件/WARP；加减键中心缩放、方括号翻页、F1 帮助、F2 重命名、F3/F4 无动作），帮助页另跑 `test_help_page.py` |
 | 图像缓存、预读、内存 | `--cache-test`、`test_cache_budget.ps1` |
 | 重命名与浏览顺序 | `--cache-test`、`test_rename_order.py`；改动导航时再跑 `--navigation-test`、`test_navigation.ps1` |
 | 超大不透明位图、JXL 显示层级 | `--resample-test`、`--cache-test`、`--thumbnail-test`、`test_large_image.py`、`test_jxl_decode.py`；对照原图接管、缩放耗时、平移像素和工作集，核验 RGB/灰度/alpha |
@@ -158,6 +159,7 @@ python -I tools/test_native_modal_windows.py --exe x64/Release/JarkViewer.exe --
 python -I tools/test_help_page.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_theme_controls.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_wasd_pan.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_viewer_shortcuts.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_edge_hover.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_gui_focus.py
 python -I tools/test_exif_refresh.py --exe x64/Release/JarkViewer.exe

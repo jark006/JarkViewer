@@ -70,6 +70,12 @@ def main():
     check(all([row.split("\t")[1] for row in catalog[206]] ==
               [row.split("\t")[1] for row in catalogs[0][206]] for catalog in catalogs),
           "六种语言的看图快捷键一致")
+    for language, catalog in enumerate(catalogs):
+        check(catalog[206][0].split("\t")[1] == "← / →|PgUp / PgDn|[ / ]" and
+              catalog[206][2].split("\t")[1] == "↑ / ↓|+ / -" and
+              catalog[207][3].split("\t")[1] == "F2|Ctrl+R" and
+              catalog[207][9].split("\t")[1] == "F1",
+              f"语言 {language} 新旧快捷键与功能键映射正确")
     print(f"PASS language catalogs: 6 x {sum(counts.values())} actions", flush=True)
 
     user, gdi, kernel = ct.windll.user32, ct.windll.gdi32, ct.windll.kernel32
@@ -171,9 +177,9 @@ def main():
                 if attached:
                     user.AttachThreadInput(current, other, False)
                 check(user.GetForegroundWindow() == hwnd, "测试窗口已聚焦")
-                user.keybd_event(0x72, 0, 0, 0)  # F3 直接打开帮助
+                user.keybd_event(0x70, 0, 0, 0)  # F1 直接打开帮助
                 time.sleep(0.08)
-                user.keybd_event(0x72, 0, 2, 0)
+                user.keybd_event(0x70, 0, 2, 0)
                 time.sleep(0.4)
                 owner = hwnd
                 hwnd = wait_modal_window(process.pid, owner)

@@ -158,6 +158,7 @@ try {
     $owner=$hwnd
     $hwnd=[NavigationCheck]::GetForegroundWindow()
     if($hwnd -eq $owner -or [NavigationCheck]::GetWindow($hwnd,4) -ne $owner){ throw 'Native settings window missing' }
+    Click-At (30*$s) (18*$s) # F1 打开帮助；切回常规页再验证缓存与鸟瞰设置。
     Save-Shot '08-settings'
     if($CheckSettings) {
         # 此分支只在临时目录的独立程序副本运行，坐标基于简体中文常规页。
