@@ -34,6 +34,7 @@ public:
     // 右键菜单「导出视频」是否可点：当前资源里得有内嵌/侧车视频（实况照片、视频文件）。
     // 菜单是静态构建的，靠它按当前状态置灰——不可点时也就不用弹"没有视频"的提示框。
     virtual bool hasExportableVideo() const { return false; }
+    virtual bool canSetBackground() const { return false; }
 
     virtual void OnResize(UINT width, UINT height) = 0;
     virtual void OnDpiChanged() { (void)0; } // 默认只需刷新缩放；子类可顺带重建按 DPI 缩放的资源

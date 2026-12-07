@@ -194,6 +194,7 @@
     <ClCompile Include="src\VideoPlayback.cpp" />
     <ClCompile Include="src\AiPrompt.cpp" />
     <ClCompile Include="src\exifParse.cpp" />
+    <ClCompile Include="src\BackgroundService.cpp" />
     <ClCompile Include="src\BatchProcessor.cpp" />
     <ClCompile Include="src\jarkUtils.cpp" />
     <ClCompile Include="src\Localization.cpp" />
@@ -247,6 +248,7 @@
     <ClInclude Include="include\VideoPlayback.h" />
     <ClInclude Include="include\AiPrompt.h" />
     <ClInclude Include="include\exifParse.h" />
+    <ClInclude Include="include\BackgroundService.h" />
     <ClInclude Include="include\BatchProcessor.h" />
     <ClInclude Include="include\FileAssociationManager.h" />
     <ClInclude Include="include\FileAssociationNaming.h" />

@@ -13,6 +13,8 @@ pwsh ./buildRelease.ps1
 
 `buildRelease.ps1` 当前写明了 Visual Studio 18 Community 的 MSBuild 路径。换机器时先检查该路径；找不到工具链不能算构建通过。Release 主程序在 `x64/Release/JarkViewer.exe`，查看器中间文件在 `JarkViewer/x64/<Configuration>`。
 
+设置桌面/锁屏背景模块使用 Windows SDK 自带的 C++/WinRT 头文件和 `windowsapp.lib`，不增加第三方运行库、应用包身份或 UWP 工程。调用 WinRT 异步接口的工作线程初始化为 MTA，查看器主 UI 继续沿用 STA。
+
 构建期间不要改源码，也不要运行会原地修改文件的反向验证。等待自己启动的构建进程退出；不要等全部 `MSBuild.exe` 消失，节点复用进程可能长期驻留。
 
 ## 第三方静态库

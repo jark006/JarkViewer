@@ -9,6 +9,7 @@
 #include "ImageAnnotator.h"
 #include "Localization.h"
 #include "BatchProcessor.h"
+#include "BackgroundService.h"
 #include "CanvasRenderer.h"
 #include "ImageResampler.h"
 #include "InfoScreen.h"
@@ -315,8 +316,8 @@ namespace {
     std::string runLanguageTest() {
         std::string report;
         const uint32_t sampleIds[] = { 1, 2, 28, 39, 41, 54, 124, 126, 127, 129, 146, 149, 151, 156, 165, 190, 191, 192, 193,
-            196, 197, 198, 199, 200, 213, 222, 223 }; // 含导航/音频/打印提示/分类帮助/实况导出文案
-        const uint32_t wideIds[] = { 1, 13, 30, 49 };            // 窗口标题/窗口创建失败/删除到回收站/批量无图提示
+            196, 197, 198, 199, 200, 213, 222, 223, 224, 225, 226 };
+        const uint32_t wideIds[] = { 1, 13, 30, 49, 62, 63, 64, 65, 66 };
 
         const uint32_t savedLanguage = GlobalVar::settingParameter.UI_LANG;
 
@@ -3703,6 +3704,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     bool languageTest = false;
     bool batchTest = false;
     bool batchRegressionTest = false;
+    bool backgroundTest = false;
     bool annotateTest = false;
     bool navigationTest = false;
     bool colorTest = false;
@@ -3753,6 +3755,10 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         }
         if (argv[i] == L"--batch-test") {
             batchRegressionTest = true;
+            continue;
+        }
+        if (argv[i] == L"--background-test") {
+            backgroundTest = true;
             continue;
         }
         if (argv[i] == L"--batch") {
@@ -3917,7 +3923,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
 
     // 合成类自检不需要输入文件（用合成底图/纯逻辑断言），用真实图片只是额外输出可视化结果
-    if (targets.empty() && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !printTest && !cacheTest && thumbnailWriter < 0) {
+    if (targets.empty() && !backgroundTest && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !printTest && !cacheTest && thumbnailWriter < 0) {
         std::println("usage: JarkViewer.exe --probe <file> [<file>...] [--out <report>]");
         return 2;
     }
@@ -3929,6 +3935,16 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
             report.write(line.data(), static_cast<std::streamsize>(line.size())) << '\n';
     };
 
+    if (backgroundTest) {
+        if (batchOptions.outputDirectory.empty()) {
+            emit("[FAIL] --background-test requires --out-dir");
+            return 2;
+        }
+        std::ostringstream output;
+        const bool ok = runBackgroundTests(output, batchOptions.outputDirectory);
+        emit(output.str());
+        return ok ? 0 : 1;
+    }
     if (navigationTest) {
         const auto text = runNavigationTest();
         emit(text);

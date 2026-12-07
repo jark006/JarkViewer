@@ -12,6 +12,7 @@
 | 几何、旋转、缩放 | `--navigation-test`、`--resample-test` |
 | WASD 平移、反向设置、方向键缩放锚点 | `test_wasd_pan.py` |
 | 看图快捷键、功能键映射 | `test_viewer_shortcuts.py`（硬件/WARP；加减键中心缩放、方括号翻页、F1 帮助、F2 重命名、F3/F4 无动作），帮助页另跑 `test_help_page.py` |
+| 设置桌面壁纸 / 锁屏背景 | `test_background.py`；`--background-test --out-dir <TEMP新目录>` 自检，均不改系统背景。实际个性化策略、多屏桌面和锁屏外观需人工验收 |
 | 图像缓存、预读、内存 | `--cache-test`、`test_cache_budget.ps1` |
 | 重命名与浏览顺序 | `--cache-test`、`test_rename_order.py`；改动导航时再跑 `--navigation-test`、`test_navigation.ps1` |
 | 超大不透明位图、JXL 显示层级 | `--resample-test`、`--cache-test`、`--thumbnail-test`、`test_large_image.py`、`test_jxl_decode.py`；对照原图接管、缩放耗时、平移像素和工作集，核验 RGB/灰度/alpha |
@@ -106,6 +107,7 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `--thumbnail-test --out-dir <目录>` | 持久缓存、LRU、并发、清理 epoch 与本地解码兜底 |
 | `--shell-thumbnail <图片> --out-dir <目录>` | Shell 缩略图提取、方向和透明度 |
 | `--batch-test` | 原子保存、同批输入保护、失败保留、16 位透明图转换 |
+| `--background-test --out-dir <TEMP新目录>` | 桌面/锁屏接口只读激活、静态背景准备、位深/透明/旋转、覆盖保护、失败与 worker 生命周期；不调用系统设置接口 |
 | `--lang-test` | 窄/宽字符串表抽样，辅助检查 ID 与文案 |
 | `--timeline-test <媒体...>` | 原始时间戳、共同起点、跳转下界、暂停预览、拖动、重播与 EOF |
 | `--video-test <媒体...>` | 暂停、双向 seek 首帧、单帧、EOF、重播、拖动；纯音频走无帧断言 |
@@ -160,6 +162,7 @@ python -I tools/test_help_page.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_theme_controls.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_wasd_pan.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_viewer_shortcuts.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_background.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_edge_hover.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_gui_focus.py
 python -I tools/test_exif_refresh.py --exe x64/Release/JarkViewer.exe
@@ -175,6 +178,8 @@ python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file
 `test_settings_storage.py` 在 TEMP 通过正常启动和退出验证 2.0 开关组合、同名原子替换、保存失败后的重试、窗口几何、Unicode 路径、关联、临时语言、无效字段回默认以及损坏或未知版本的保护。可追加 `--legacy-db <2.0生成的配置副本>` 核验正式版生成的设置。
 
 `test_native_modal_windows.py` 在硬件和 WARP 下用主窗口右下边缘按钮打开设置，等子窗口出现后在其外松手，再验证首个真实点击切换复选框。`test_print_preview.py --wheel-only` 可定向验证滑块滚轮。导航语料要有足够同目录图片（建议 20 张），缩略图带两侧可能留空，应点击当前图相邻的实际项目。文字回归必须同时断言输入变化和画布预览，不能只保存截图；Unicode `WM_CHAR` 只覆盖上屏结果，候选窗组字还需真实输入法检查。
+
+`test_background.py` 使用 `JARKVIEWER_BACKGROUND_TEST_DIRECTORY` 将生成背景与系统调用请求写入 TEMP，后台在该变量非空时绝不调用 Windows 设置接口；覆盖路径超出进程 TEMP 时失败，不回退真实设置。它通过系统原生菜单点击桌面/锁屏，核对完整图像、旋转、EXIF 方向、透明、GIF 首帧、LIVP 静态图、SVG、重复设置不同文件名和损坏输入置灰。`JARKVIEWER_BACKGROUND_TEST_DENIED=1` 仅在该模式内模拟系统拒绝，检查错误提示与本次输出清理。`--background-test` 另外验证 16 位 alpha、不可覆盖已有目标、取消/回收/重启，以及系统接口只读激活；所有自动回归不修改真实桌面、锁屏或组织策略。
 
 `test_music_player.py` 在 TEMP 生成带非方形 JPEG/PNG 封面的 MP3/FLAC/M4A、无封面 WAV，以及同时有普通视频轨和封面的 MP4。GPU/WARP 窗口回归检查音乐条带常驻、视频条带自动隐藏、暂停/播放中跳转保留状态、以松手坐标精确定位、取消按钮手势、频谱与圆形封面旋转、暂停冻结及小窗口布局。拖动用松手前的屏幕像素验证填充位置和时间字形变化，不能依靠截图消息或松手后的刷新补救。所有输入前验证前台 HWND；受影响的媒体状态机与频谱另跑 `--video-test <上述媒体...> --out <TEMP报告>` 和 `--spectrum-test --out <TEMP报告>`。
 

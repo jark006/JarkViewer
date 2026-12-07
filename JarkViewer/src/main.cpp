@@ -1,6 +1,7 @@
 #include "jarkUtils.h"
 
 #include "BatchWindow.h"
+#include "BackgroundService.h"
 #include "UiHost.h"
 #include "EditorWindow.h"
 #include "CanvasRenderer.h"
@@ -346,6 +347,7 @@ public:
     }
 
     ~JarkViewerApp() {
+        backgroundService_.shutdown();
         BatchWindow::instance().shutdown();
         jark::ThumbnailService::instance().shutdown();
         navigation.releaseTextures();
@@ -1361,6 +1363,19 @@ public:
 
         case ContextMenu::exportVideo: {
             exportCurrentVideo();
+        }break;
+
+        case ContextMenu::setDesktopBackground:
+        case ContextMenu::setLockScreenBackground: {
+            if (canSetBackground()) {
+                const auto target = static_cast<ContextMenu>(wParam) == ContextMenu::setDesktopBackground ?
+                    jark::BackgroundTarget::Desktop : jark::BackgroundTarget::LockScreen;
+                if (!backgroundService_.start(imgFileList[curFileIdx], curPar.rotation, target))
+                    break;
+                backgroundStatus_ = getUIString(kStrSettingBackground);
+                backgroundStatusUntil_ = std::chrono::steady_clock::time_point::max();
+                markPresentRequested();
+            }
         }break;
 
         case ContextMenu::toggleExifDisplay: {
@@ -2395,6 +2410,59 @@ public:
         return currentVideoSource() != nullptr;
     }
 
+    bool canSetBackground() const override {
+        return !backgroundService_.busy() && !pendingLoad_ &&
+            curFileIdx >= 0 && curFileIdx < static_cast<int>(imgFileList.size()) &&
+            imgFileList[curFileIdx] != m_wndCaption && curPar.imageAssetPtr &&
+            curPar.imageAssetPtr->placeholder == PlaceholderKind::None &&
+            (!curPar.imageAssetPtr->primaryFrame.empty() || !curPar.imageAssetPtr->frames.empty());
+    }
+
+    jark::BackgroundService backgroundService_;
+    static constexpr uint32_t kStrSettingBackground = 224;
+    static constexpr uint32_t kStrDesktopBackgroundSet = 225;
+    static constexpr uint32_t kStrLockBackgroundSet = 226;
+    static constexpr uint32_t kStrBackgroundFailedW = 65;
+    static constexpr uint32_t kStrBackgroundFailureHintW = 66;
+    std::string backgroundStatus_;
+    std::chrono::steady_clock::time_point backgroundStatusUntil_{};
+
+    void updateBackgroundStatus() {
+        // 工具窗禁用了主窗口，不能在它下面再弹错误框；失焦时也不抢回前台。
+        if (!anyWindowVisible() && GetForegroundWindow() == m_hWnd) {
+            if (auto result = backgroundService_.takeResult()) {
+                if (result->succeeded) {
+                    backgroundStatus_ = getUIString(result->target == jark::BackgroundTarget::Desktop ?
+                        kStrDesktopBackgroundSet : kStrLockBackgroundSet);
+                    backgroundStatusUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+                }
+                else {
+                    backgroundStatus_.clear();
+                    const auto text = std::format(L"{}\n0x{:08X}\n\n{}", getUIStringW(kStrBackgroundFailedW).c_str(),
+                        static_cast<unsigned long>(result->error), getUIStringW(kStrBackgroundFailureHintW).c_str());
+                    MessageBoxW(m_hWnd, text.c_str(), getUIStringW(1), MB_OK | MB_ICONERROR);
+                }
+                markPresentRequested();
+            }
+        }
+        if (!backgroundStatus_.empty() && std::chrono::steady_clock::now() >= backgroundStatusUntil_) {
+            backgroundStatus_.clear();
+            markPresentRequested();
+        }
+    }
+
+    void drawBackgroundStatus() {
+        if (backgroundStatus_.empty())
+            return;
+        const float padding = static_cast<float>(dp(10));
+        const auto size = ImGui::CalcTextSize(backgroundStatus_.c_str());
+        const ImVec2 top = uiPos((winWidth - size.x) * 0.5f - padding, static_cast<float>(dp(14)));
+        auto* draw = ImGui::GetForegroundDrawList();
+        draw->AddRectFilled(top, { top.x + size.x + padding * 2, top.y + size.y + padding * 2 },
+            IM_COL32(30, 30, 30, 235), static_cast<float>(dp(5)));
+        draw->AddText({ top.x + padding, top.y + padding }, IM_COL32_WHITE, backgroundStatus_.c_str());
+    }
+
     // 导出实况照片/视频文件里的视频：数据本来就是完整容器（livp 解包的 .mov、
     // Android 尾部切片、Samsung 尾部 MP4、或整个视频文件），原样落盘即可。
     void exportCurrentVideo() {
@@ -3021,6 +3089,7 @@ public:
 
         drawOverlayUi();
         drawExifPanel();
+        drawBackgroundStatus();
         drawLiveBadge();
         drawLoadingBadge();
         navigation.draw(currentSourceImage(), uiPos(0.0f, 0.0f));
@@ -3038,7 +3107,7 @@ public:
         const bool windowVisible = anyWindowVisible();
 
         auto& uiHost = jark::ui::UiHost::instance();
-        uiHost.setUiVisible(hasOverlayUi() || (showExif && !hidesOverlayUi()) || windowVisible);
+        uiHost.setUiVisible(hasOverlayUi() || (showExif && !hidesOverlayUi()) || windowVisible || !backgroundStatus_.empty());
 
         // 本帧刚被关掉的窗口还画在这一帧的画面里，要再补一帧把它擦掉；
         // 否则主循环直接进空闲分支，屏幕停在旧画面上，看起来就是“点了关闭按钮卡住”。
@@ -3047,6 +3116,7 @@ public:
     }
 
     void DrawScene() {
+        updateBackgroundStatus();
         if (!firstSceneDrawn_) {
             firstSceneDrawn_ = true;
             jarkUtils::startupTraceMark("first scene drawn");

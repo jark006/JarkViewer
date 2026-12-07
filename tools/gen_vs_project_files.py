@@ -44,7 +44,7 @@ OWN_GROUPS = {
     "Core": {"jarkUtils", "Localization", "stringRes", "LRU", "ThumbnailService",
              "FileAssociationManager", "FileAssociationNaming", "ThumbnailRegistrar",
              "ThumbnailProviderGuids", "framework", "targetver", "BatchProcessor",
-             "MappedFileReader", "SettingsStore"},
+             "MappedFileReader", "SettingsStore", "BackgroundService"},
     "ThirdParty\\tinyxml2": {"tinyxml2"},
 }
 OWN_BY_STEM = {stem: group for group, stems in OWN_GROUPS.items() for stem in stems}

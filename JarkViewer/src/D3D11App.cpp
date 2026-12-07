@@ -998,6 +998,12 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
     const auto* app = reinterpret_cast<const D3D11App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     const UINT exportFlags = MF_STRING | ((app && app->hasExportableVideo()) ? 0u : MF_GRAYED);
     AppendMenuW(hMenu, exportFlags, (UINT_PTR)ContextMenu::exportVideo, getUIStringW(60));
+    constexpr uint32_t kStrBackgroundMenuW = 62, kStrDesktopBackgroundW = 63, kStrLockBackgroundW = 64;
+    HMENU backgroundMenu = CreatePopupMenu();
+    const UINT backgroundFlags = MF_STRING | ((app && app->canSetBackground()) ? 0u : MF_GRAYED);
+    AppendMenuW(backgroundMenu, backgroundFlags, (UINT_PTR)ContextMenu::setDesktopBackground, getUIStringW(kStrDesktopBackgroundW));
+    AppendMenuW(backgroundMenu, backgroundFlags, (UINT_PTR)ContextMenu::setLockScreenBackground, getUIStringW(kStrLockBackgroundW));
+    AppendMenuW(hMenu, MF_POPUP | backgroundFlags, reinterpret_cast<UINT_PTR>(backgroundMenu), getUIStringW(kStrBackgroundMenuW));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleExifDisplay, getUIStringW(28));

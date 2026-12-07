@@ -465,6 +465,9 @@
     <ClCompile Include="src\exifParse.cpp">
       <Filter>Metadata</Filter>
     </ClCompile>
+    <ClCompile Include="src\BackgroundService.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
     <ClCompile Include="src\BatchProcessor.cpp">
       <Filter>Core</Filter>
     </ClCompile>
@@ -619,6 +622,9 @@
     </ClInclude>
     <ClInclude Include="include\exifParse.h">
       <Filter>Metadata</Filter>
+    </ClInclude>
+    <ClInclude Include="include\BackgroundService.h">
+      <Filter>Core</Filter>
     </ClInclude>
     <ClInclude Include="include\BatchProcessor.h">
       <Filter>Core</Filter>

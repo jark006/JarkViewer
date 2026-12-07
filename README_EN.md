@@ -200,6 +200,7 @@ Press `Ctrl + B` to process images in the current folder:
 - **Rename** (`F2` / `Ctrl + R`): preserves the extension, browsing order and current view. Reopening the folder or changing the sort mode applies the sort order again.
 - **Copy / move to a target folder**: adds a number to duplicate names without overwriting existing files.
 - **External editor**: open the current image in a program specified in Settings.
+- **Set as background**: use the context menu to set desktop wallpaper or the lock screen background. Uses the full image with the current rotation; animations use the first frame, Live Photos use the still image, and transparent areas use white. Desktop wallpaper applies to all monitors with the existing Windows fit mode; lock screen personalization must be allowed by the system.
 - **Move to recycle bin**: the confirmation prompt can be disabled in Settings.
 - **File associations and thumbnails**: select formats on the File association page in Settings and apply to associate them with JarkViewer. Place `JarkThumbnailProvider.dll` beside the main executable to also enable File Explorer thumbnails for JXL, AVIF, HEIC, macOS ICNS and other formats.
 - **File properties**: opens the system properties dialog.

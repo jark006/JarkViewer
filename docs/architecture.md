@@ -50,6 +50,7 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 - 视频解码可交付同设备 GPU 帧引用，帧队列有背压，引用必须覆盖呈现使用期；共用 D3D11 immediate context 开启多线程保护。关闭时先回收解码线程、清帧引用，再销毁渲染器和设备，不能复用跨窗口裸纹理。
 - `ImageDatabase` 析构须在派生类成员销毁前停止缓存预读线程。停止标记在 `preload_mutex` 内设置，再 notify / join，避免检查 predicate 与入睡之间漏通知。
 - 批处理和尺寸预览使用可回收的 `jthread`，查看器析构先 `BatchWindow::shutdown()`。TLS 中的 `ImageDatabase(false)` 不启动预读线程，避免在 Windows loader lock 下析构时 join 子线程而死锁。
+- 设置背景由查看器持有的 `BackgroundService` 在独立 MTA 线程解码/写入/调用系统接口，只交付结果，不持有 HWND 或 UI 图像。析构先 request_stop/join，准备阶段取消则不应用；已经进入系统调用则等待完成后退出。
 - 同进程换窗口前必须真正销毁旧 HWND：单独投递 `WM_DESTROY` 不会销毁窗口。`OnDestroy()` 防重入，并在窗口仍存活时先 `UiHost::shutdown()`，再 `DestroyWindow()`；否则后续消息可能调用已析构对象。
 - `UiHost::init()` 接管新窗口前完整 shutdown / 重建；不能靠 HWND 或设备指针相等认定可复用，系统可能复用地址和句柄。
 
