@@ -12,6 +12,7 @@
 | 几何、旋转、缩放 | `--navigation-test`、`--resample-test` |
 | WASD 平移、反向设置、方向键缩放锚点 | `test_wasd_pan.py` |
 | 图像缓存、预读、内存 | `--cache-test`、`test_cache_budget.ps1` |
+| 重命名与浏览顺序 | `--cache-test`、`test_rename_order.py`；改动导航时再跑 `--navigation-test`、`test_navigation.ps1` |
 | 超大不透明位图、JXL 显示层级 | `--resample-test`、`--cache-test`、`--thumbnail-test`、`test_large_image.py`、`test_jxl_decode.py`；对照原图接管、缩放耗时、平移像素和工作集，核验 RGB/灰度/alpha |
 | ICC、SVG、文件排序 | 分别跑 `--color-test`、`--svg-test`、`--sort-test` |
 | 缩略图服务、Shell 链路 | `--thumbnail-test`、`--shell-thumbnail`、导航 GUI 回归 |
@@ -70,6 +71,8 @@ pwsh tools/verify_source_invariant_checks.ps1
 
 JPEG 保存质量的界面回归使用 `python -I tools/test_jpeg_quality.py --exe x64/Release/JarkViewer.exe --out <TEMP新报告目录>`。它在独立 exe/设置下生成图片，验证编辑另存、覆盖、1–100 范围、PNG 像素保持、批量转换/缩放和最小窗口可达性；使用 Pillow 读取实际 JPEG 量化表确认质量，不能只按文件体积判断。报告目录需为本次新目录，结果写入 `report.json`，保留截图与输出文件；`--batch-only` 可定向重跑批处理部分。
 
+重命名回归使用 `python -I tools/test_rename_order.py --exe x64/Release/JarkViewer.exe --out <TEMP新报告目录>`。在硬件/WARP 的隔离副本下连续改名，用标题序号、实际画布像素、解码和 GPU 上传日志核对浏览顺序、倍率/平移/旋转与缓存保持；同名冲突和文件共享锁分别验证校验/磁盘失败路径，重新打开目录后验证恢复实际排序。仅改名合成图片，核对前后文件哈希，报告为 `report.json`。
+
 超大图实机对照使用 `python -I tools/test_large_image.py --exe <原版或新版.exe> --image <只读原图> --size 43890x38875 --out <TEMP报告目录>`。脚本把输入复制到隔离目录，避免邻图预读干扰；以标题末尾的实际尺寸确认原图接管（文件名含尺寸不能算就绪），记录逐次缩放、平移像素变化、工作集和原图 SHA-256。新版可追加 `--expect-single-decode` 验证缩略图没有重复完整解码。计时含稳定等待和截图，不代表单帧 GPU 时间。`python -I tools/test_jxl_decode.py --exe <新版.exe> --out <TEMP报告目录>` 用 FFmpeg/libjxl 生成无损 RGB、灰度和透明样本，并在 100% 下比对实际窗口像素。GUI 串行执行。
 
 入口是 `JarkViewer.exe --probe`。显式传 `--out`，否则报告默认落在工作目录的 `decode-probe.txt`。GUI 子系统输出不适合依赖终端；在交互式 PowerShell 中管道可确保等待进程退出，报告写完后再读取：
@@ -90,7 +93,7 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `--annotate --annotate-out <目录>` | 合成底图和标注像素断言，无需图片 |
 | `--color-test` | ICC 恒等跳过、alpha 保留、串并行一致、P3 已知落点 |
 | `--resample-test` | 四种旋转、两种通道、平滑块复用、超宽位图边界 |
-| `--cache-test` | 字节预算、LRU、外部持有、至少两条、预取边界 |
+| `--cache-test` | 字节预算、LRU、外部持有、至少两条、预取边界；改名迁移及取消/重请求的在途竞态 |
 | `--spectrum-test` | 频段、电平、直流过滤、衰减、按播放位置取帧 |
 | `--svg-test` | CSS 折叠、直通 alpha、区域/旋转、filter/textPath 能力边界 |
 | `--sort-test` | 自然序、时间/大小排序及当前图片下标 |

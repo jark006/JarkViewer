@@ -2765,6 +2765,109 @@ namespace {
                 std::format("共享像素只算一次（{} 字节）", shared.memoryBytes()));
         }
 
+        // 改名迁移保持同一份像素与邻图缓存；路径变化不算一次访问，不提升 LRU。
+        {
+            TestCache cache;
+            cache.setCapacity(3);
+            put(cache, L"old");
+            auto original = cache.tryGetPtr(L"old");
+            put(cache, L"neighbor");
+            put(cache, L"recent");
+            const auto before = cache.stats();
+            check(cache.renameKey(L"old", L"renamed"), "改名：迁移已解码条目");
+            const auto after = cache.stats();
+            check(after.entries == before.entries && after.bytes == before.bytes && after.decodes == before.decodes,
+                "改名：条数、字节与解码计数不变");
+            check(!cache.tryGetPtr(L"old"), "改名：旧路径不再命中");
+            // 先验证 LRU 再读取新键，避免测试本身把条目刷新到队首。
+            put(cache, L"newest");
+            check(!cache.tryGetPtr(L"renamed") && cache.tryGetPtr(L"neighbor"),
+                "改名：保留原 LRU 位置，邻图缓存不失效");
+            check(cache.renameKey(L"renamed", L"restored", original) && cache.tryGetPtr(L"restored") == original,
+                "改名：已淘汰时复用界面持有的同一份真图");
+            check(cache.renameKey(L"restored", L"again") && cache.tryGetPtr(L"again") == original,
+                "改名：连续迁移保持 shared_ptr 与像素身份");
+            check(cache.renameKey(L"again", L"again") && cache.tryGetPtr(L"again") == original,
+                "改名：同路径调用不丢失条目");
+            put(cache, L"stale-target");
+            check(cache.renameKey(L"again", L"stale-target") && cache.tryGetPtr(L"stale-target") == original,
+                "改名：目标残留缓存被当前图替换");
+            const auto bytes = cache.bytes();
+            check(!cache.renameKey(L"missing", L"absent") && !cache.tryGetPtr(L"absent") && cache.bytes() == bytes,
+                "改名：尚未解码时不伪造图像或改变字节计数");
+            ImageAsset failure;
+            failure.placeholder = PlaceholderKind::DecodeFailed;
+            failure.placeholderDetail = L"bad";
+            failure.placeholderStamp = 1;
+            const auto beforeFailure = cache.bytes();
+            cache.put(L"bad", std::move(failure));
+            cache.renameKey(L"bad", L"a-much-longer-failed-image-path");
+            const auto renamedFailure = cache.tryGetPtr(L"a-much-longer-failed-image-path");
+            check(renamedFailure && renamedFailure->placeholderDetail == L"a-much-longer-failed-image-path" &&
+                renamedFailure->placeholderStamp == 0, "改名：失败占位更新路径并重新绘制提示");
+            check(renamedFailure && cache.bytes() == beforeFailure + renamedFailure->memoryBytes(),
+                "改名：占位路径变长后字节计量仍一致");
+        }
+
+        // 用条件变量固定在途/排队次序，不靠大图耗时碰运气。析构先放行 loader 再回收线程。
+        {
+            class ControlledCache : public ImageAssetCache {
+                std::mutex mutex_;
+                std::condition_variable wake_;
+                std::vector<std::wstring> started_;
+                size_t released_ = 0;
+            public:
+                ~ControlledCache() override {
+                    releaseThrough(SIZE_MAX);
+                    stopPreloadWorker();
+                }
+                ImageAsset loader(const std::wstring& key) override {
+                    std::unique_lock lock(mutex_);
+                    started_.push_back(key);
+                    const size_t call = started_.size();
+                    wake_.notify_all();
+                    wake_.wait(lock, [&] { return released_ >= call; });
+                    ImageAsset asset;
+                    asset.primaryFrame = cv::Mat(1, 1, CV_8UC1, cv::Scalar(static_cast<double>(call))).clone();
+                    return asset;
+                }
+                bool waitFor(size_t call, const std::wstring& key) {
+                    std::unique_lock lock(mutex_);
+                    return wake_.wait_for(lock, std::chrono::seconds(3), [&] { return started_.size() >= call; }) &&
+                        started_[call - 1] == key;
+                }
+                void releaseThrough(size_t call) {
+                    std::lock_guard lock(mutex_);
+                    released_ = call;
+                    wake_.notify_all();
+                }
+            } cache;
+            cache.requestPreload(L"old");
+            check(cache.waitFor(1, L"old"), "改名竞态：旧路径解码已在途");
+            cache.requestPreloadBatch({ L"target", L"neighbor" });
+            check(!cache.renameKey(L"old", L"target"), "改名竞态：取消旧路径与目标路径的请求");
+            cache.requestPreloadBatch({ L"target", L"old" }); // 同名新请求必须有独立编号。
+            cache.releaseThrough(1);
+            check(cache.waitFor(2, L"neighbor") && !cache.tryGetPtr(L"old") && !cache.tryGetPtr(L"target"),
+                "改名竞态：丢弃在途旧结果和排队旧目标，邻图继续解码");
+            cache.releaseThrough(2);
+            check(cache.waitFor(3, L"target") && cache.tryGetPtr(L"neighbor"),
+                "改名竞态：邻图结果保留，新路径正常启动");
+            cache.releaseThrough(3);
+            check(cache.waitFor(4, L"old") && cache.tryGetPtr(L"target"),
+                "改名竞态：旧任务收尾不删除同路径的新请求");
+            // clear 同样取消在途结果；复用旧路径时也不能让 clear 前的结果混进来。
+            cache.clear();
+            cache.requestPreload(L"old");
+            cache.releaseThrough(4);
+            check(cache.waitFor(5, L"old") && !cache.tryGetPtr(L"old") && cache.bytes() == 0,
+                "clear 竞态：同路径重请求拒收清理前的迟到结果");
+            cache.releaseThrough(5);
+            const auto loaded = cache.getSafePtr(L"old");
+            check(loaded && loaded->primaryFrame.at<uchar>(0, 0) == 5 && cache.stats().decodes == 5,
+                "clear 竞态：只发布最新请求的图像");
+        }
+
         report = std::format("---- 图像缓存自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
         return report;
     }

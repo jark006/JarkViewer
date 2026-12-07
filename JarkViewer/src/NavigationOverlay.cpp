@@ -20,9 +20,8 @@ void NavigationOverlay::setDirectory(const std::vector<std::wstring>& files, int
     current_ = current;
     first_ = current - (capacity_ - 1) / 2; // 当前图片居中（layout 会按新容量夹取）
     requested_.clear();
-    overviewDirty_ = true;
-    for (auto& texture : textures_)
-        texture.version = 0;
+    // 目录路径变化不代表像素变化：鸟瞰由 sync 的图像版本失效，缩略图由 draw 的
+    // 路径/版本检查更新，不能因单张改名把整条带的纹理全部重新上传。
     layout();
 }
 

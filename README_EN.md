@@ -195,7 +195,7 @@ Press `Ctrl + B` to process images in the current folder:
 
 ## 📁 File management and format association
 
-- **Rename** (`Ctrl + R`): changes the file name while preserving the extension.
+- **Rename** (`Ctrl + R`): preserves the extension, browsing order and current view. Reopening the folder or changing the sort mode applies the sort order again.
 - **Copy / move to a target folder**: adds a number to duplicate names without overwriting existing files.
 - **External editor**: open the current image in a program specified in Settings.
 - **Move to recycle bin**: the confirmation prompt can be disabled in Settings.

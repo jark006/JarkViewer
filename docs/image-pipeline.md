@@ -52,6 +52,8 @@
 
 `ImageAsset::memoryBytes()` 按像素 `data` 指针去重，避免 `primaryFrame` 与 `frames[0]` 的浅拷贝重复计数；lunasvg 文档内存不在该估算中。`eraseLocked()` 统一记录条数/字节两条路径的淘汰，`stats()` 与 EXIF 面板用于诊断。
 
+改名通过 `renameKey()` 只迁移索引，不重解码或丢弃邻图；若条目已淘汰，可重新纳入界面仍持有的真图。旧路径和新目标路径的在途/排队请求同时失效，其它路径保留。每次预读请求有独立编号，worker 在取任务和发布结果时均核对 `preload_pending` 的编号；旧任务收尾不能删除同路径的新请求，`clear()` 后同路径重请求同样适用。锁顺序统一为预读锁 → 缓存锁。`--cache-test` 用条件变量固定任务次序，覆盖迟到结果、同路径重请求和 LRU/字节计量。
+
 停止预读与派生类析构顺序见 [生命周期边界](architecture.md#生命周期边界)。回归使用 `--cache-test` 与实机 `test_cache_budget.ps1`，不能仅看缓存条数断言进程内存已收敛。
 
 ## GPU 画布、几何与采样

@@ -648,9 +648,10 @@ public:
             navigationImageVersion, curFileIdx);
     }
 
-    void updateNavigationDirectory() {
+    void updateNavigationDirectory(bool imageChanged = true) {
         ++directoryVersion;
-        ++navigationImageVersion;
+        if (imageChanged)
+            ++navigationImageVersion;
         navigation.setDirectory(imgFileList.size() == 1 && imgFileList[0] == m_wndCaption
             ? std::vector<std::wstring>{} : imgFileList, curFileIdx);
     }
@@ -2347,13 +2348,12 @@ public:
         JARK_LOG("progressive: 原图接管");
     }
 
-    // 重命名确认后执行：改磁盘、同步列表（重排后的新位置）、作废缓存并重新装载
+    // 重命名只改当前项路径；本次浏览沿用原顺序，重开目录或更改排序方式时再重排。
     void applyRename(const std::wstring& newPath) {
         if (curFileIdx < 0 || curFileIdx >= (int)imgFileList.size())
             return;
 
         const std::wstring oldPath = imgFileList[curFileIdx];
-        stopMediaPlayback();
 
         std::error_code errorCode;
         std::filesystem::rename(oldPath, newPath, errorCode);
@@ -2365,19 +2365,20 @@ public:
         }
 
         jark::ThumbnailService::instance().invalidate(oldPath);
+        jark::ThumbnailService::instance().invalidate(newPath);
         imgFileList[curFileIdx] = newPath;
-
-        // 文件名变了，按当前排序设置把这张挪到新位置（与 initOpenFile 同一套规则）
-        jarkUtils::sortImageFileList(imgFileList, GlobalVar::settingParameter.sortMode, curFileIdx);
-
-        imgDB.clear();            // 旧路径的缓存（连同相邻预读）一起作废，重新装载
-        ++navigationImageVersion; // 导航里按旧坐标的换图请求作废
-        if (auto asset = requestCurrentImage(imgFileList[(curFileIdx + 1) % imgFileList.size()])) {
-            curPar.imageAssetPtr = std::move(asset);
-            updatePlaceholderImage();
-            curPar.Init(winWidth, winHeight);
+        const bool retained = imgDB.renameKey(oldPath, newPath, pendingLoad_ ? nullptr : curPar.imageAssetPtr);
+        if (pendingLoad_) {
+            // 当前画面可能还是上一张或缩略预览，只改等待路径，真图仍由异步接管收尾。
+            pendingLoadPath_ = newPath;
+            previewVersion_ = 0;
+            imgDB.requestPreload(newPath);
+            if (allowPreviewSwap_)
+                jark::ThumbnailService::instance().updateRequests({ newPath });
         }
-        updateNavigationDirectory();
+        updateNavigationDirectory(false);
+        JARK_LOG("rename: {} -> {} retained={} pending={}", jarkUtils::wstringToUtf8(oldPath),
+            jarkUtils::wstringToUtf8(newPath), retained, pendingLoad_);
         operateQueue.push({ ActionENUM::refresh });
     }
 

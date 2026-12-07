@@ -73,13 +73,16 @@ private:
     std::mutex preload_mutex;
     std::condition_variable preload_cv;
     std::atomic<bool> stop_preload{ false };
-    std::uint64_t preload_generation = 0;
+    std::uint64_t preload_generation = 0; // 每次请求独立编号，取消后同路径重请求不会接收旧结果。
+
+    bool isPendingLocked(const PreloadTask& task) const {
+        const auto it = preload_pending.find(task.key);
+        return it != preload_pending.end() && it->second == task.generation;
+    }
 
     void erasePendingLocked(const PreloadTask& task) {
-        auto it = preload_pending.find(task.key);
-        if (it != preload_pending.end() && it->second == task.generation) {
-            preload_pending.erase(it);
-        }
+        if (isPendingLocked(task))
+            preload_pending.erase(task.key);
     }
 
     // 预读取工作线程函数
@@ -92,6 +95,8 @@ private:
 
             PreloadTask task = std::move(preload_queue.front());
             preload_queue.pop();
+            if (!isPendingLocked(task))
+                continue;
 
             {
                 std::shared_lock<std::shared_mutex> cache_lock(cache_mutex);
@@ -108,7 +113,7 @@ private:
             ++decodes_;
 
             lock.lock();
-            if (!stop_preload && task.generation == preload_generation) {
+            if (!stop_preload && isPendingLocked(task)) {
                 std::unique_lock<std::shared_mutex> cache_lock(cache_mutex);
                 putInternal(task.key, value_ptr);
             }
@@ -271,8 +276,9 @@ public:
             }
         }
 
-        preload_queue.push(PreloadTask{ key, preload_generation });
-        preload_pending[key] = preload_generation;
+        const auto generation = ++preload_generation;
+        preload_queue.push(PreloadTask{ key, generation });
+        preload_pending[key] = generation;
         preload_cv.notify_one();
     }
 
@@ -293,8 +299,9 @@ public:
                 }
             }
 
-            preload_queue.push(PreloadTask{ key, preload_generation });
-            preload_pending[key] = preload_generation;
+            const auto generation = ++preload_generation;
+            preload_queue.push(PreloadTask{ key, generation });
+            preload_pending[key] = generation;
             hasNewTask = true;
         }
 
@@ -307,6 +314,42 @@ public:
         auto value_ptr = std::make_shared<ImageAsset>(std::move(value));
         std::unique_lock<std::shared_mutex> lock(cache_mutex);
         putInternal(key, value_ptr);
+    }
+
+    // 磁盘改名成功后只迁移索引，保留像素、LRU 位置与邻图任务。源条目若已淘汰，
+    // 可用界面仍持有的真图补入；加载中不能传上一张图或渐进预览作替代。
+    bool renameKey(const Key& oldKey, const Key& newKey, ValuePtr loaded = {}) {
+        std::lock_guard preload_lock(preload_mutex);
+        std::unique_lock cache_lock(cache_mutex);
+        if (oldKey == newKey)
+            return cache_map.contains(oldKey);
+
+        // 同时撤销两条路径的排队/在途结果，防止旧文件或旧目标的迟到解码覆盖新索引。
+        preload_pending.erase(oldKey);
+        preload_pending.erase(newKey);
+        if (const auto target = cache_map.find(newKey); target != cache_map.end())
+            eraseLocked(target->second);
+
+        auto node = cache_map.extract(oldKey);
+        const auto& asset = node.empty() ? loaded : node.mapped()->value;
+        if (asset && asset->placeholder != PlaceholderKind::None && asset->placeholderDetail == oldKey) {
+            asset->placeholderDetail = newKey;
+            asset->placeholderStamp = 0; // 失败占位仍复用资源，但下一帧需显示新路径。
+        }
+        if (node.empty()) {
+            if (!loaded)
+                return false;
+            putInternal(newKey, std::move(loaded));
+        }
+        else {
+            node.key() = newKey;
+            node.mapped()->key = newKey;
+            bytesTotal -= node.mapped()->bytes;
+            node.mapped()->bytes = asset->memoryBytes();
+            bytesTotal += node.mapped()->bytes;
+            cache_map.insert(std::move(node));
+        }
+        return true;
     }
 
     void clear() {
