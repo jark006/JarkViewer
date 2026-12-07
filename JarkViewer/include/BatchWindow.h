@@ -197,7 +197,6 @@ private:
         case 3: options_.task = jark::BatchTask::Rotate; drawRotatePanel(scale); break;
         default:
             options_.task = jark::BatchTask::Convert;
-            options_.outputExtension = jarkUtils::utf8ToWstring(kOutputFormats[formatIndex_]);
             drawConvertPanel(scale);
             break;
         }
@@ -208,6 +207,7 @@ private:
         ImGui::SetNextItemWidth(140.0f * scale);
         if (ImGui::Combo(ui(kStrOutputFormat), &format, kOutputFormats, IM_ARRAYSIZE(kOutputFormats)))
             formatIndex_ = static_cast<uint32_t>(format);
+        options_.outputExtension = jarkUtils::utf8ToWstring(kOutputFormats[formatIndex_]);
 
         ImGui::Checkbox(ui(kStrApplyAdjust), &options_.applyAdjustments);
         if (options_.applyAdjustments) {
@@ -376,6 +376,22 @@ private:
     }
 
     void drawOutputSection(float scale) {
+        // 缩放保持输入格式；混合选择时此参数只作用于 JPEG / WebP 输出。
+        const bool lossyOutput = options_.task == jark::BatchTask::Convert
+            ? options_.outputExtension == L"jpg" || options_.outputExtension == L"webp"
+            : std::any_of(selected_.begin(), selected_.end(), [this](size_t index) {
+                if (index >= files_.size())
+                    return false;
+                auto extension = std::filesystem::path(files_[index]).extension().wstring();
+                std::transform(extension.begin(), extension.end(), extension.begin(), ::towlower);
+                return extension == L".jpg" || extension == L".jpeg" || extension == L".webp";
+                });
+        if (lossyOutput) {
+            ImGui::SetNextItemWidth(220.0f * scale);
+            ImGui::SliderInt(ui(kStrLossyQuality), &options_.jpegQuality, 1, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", ui(kStrQualityHint));
+        }
         ImGui::Checkbox(ui(kStrOverwrite), &options_.overwrite);
 
         ImGui::AlignTextToFramePadding();
@@ -598,6 +614,8 @@ private:
     // 序号起点**不能**借用 kStrStart（70 =「开始处理」）：ImGui 的控件 ID 由标签文本派生，
     // 两者同标签就同 ID，输入框与「开始处理」按钮会互相抢焦点/命中。
     static constexpr uint32_t kStrStartNumber = 194;  // 起始序号
+    static constexpr uint32_t kStrLossyQuality = 220;
+    static constexpr uint32_t kStrQualityHint = 221;
 
     bool visible_ = false;
     bool focusRequested_ = false;

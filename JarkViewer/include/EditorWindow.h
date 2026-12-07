@@ -517,6 +517,11 @@ private:
         ImGui::Spacing();
 
         // 输出
+        ImGui::TextUnformatted(ui(kStrJpegQuality));
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::SliderInt("##editorJpegQuality", &jpegQuality_, 1, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", ui(kStrQualityHint));
         if (ImGui::Button(ui(kStrSaveAs), { -1.0f, 0 }))
             saveAs();
         if (ImGui::Button(ui(kStrCopy), { -1.0f, 0 }))
@@ -715,7 +720,7 @@ private:
 
     bool saveTo(const std::wstring& path, const std::wstring& extension) {
         std::vector<uint8_t> encoded;
-        if (!jark::encodeAnnotatedImage(document_.flatten(), extension, encoded) || encoded.empty()) {
+        if (!jark::encodeAnnotatedImage(document_.flatten(), extension, encoded, jpegQuality_) || encoded.empty()) {
             setStatus(kStrSaveFailed);
             return false;
         }
@@ -815,6 +820,8 @@ private:
     static constexpr uint32_t kStrRotate270 = 78;  // 逆时针90°
     static constexpr uint32_t kStrFlipH = 79;
     static constexpr uint32_t kStrFlipV = 80;
+    static constexpr uint32_t kStrJpegQuality = 219;
+    static constexpr uint32_t kStrQualityHint = 221;
 
     static inline const uint32_t kColors[] = {
         0xFFFF3B30, 0xFFFFCC00, 0xFF34C759, 0xFF0A84FF,
@@ -853,6 +860,7 @@ private:
     int lineWidth_ = 6;
     int fontSize_ = 40;
     bool filled_ = false;
+    int jpegQuality_ = 95; // 同一进程重开编辑器时沿用；PNG 等无损格式忽略此值。
 
     std::string statusText_;
     double statusUntil_ = 0.0;

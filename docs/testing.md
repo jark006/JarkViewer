@@ -27,8 +27,8 @@
 | 边缘按钮、暂停动图控制条、悬停显隐 | `test_edge_hover.py`：GPU/WARP、大/小窗口、图标像素变化、移开隐藏、翻页点击及预览带 |
 | EXIF显隐、面板滚轮、静止图操作刷新 | `test_exif_refresh.py`：GPU/WARP、60/320Hz模拟、TAB/I/中键独立刷新及滚轮隔离 |
 | 显示刷新节拍、跨屏时序、高频输入 | `test_frame_pacer.py` 时序自检；`test_display_pacing.py` + PresentMon 实际拖动捕获 |
-| 编辑与标注 | `--annotate`、`test_editor_text.ps1` |
-| 批处理、文件写入、任务生命周期 | `--batch-test`、`test_batch_lifecycle.py`；涉及颜色/深度另跑 `--color-test` |
+| 编辑与标注 | `--annotate`、`test_editor_text.ps1`；JPEG 保存质量另跑 `test_jpeg_quality.py` |
+| 批处理、文件写入、任务生命周期 | `--batch-test`、`test_batch_lifecycle.py`；质量控件跑 `test_jpeg_quality.py`；涉及颜色/深度另跑 `--color-test` |
 | 打印、抖动、预览滑块 | `--print-test`、`test_print_preview.py` |
 | 主题、帮助页 | 分别跑 `test_theme_controls.py`、`test_help_page.py` |
 | 子窗口、原生标题栏与模态输入 | `test_native_modal_windows.py`，再跑受影响窗口的专项回归 |
@@ -67,6 +67,8 @@ pwsh tools/verify_source_invariant_checks.ps1
 反向验证会原地改写再按原字节还原源码，不与编译或其它编辑并行；运行后确认工作区没有残留。用脚本计算实际用例数，不硬编码总数。
 
 ## 无界面探针
+
+JPEG 保存质量的界面回归使用 `python -I tools/test_jpeg_quality.py --exe x64/Release/JarkViewer.exe --out <TEMP新报告目录>`。它在独立 exe/设置下生成图片，验证编辑另存、覆盖、1–100 范围、PNG 像素保持、批量转换/缩放和最小窗口可达性；使用 Pillow 读取实际 JPEG 量化表确认质量，不能只按文件体积判断。报告目录需为本次新目录，结果写入 `report.json`，保留截图与输出文件；`--batch-only` 可定向重跑批处理部分。
 
 超大图实机对照使用 `python -I tools/test_large_image.py --exe <原版或新版.exe> --image <只读原图> --size 43890x38875 --out <TEMP报告目录>`。脚本把输入复制到隔离目录，避免邻图预读干扰；以标题末尾的实际尺寸确认原图接管（文件名含尺寸不能算就绪），记录逐次缩放、平移像素变化、工作集和原图 SHA-256。新版可追加 `--expect-single-decode` 验证缩略图没有重复完整解码。计时含稳定等待和截图，不代表单帧 GPU 时间。`python -I tools/test_jxl_decode.py --exe <新版.exe> --out <TEMP报告目录>` 用 FFmpeg/libjxl 生成无损 RGB、灰度和透明样本，并在 100% 下比对实际窗口像素。GUI 串行执行。
 

@@ -166,6 +166,8 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 
 Save as a new file, copy to the clipboard or overwrite the original. PNG preserves transparency; transparent areas in JPG are flattened onto white.
 
+Before saving JPG, adjust "JPEG quality" (1–100) in the editor sidebar. Higher quality usually means larger files; saving re-encodes the image even if you made no edits.
+
 ### 📄 Print preview
 
 Press `Ctrl + P` or click the bottom-left corner of the window to open print preview. Adjust brightness, contrast, inversion and color mode, then save an image file or continue printing.
@@ -185,6 +187,7 @@ The left pair demonstrates Document mode; the right pair demonstrates Dithering.
 Press `Ctrl + B` to process images in the current folder:
 
 - **Convert formats**: including HEIC / AVIF / RAW inputs, with JPEG, PNG, WebP, BMP, TIFF and other output formats.
+- **JPEG / WebP quality**: choose an output quality of 1–100 when converting to these formats or resizing JPEG / WebP images.
 - **Resize**: by percentage, width, height, custom dimensions (stretching allowed), or maximum long edge (shrink only).
 - **Rotate / flip**.
 - **Rename**: prefix + index.
