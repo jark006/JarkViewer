@@ -28,12 +28,12 @@
 
 ## ✨ Highlights
 
-- **Portable**: one standalone executable, no installation; releases from `v2.0` onward need no additional VC++ runtime.
+- **Portable**: one standalone executable, no installation or additional VC++ runtime needed.
 - **Broad format support**: JPEG / PNG, HEIC / AVIF / JPEG XL, camera RAW, animations and Live Photos.
-- **Large-image browsing**: background decoding, thumbnail and neighbour preloading, with GPU scaling, rotation and transparency compositing. Oversized opaque bitmaps prepare display levels in the background and reuse cropped textures during zooming and panning; software rendering also reuses these levels for faster downscaling. Viewing at 100% preserves original pixels. Thumbnails for very large opaque JXL files reuse decoded images, avoiding a second full decode.
+- **Large-image browsing**: zoom, rotate and view at 1:1, with folder thumbnails and a navigator to help you move around.
 - **Color and metadata**: ICC color management, EXIF, and AI generation prompts and workflows.
 - **Editing and batch processing**: crop, annotate, convert formats, resize, rotate and rename.
-- **Media playback**: a standalone video / audio player with same-folder playlists, automatic sequential playback, hardware video decoding, seeking and an audio spectrum display.
+- **Media playback**: same-folder playlists, automatic sequential playback, seek previews and an audio spectrum display.
 
 ![JarkViewer main window showing EXIF information, folder thumbnails and the navigator](images/preview.png)
 
@@ -51,7 +51,7 @@ Alternative downloads: [SourceForge mirror](https://sourceforge.net/projects/jar
 
 The main executable runs on its own. To use JarkViewer's File Explorer thumbnail extension, place `JarkThumbnailProvider.dll` in the same folder. See [File management and format association](#-file-management-and-format-association) for registration.
 
-Settings are stored as XML in `JarkViewer.db` beside the executable. Existing settings carry over automatically when upgrading from 2.0.
+Settings are stored in `JarkViewer.db` beside the executable.
 
 ### 📦 Winget
 
@@ -71,7 +71,7 @@ scoop install extras/jarkviewer
 
 - Windows 8 / 8.1 x64 has been tested, but compatibility with future releases is not guaranteed.
 - 32-bit systems, Windows 7 and earlier versions are not supported.
-- Since `v2.0`, all dependencies are statically linked: no additional VC++ runtime is needed, and the application can also run in Windows PE. If a DLL is reported missing, check that you downloaded the correct release build.
+- No additional VC++ runtime is needed, and the application can also run in Windows PE. If a DLL is reported missing, check that you downloaded the correct release build.
 
 </details>
 
@@ -84,7 +84,7 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 | Next / previous image | `←` `→`, or click / use the wheel on the left or right window edge |
 | Zoom | Wheel in the window center; numpad `5` toggles between 1:1 and fit-to-window |
 | Pan | Mouse drag, or `W` `A` `S` `D` |
-| Image info (EXIF) | Middle click, `TAB` or `I`; the panel updates immediately |
+| Image info (EXIF) | Middle click, `TAB` or `I` |
 | Fullscreen | Double-click the window, `F` or `F11` |
 | Exit fullscreen / quit | `ESC` exits fullscreen first, or quits in windowed mode; `Ctrl + W` quits directly |
 
@@ -120,21 +120,18 @@ The Help page in Settings (`F3`) also provides a shortcut reference.
 ### 🔎 Browsing features
 
 - **Edge controls**: hover at either side to show previous / next, or at a corner for rotation, printing or settings; move away to hide them. Paused animations also show their top controls on hover.
-- **High-refresh interaction**: panning, zooming and animations follow the active monitor's refresh timing and adapt when moving between displays. Idle pictures refresh on demand; achieved smoothness depends on hardware and input frequency.
 - **Thumbnail strip**: hover near the bottom edge to show thumbnails from the same folder. Use the wheel or arrow keys to browse, or click to switch images; the strip hides when the pointer moves away.
 - **Navigator**: the bottom-right panel shows the whole image and the visible area. Drag the box to move around, hide it with `✕`, or toggle it in Settings.
-- **Display and window**: transparent areas use a checkerboard background. Window position, size, fullscreen / maximized state and monitor are remembered and shared by the image viewer and player.
-- **Separate tool windows**: settings (including Help and About), printing, editing, batch processing and renaming open in separate windows with native Win32 title bars and borders. Controls respond to the first click after opening. As you drag a border, the layout updates to fit the new size. Text and controls keep their pixel size between redraws, and exposed areas along the inside edges use the current theme's background color. Close the tool window to interact with the main window again.
-- **Software fallback**: when graphics hardware is unavailable, software rendering and CPU video decoding preserve the checkerboard and scaling rules. Playback performance depends on the CPU.
-- **Scaling quality**: images, animations and video always use antialiasing below 100%, and preserve pixel alignment at 100%. Above 100%, **Settings → General → Smooth enlarged images** selects smooth filtering or nearest-neighbour sampling. Transparent images keep their checkerboard background, with filtering that reduces color fringes at transparent edges.
+- **Display and window**: transparent areas use a checkerboard background. Window position and size are remembered.
+- **Enlarged images**: toggle **Smooth enlarged images** in Settings → General.
 - **Languages and themes**: Simplified Chinese / Traditional Chinese / English / Japanese / Korean / Russian, following the system or selected manually, with light and dark themes.
 - **Context menu**: copy EXIF / file path / image data, open the file location, and access file management, video export, printing, editing and other common actions.
 
 ## 🎬 Player (video / audio)
 
-Open a video or audio file from the command line, drag-and-drop or the Open dialog to enter the standalone player window. Video and audio files are excluded from image browsing in the same folder.
+Drag in a video or audio file, or select one with `Ctrl + O`, to open the player.
 
-Press `Space` to play / pause, use the wheel for volume, or drag the progress bar to seek. Video keyframes are previewed while dragging, with precise seeking on release.
+Press `Space` to play / pause, use the wheel for volume, or drag the progress bar to seek with video previews.
 
 <details>
 <summary>🎮 All player controls and shortcuts</summary>
@@ -142,30 +139,24 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 | Action | How |
 | --- | --- |
 | Play / pause | `Space`, or `click the picture` |
-| Previous / next file | Bottom buttons, or `Ctrl + ←` / `Ctrl + →` (no wraparound; starts the chosen file from the beginning) |
+| Previous / next file | Bottom buttons, or `Ctrl + ←` / `Ctrl + →` |
 | Playlist | Rightmost button, or `L`; click to select, double-click to play; when focused, `↑` / `↓` selects and `Enter` plays |
 | ±5 seconds | `A` `D`, `←` `→` |
 | Volume | `W` `S`, `↑` `↓`, `Wheel` |
 | Single-frame stepping | `A` `D`, `←` `→` while paused (audio has no frames, so it jumps by 5 seconds) |
 | Start / end | `Home` / `End` |
-| Seek | Drag the progress bar (progress and time follow the pointer, video previews keyframes, exact landing on release) |
-| Media info | `Middle-click`, `I` or `TAB` (path, size, duration, container, total bit rate, video/audio codec parameters) |
+| Seek | Drag the progress bar |
+| Media info | `Middle-click`, `I` or `TAB` |
 | Fullscreen | `Double-click the picture`, `F`, `F11` |
-| Open another file | `Ctrl + O` (picking an image hands it back to the image viewer) |
+| Open a file | `Ctrl + O` |
 | Exit fullscreen / quit | `ESC` exits fullscreen first, or quits in windowed mode; `Ctrl + W` quits directly |
 
 </details>
 
-- **Audio playback**: shows the file name directly below the live spectrum in larger text, with the full path beneath it in smaller text and the progress bar always visible. Embedded artwork is center-cropped into a circular record without a center hole; files without artwork use a record with grooves and a music-note label. Both rotate slowly above the spectrum and stop when paused. Clicking or dragging the progress bar preserves the previous playing or paused state.
-- **Audio compatibility**: supports WAVE files preceded by ID3 tags, including files named `.mp3` with MP3 audio inside a WAVE container. Playback failures show a media decoding message.
-- **Media timeline**: preserves original timestamps and skips the shared leading interval without audio or video data when starting or seeking. Relative audio/video timing is retained, and encoded black frames play normally. Progress shows the original timeline position. MKV and WebM files with nonzero start times advance the playlist at their original timeline endpoint.
-- **Same-folder playback**: files in the current folder are listed in natural filename order, with video and audio grouped separately. Hidden/system files and subfolders are excluded. Dropping multiple files uses the first file as the entry point; it does not create a queue across folders.
-- **End of playback**: automatically plays subsequent items and stops at the end of the list; `Space` restarts the current file. Automatic playback reports and skips files it cannot open; a failed manual selection stays on the error screen so you can choose another file.
-- **Filename display**: the playlist, media information panel and audio screen text use system Thai font fallback to avoid missing-glyph boxes in Thai names.
-- **Playlist interaction**: the list starts collapsed. Opening it reserves space on the right, fits the picture proportionally into the remaining area and keeps the controls visible, including in fullscreen. Double-clicking the playing item does nothing; a paused item resumes at its current position, and a finished item restarts. The wheel scrolls the list when over it; right-click to refresh without resetting playback. A deleted current file remains temporarily until you switch away.
-- **Hardware video decoding**: prefers the GPU and automatically falls back to software when unsupported or decoding fails. If you see corruption or flicker, try disabling "Hardware video decoding" in Settings → General to compare.
-- **Video rendering**: hardware frames can stay on the GPU and scale from their original resolution, reducing CPU readback, conversion and full-window uploads. Paused and static pictures refresh as needed.
-- **Window resizing**: dragging the player border keeps video, spectrum, record animation and information layout updating. Paused pictures also redraw at the new size.
+- **Audio playback**: shows an audio spectrum and record artwork, with the progress bar always visible.
+- **Same-folder playback**: the playlist is sorted by filename, with video and audio listed separately. Right-click to refresh it.
+- **Automatic playback**: plays subsequent files and stops at the end of the list; press `Space` to replay the current file.
+- **Video playback issues**: if you see corruption or flicker, try disabling "Hardware video decoding" in Settings → General.
 
 ## 🖨️ Printing and editing
 
@@ -181,9 +172,9 @@ Press `Ctrl + P` or click the bottom-left corner of the window to open print pre
 
 - **Color / Gray**: color or grayscale output.
 - **Document**: balances brightness, emphasizes text and reduces local shadows, suitable for photographed documents.
-- **Dithering**: represents grayscale through the density of black pixels, suitable for dot-matrix and thermal printers.
+- **Dithering**: suitable for dot-matrix and thermal printers.
 
-Hover over the brightness or contrast slider to adjust it with the wheel: each notch changes the value by 1, within 0–200.
+Hover over the brightness or contrast slider to adjust it with the wheel.
 
 ![Original images compared with Document and Dithering print modes](images/printerPreview.png)
 
@@ -194,25 +185,24 @@ The left pair demonstrates Document mode; the right pair demonstrates Dithering.
 Press `Ctrl + B` to process images in the current folder:
 
 - **Convert formats**: including HEIC / AVIF / RAW inputs, with JPEG, PNG, WebP, BMP, TIFF and other output formats.
-- **Resize**: by percentage, width, height, custom dimensions (stretching allowed), or maximum long edge (shrink only). Auto resampling uses area averaging when shrinking and Lanczos when enlarging.
+- **Resize**: by percentage, width, height, custom dimensions (stretching allowed), or maximum long edge (shrink only).
 - **Rotate / flip**.
 - **Rename**: prefix + index.
 - **Adjust brightness, contrast and color mode**; choose an output folder or process in place, with optional overwriting of existing files.
 
 ## 📁 File management and format association
 
-- **Rename** (`Ctrl + R`): changes the base name while preserving the extension; rejects empty names, invalid characters, reserved device names and duplicates.
-- **Copy / move to a target folder**: change the destination at any time. Existing files are preserved by using names such as `name (2).ext`; cross-drive moves copy first and delete the source after a successful copy.
+- **Rename** (`Ctrl + R`): changes the file name while preserving the extension.
+- **Copy / move to a target folder**: adds a number to duplicate names without overwriting existing files.
 - **External editor**: open the current image in a program specified in Settings.
 - **Move to recycle bin**: the confirmation prompt can be disabled in Settings.
-- **Explorer thumbnails**: `JarkThumbnailProvider.dll` provides thumbnails for JXL, AVIF, HEIC, macOS ICNS and other formats. Select formats on the File association page in Settings and apply to register the thumbnail extension for eligible formats. Windows Shell handles ICO, CUR, and ANI, which you can still associate with JarkViewer for opening. Thumbnail registration is skipped if the DLL is not beside the main executable.
-- **File association list**: The default Settings window shows all extensions when the screen work area is large enough.
+- **File associations and thumbnails**: select formats on the File association page in Settings and apply to associate them with JarkViewer. Place `JarkThumbnailProvider.dll` beside the main executable to also enable File Explorer thumbnails for JXL, AVIF, HEIC, macOS ICNS and other formats.
 - **File properties**: opens the system properties dialog.
 
 ## 📹 Live Photos and video export
 
 - **Live Photos**: recognizes iOS `livp` and Android MicroVideo / MotionPhoto (`jpg` / `heic` / `heif`). Opening one plays it once, then returns to the still image; press `Space` to replay. "Play Live Photo sound automatically" controls audio and is off by default.
-- **Export video**: use "Export video" in the context menu to save embedded video without re-encoding: `.mov` from `livp`, or the trailing MP4 in Android Motion Photos. Directly opened video files can also be exported.
+- **Export video**: use "Export video" in the context menu to save the video from a Live Photo separately. Directly opened video files can also be exported.
 
 ## 📂 Format support
 
@@ -238,23 +228,13 @@ Press `Ctrl + B` to process images in the current folder:
 </details>
 
 <details>
-<summary>🧩 PSD / PSB compatibility</summary>
+<summary>🧩 Compatibility tips for some formats</summary>
 
-PSD / PSB prefers the saved compatibility composite. It supports 8/16-bit RGB, grayscale and CMYK (with embedded ICC color conversion), plus Raw, RLE, ZIP and ZIP prediction compression.
-
-Without a saved composite, ordinary RGB layers can be composited with visibility, offsets, transparency and layer opacity preserved. Files with groups, masks, adjustment layers, layer effects or special blend modes still need to be saved in Photoshop with "Maximize Compatibility" enabled.
-
-</details>
-
-<details>
-<summary>🎨 Painting, texture and vector format notes</summary>
-
-- **Krita / OpenRaster**: reads the full merged image in `.kra` / `.ora`. A missing composite is a decode failure; a small thumbnail never replaces the original image.
-- **GIMP XCF**: RGB, grayscale and indexed images; Raw / RLE / zlib; stable integer and floating-point precision; layer visibility, offsets, opacity, masks, groups and common RGB blend modes. Supports XCF v0–3 and v7–13. Development-version byte ordering, LCh modes, nondestructive filters and unsupported effects fail explicitly. Pass-through groups with opacity or masks are currently unsupported.
-- **Aseprite**: RGB, grayscale and indexed sprites; all frames and durations, linked cels, palette changes, groups, 19 blend modes and embedded tilemaps. Missing external tilesets and scaled or fractional cel bounds are currently unsupported.
-- **KTX / VTF**: supports common uncompressed KTX 1 pixels and BC1–BC7, plus common VTF 7.0–7.5 pixels and DXT blocks. RGB BC1 is opaque and RGBA BC1 preserves one-bit transparency, including their sRGB variants. Shows the highest resolution, unfolds cubemaps and displays VTF frames as texture arrays. KTX2, ETC / ASTC, volume textures and KTX arrays are currently unsupported. HDR textures use the DDS SDR display conversion.
-- **WMF / EMF**: native Windows GDI and system fonts on a white background, rerasterized when zooming; compressed `.emz` / `.wmz` are supported. EMF+ records are currently unsupported. SVGZ uses the full SVG rendering pipeline.
-- **Additional extensions**: `.wdp` / `.hdp` use JPEG XR; `.hif` uses HEIF.
+- **PSD / PSB**: if a file fails to open or looks incomplete, save it again in Photoshop with "Maximize Compatibility" enabled.
+- **Krita / OpenRaster**: files need to include the full merged image.
+- **XCF / Aseprite**: XCF files with special layer effects or Aseprite files with missing external assets may fail to open.
+- **KTX / VTF**: supports KTX 1 and VTF 7.0–7.5; KTX2 and some texture types are currently unsupported.
+- **WMF / EMF**: EMF+ is currently unsupported.
 
 </details>
 
@@ -262,9 +242,7 @@ Without a saved composite, ordinary RGB layers can be composited with visibility
 
 ### 🎨 Why do the colors look wrong?
 
-ICC color management is enabled by default. It converts images from their embedded profile to the monitor's ICC profile, falling back to sRGB when a valid monitor profile is unavailable. Conversion to a narrower gamut may map or clip some colors.
-
-To compare the display without color conversion, temporarily disable "ICC Color Management" in Settings → General.
+ICC color management is enabled by default. If colors look wrong, try temporarily disabling "ICC Color Management" in Settings → General to compare.
 
 ### 🖼️ Why are File Explorer thumbnails missing?
 
@@ -272,25 +250,15 @@ Make sure `JarkThumbnailProvider.dll` is beside the main executable, then select
 
 ### 🤖 Where are the AI generation prompts?
 
-Press the middle mouse button, `TAB` or `I` to open the EXIF panel and view prompts or workflow JSON written by StableDiffusion WebUI / ComfyUI. This metadata may be removed when an online platform re-encodes the image.
+Press the middle mouse button, `TAB` or `I` to open the EXIF panel and view prompts or workflows written by StableDiffusion WebUI / ComfyUI. This metadata may be removed when an online platform processes the image.
 
-### 🧠 Will memory usage keep growing? Why does browsing sometimes pause?
+### 🧠 Why do large images take time to open and use more memory?
 
-The cache evicts entries as needed, but large images can still use substantial memory. Uncached images take time to decode. Press `TAB` or the middle mouse button to see cache usage at the top of the EXIF panel.
+Large images need more loading time and memory. The application automatically clears image cache entries that are no longer needed. Press `TAB` or the middle mouse button to see cache usage at the top of the EXIF panel.
 
-<details>
-<summary>💾 Cache budget and large-image preloading</summary>
+## 🛠️ Project resources
 
-- The default cache limit is 10 entries, with a budget of half of physical RAM.
-- Images still in use are kept, and at least 2 entries remain. Large images or images used by other features can therefore temporarily take the cache over budget. Total application memory also includes the canvas, playback buffers and other data.
-- Images that decode to several GB skip neighbour preloading; opening an uncached image still requires decoding.
-- The EXIF panel also shows the cache budget, decode count, evictions and prefetch skips.
-
-</details>
-
-## 🛠️ Development and project resources
-
-See the [developer documentation](docs/README.md) (in Chinese) for building, testing and module details, and [AGENTS.md](AGENTS.md) for AI collaboration rules.
+Developers can refer to the [developer documentation](docs/README.md) (in Chinese).
 
 Project guides and Q&A: [DeepWiki](https://deepwiki.com/jark006/JarkViewer) · [Zread](https://zread.ai/jark006/JarkViewer).
 
