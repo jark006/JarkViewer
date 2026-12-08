@@ -7,6 +7,11 @@
 
 namespace jark {
 
+bool useSmoothSampling(const ViewState& view, bool zoomSmoothingEnabled) {
+    return view.zoom > 0 && view.zoomBase > 0 && view.zoom != view.zoomBase &&
+        (view.zoom < view.zoomBase * 2 || zoomSmoothingEnabled);
+}
+
 CanvasGeometry imageGeometry(const ViewState& view, cv::Size canvasSize, cv::Size fallbackSize) {
     CanvasGeometry geometry;
     geometry.nominalSize = view.imageWidth > 0 && view.imageHeight > 0
@@ -303,10 +308,10 @@ namespace {
 void drawImageToCanvas(const cv::Mat& srcImage, cv::Mat& canvas, const ViewState& view) {
     if (srcImage.empty() || canvas.empty())
         return;
-    // GPU 不可用以及离屏导出/切图动画使用此路径。缩小时无条件低通，放大才受设置控制。
+    // GPU 不可用以及离屏导出/切图动画使用此路径，采样阈值与 GPU 保持一致。
     if (!view.sourcePreRotated && view.sourceLeft == 0.0 && view.sourceTop == 0.0 &&
         view.sourceWidth == 1.0 && view.sourceHeight == 1.0 &&
-        (view.zoom < view.zoomBase || (view.zoom > view.zoomBase && GlobalVar::settingParameter.enableZoomSmoothing))) {
+        useSmoothSampling(view, GlobalVar::settingParameter.enableZoomSmoothing)) {
         const auto block = resampleVisibleRegion(srcImage, view, canvas.size());
         if (block.valid) {
             ViewState sampled = view;

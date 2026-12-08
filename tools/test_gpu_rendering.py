@@ -311,7 +311,46 @@ class Session:
         return result
 
 
-def corpus(root):
+def check_zoom_sampling(exe, data, root, check):
+    for driver in ("hardware", "cpu-warp"):
+        environment = {"JARKVIEWER_D3D_DRIVER": "", "JARKVIEWER_CPU_CANVAS": ""}
+        if driver == "cpu-warp":
+            environment["JARKVIEWER_D3D_DRIVER"] = "hardware-unavailable"
+        for smooth in (False, True):
+            with Session(exe, data / "threshold-checker.png", root, f"threshold-{driver}-{smooth}",
+                         smooth=smooth, one_to_one=True, env_overrides=environment) as session:
+                resize(session.hwnd, 640, 480)
+                if not title(session.hwnd).endswith("100%"):
+                    key(session.hwnd, ord("5"))
+                shot = session.shot("100-percent")
+                with Image.open(data / "threshold-checker.png") as source:
+                    expected = np.asarray(source.convert("RGB"))
+                actual = shot[48:432, 64:576]
+                check(f"{driver} 100% preserves pixels smoothing={smooth}",
+                      np.array_equal(actual, expected), title=title(session.hwnd))
+                for width, height in ((768, 576), (1023, 768), (1024, 768), (1280, 960)):
+                    resize(session.hwnd, width, height)
+                    key(session.hwnd, ord("5"))  # explicitly switch from 100% to the new fit scale
+                    shot = session.shot(f"fit-{width}")
+                    # Derive the scale from the actual client size; requested sizes can be clamped.
+                    scale = min(shot.shape[1] / 512, shot.shape[0] / 384)
+                    region = shot[shot.shape[0] // 2 - 90:shot.shape[0] // 2 + 90,
+                                  shot.shape[1] // 2 - 120:shot.shape[1] // 2 + 120, 0]
+                    middle = float(((region > 16) & (region < 239)).mean())
+                    expected_smooth = scale < 2 or smooth
+                    scale_matches = title(session.hwnd).endswith(f" {int(scale * 100)}%")
+                    check(f"{driver} scale={scale:.5f} smoothing={smooth}",
+                          scale_matches and (middle > 0.025 if expected_smooth else middle == 0),
+                          intermediate_fraction=middle, title=title(session.hwnd))
+                    key(session.hwnd, ord("5"))  # keep the next resize anchored at 100%
+                session.close()
+                log = (session.directory / "JarkViewer.log").read_text(encoding="utf-8", errors="replace")
+                check(f"{driver} sampling path exercised smoothing={smooth}",
+                      "D3D11 画布路径：CPU canvas" in log and "WARP software" in log
+                      if driver == "cpu-warp" else "GPU 画布：上传源图" in log)
+
+
+def corpus(root, include_video=True):
     if not root.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()):
         raise RuntimeError("generated --corpus must be inside TEMP")
     root.mkdir(exist_ok=True)
@@ -319,6 +358,8 @@ def corpus(root):
     Image.fromarray((((x + y) & 1) * 255).astype(np.uint8)).save(root / "fine-checker.png")
     y, x = np.indices((96, 128))
     Image.fromarray((((x // 8 + y // 8) & 1) * 255).astype(np.uint8)).save(root / "checker.png")
+    y, x = np.indices((384, 512))
+    Image.fromarray((((x // 8 + y // 8) & 1) * 255).astype(np.uint8)).save(root / "threshold-checker.png")
     rgba = np.zeros((128, 128, 4), dtype=np.uint8)
     rgba[:, :, 1] = 255  # hidden green must never bleed into the visible red edge
     rgba[40:88, 40:88] = (255, 0, 0, 255)
@@ -340,7 +381,7 @@ def corpus(root):
     large[600:, 8500:] = (255, 255, 0)
     Image.fromarray(large).save(root / "oversize-quadrants.png")
     video = root / "4k60.mp4"
-    if not video.exists():
+    if include_video and not video.exists():
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
                         "testsrc2=size=3840x2160:rate=60:duration=30", "-an", "-c:v", "libx264",
                         "-preset", "ultrafast", "-crf", "24", "-pix_fmt", "yuv420p", str(video)],
@@ -354,8 +395,11 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--benchmark-only", action="store_true")
+    parser.add_argument("--sampling-only", action="store_true", help="only check the 100%%/200%% sampling thresholds on GPU and CPU/WARP")
     parser.add_argument("--seconds", type=float, default=5)
     args = parser.parse_args()
+    if args.benchmark_only and args.sampling_only:
+        parser.error("--benchmark-only and --sampling-only cannot be combined")
     if args.seconds <= 0:
         parser.error("--seconds must be positive")
     try:
@@ -368,7 +412,7 @@ def main():
     if not root.is_relative_to(temp):
         raise RuntimeError("--out must be inside TEMP")
     exe = args.exe.resolve()
-    data = corpus(args.corpus.resolve() if args.corpus else root / "corpus")
+    data = corpus(args.corpus.resolve() if args.corpus else root / "corpus", include_video=not args.sampling_only)
     report = dict(executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
                   logical_cpus=os.cpu_count(), corpus=str(data), checks=[], benchmarks={})
 
@@ -378,6 +422,9 @@ def main():
 
     try:
         if not args.benchmark_only:
+            check_zoom_sampling(exe, data, root, check)
+            if args.sampling_only:
+                return 0 if all(item["passed"] for item in report["checks"]) else 1
             with Session(exe, data / "fine-checker.png", root, "downscale-nearest-setting", smooth=False) as s:
                 resize(s.hwnd, 640, 480)
                 shot = s.shot("downscale")[160:320, 240:400, 0]

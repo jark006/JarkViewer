@@ -2465,6 +2465,58 @@ namespace {
             }
         }
 
+        // 用实际画布像素验证阈值，覆盖 100% 点对点及紧邻 200% 的两侧。
+        {
+            cv::Mat checker(96, 128, CV_8UC3);
+            for (int y = 0; y < checker.rows; ++y)
+                for (int x = 0; x < checker.cols; ++x) {
+                    const uint8_t value = ((x / 8 + y / 8) & 1) ? 255 : 0;
+                    checker.at<cv::Vec3b>(y, x) = cv::Vec3b(value, value, value);
+                }
+            const bool savedSmoothingEnabled = GlobalVar::settingParameter.enableZoomSmoothing;
+            jark::ViewState view;
+            view.imageWidth = checker.cols;
+            view.imageHeight = checker.rows;
+            view.zoomBase = 1 << 16;
+            view.border = false;
+            for (const int64_t zoom : { view.zoomBase / 2, view.zoomBase, view.zoomBase * 3 / 2,
+                    view.zoomBase * 2 - 1, view.zoomBase * 2, view.zoomBase * 2 + 1,
+                    view.zoomBase * 5 / 2 }) {
+                view.zoom = zoom;
+                for (const bool smoothingEnabled : { false, true }) {
+                    GlobalVar::settingParameter.enableZoomSmoothing = smoothingEnabled;
+                    cv::Mat rendered(canvasSize, CV_8UC4);
+                    jark::drawImageToCanvas(checker, rendered, view);
+                    const auto geometry = jark::imageGeometry(view, canvasSize);
+                    const cv::Rect area(geometry.origin.x + 8, geometry.origin.y + 8,
+                        static_cast<int>(geometry.renderedSize.width) - 16,
+                        static_cast<int>(geometry.renderedSize.height) - 16);
+                    int intermediate = 0;
+                    for (int y = area.y; y < area.y + area.height; ++y)
+                        for (int x = area.x; x < area.x + area.width; ++x) {
+                            const auto value = rendered.at<cv::Vec4b>(y, x)[0];
+                            intermediate += value > 16 && value < 239;
+                        }
+                    const double fraction = static_cast<double>(intermediate) / area.area();
+                    const bool expectedSmooth = zoom != view.zoomBase &&
+                        (zoom < view.zoomBase * 2 || smoothingEnabled);
+                    // 50% 是整数面积平均，棋盘边缘仍能精确对齐；由前面的细棋盘用例验证低通。
+                    if (zoom >= view.zoomBase)
+                        check(expectedSmooth ? fraction > 0.025 : fraction == 0.0,
+                            std::format("平滑阈值：倍率 {}/{}，设置={}，中间色比例 {:.3f}",
+                                zoom, view.zoomBase, smoothingEnabled, fraction));
+                    if (zoom == view.zoomBase) {
+                        cv::Mat expected;
+                        cv::cvtColor(checker, expected, cv::COLOR_BGR2BGRA);
+                        const cv::Rect imageArea(geometry.origin, checker.size());
+                        check(cv::norm(expected, rendered(imageArea), cv::NORM_INF) == 0,
+                            std::format("100% 平滑设置={}：逐像素等于原图", smoothingEnabled));
+                    }
+                }
+            }
+            GlobalVar::settingParameter.enableZoomSmoothing = savedSmoothingEnabled;
+        }
+
         // 1:1 时不做重采样（最近邻就是精确值）
         {
             jark::ViewState view;

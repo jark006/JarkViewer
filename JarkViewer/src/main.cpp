@@ -1660,7 +1660,7 @@ public:
         if (m_gpuCanvas && !source.empty() && !view.sourcePreRotated) {
             cv::Mat blockImage;
             jark::ViewState blockView = view;
-            if (view.zoom < view.zoomBase || (view.zoom > view.zoomBase && GlobalVar::settingParameter.enableZoomSmoothing)) {
+            if (jark::useSmoothSampling(view, GlobalVar::settingParameter.enableZoomSmoothing)) {
                 const auto block = jark::resampleVisibleRegion(source, view, canvasSize);
                 if (block.valid) {
                     blockImage = block.image;
@@ -1743,8 +1743,6 @@ public:
     mutable bool smoothBlockWakeup_ = false;
 
     const jark::ResampledView* activeSmoothBlock(const cv::Mat& srcImg, cv::Size canvasSize) const {
-        if (!GlobalVar::settingParameter.enableZoomSmoothing && curPar.zoomCur >= curPar.ZOOM_BASE)
-            return nullptr;
         if (srcImg.empty() || srcImg.depth() != CV_8U || srcImg.channels() == 2)
             return nullptr;
         // 动图/实况视频每帧都在变，播放中不做重采样（停下来回到静态图自然就有了）
@@ -1759,7 +1757,8 @@ public:
             return nullptr;
 
         const jark::ViewState view = viewState();
-        if (!jark::shouldResample(view))
+        if (!jark::shouldResample(view) ||
+            !jark::useSmoothSampling(view, GlobalVar::settingParameter.enableZoomSmoothing))
             return nullptr;
 
         SmoothBlock& block = smoothBlock_;
@@ -1868,7 +1867,8 @@ public:
             auto start_clock = steady_clock::now();
             auto view = rotateImage(tmpCanvas, i)(cv::Rect((maxEdge - winWidth) / 4, (maxEdge - winHeight) / 4, winWidth / 2, winHeight / 2));
             cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0,
-                curPar.zoomCur > curPar.ZOOM_BASE && !GlobalVar::settingParameter.enableZoomSmoothing ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+                curPar.zoomCur != curPar.ZOOM_BASE && !jark::useSmoothSampling(viewState(), GlobalVar::settingParameter.enableZoomSmoothing)
+                    ? cv::INTER_NEAREST : cv::INTER_LINEAR);
 
             updateMainCanvas();
 
@@ -1899,7 +1899,8 @@ public:
             auto start_clock = steady_clock::now();
             auto view = rotateImage(tmpCanvas, i)(cv::Rect((maxEdge - winWidth) / 4, (maxEdge - winHeight) / 4, winWidth / 2, winHeight / 2));
             cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0,
-                curPar.zoomCur > curPar.ZOOM_BASE && !GlobalVar::settingParameter.enableZoomSmoothing ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+                curPar.zoomCur != curPar.ZOOM_BASE && !jark::useSmoothSampling(viewState(), GlobalVar::settingParameter.enableZoomSmoothing)
+                    ? cv::INTER_NEAREST : cv::INTER_LINEAR);
 
             updateMainCanvas();
 

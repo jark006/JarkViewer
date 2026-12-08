@@ -34,6 +34,9 @@ struct ViewState {
     bool operator==(const ViewState&) const = default;
 };
 
+// 100% 保持点对点；其它低于 200% 的倍率强制平滑，200% 起才受设置控制。
+bool useSmoothSampling(const ViewState& view, bool zoomSmoothingEnabled);
+
 // 旋转后的图像几何。visible 为归一化可见区域，位图采样分辨率不参与定位。
 struct CanvasGeometry {
     cv::Size nominalSize;

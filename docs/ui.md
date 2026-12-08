@@ -47,7 +47,7 @@ vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和
 | 字段 | 语义 |
 | --- | --- |
 | `showNavigator` | 显示鸟瞰图，默认开启 |
-| `enableZoomSmoothing` | 超过 100% 时使用平滑插值，默认开启 |
+| `enableZoomSmoothing` | 控制 200% 及以上的平滑插值，默认开启；低于 200% 强制平滑，100% 点对点 |
 | `allowVideoHardwareDecode` | 允许优先硬解，失败仍回退软解，默认开启 |
 | `reverseWasdPan` | 1 表示反转键盘平移，默认 0；越界值回落为 0 |
 

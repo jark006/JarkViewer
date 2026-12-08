@@ -239,13 +239,12 @@ void VideoPlayerApp::drawFitFrame() {
     const cv::Size size((std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.width))),
         (std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.height))));
     cv::Mat scaled;
-    const bool shrinking = view_.zoom < ZOOM_BASE;
-    const bool smooth = shrinking || GlobalVar::settingParameter.enableZoomSmoothing;
+    const bool smooth = jark::useSmoothSampling(view_, GlobalVar::settingParameter.enableZoomSmoothing);
     if (size == frame_.image.size())
         scaled = frame_.image;
     else
         cv::resize(frame_.image, scaled, size, 0.0, 0.0,
-            smooth ? (shrinking ? cv::INTER_AREA : cv::INTER_LINEAR) : cv::INTER_NEAREST);
+            smooth ? (view_.zoom < ZOOM_BASE ? cv::INTER_AREA : cv::INTER_LINEAR) : cv::INTER_NEAREST);
     auto copiedView = view_;
     copiedView.imageWidth = size.width;
     copiedView.imageHeight = size.height;

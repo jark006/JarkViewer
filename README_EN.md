@@ -124,7 +124,7 @@ The Help page in Settings (`F1`) also provides a shortcut reference.
 - **Thumbnail strip**: hover near the bottom edge to show thumbnails from the same folder. Use the wheel or arrow keys to browse, or click to switch images; the strip hides when the pointer moves away.
 - **Navigator**: the bottom-right panel shows the whole image and the visible area. Drag the box to move around, hide it with `✕`, or toggle it in Settings.
 - **Display and window**: transparent areas use a checkerboard background. Window position and size are remembered.
-- **Enlarged images**: toggle **Smooth enlarged images** in Settings → General.
+- **Enlarged images**: zoom levels below 200% always use smoothing, except 100%, which preserves exact pixels. At 200% and above, **Smooth enlarged images** in Settings → General selects smoothing or nearest-neighbor display.
 - **Languages and themes**: Simplified Chinese / Traditional Chinese / English / Japanese / Korean / Russian, following the system or selected manually, with light and dark themes.
 - **Context menu**: copy EXIF / file path / image data, open the file location, and access file management, video export, printing, editing and other common actions.
 

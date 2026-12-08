@@ -160,7 +160,7 @@ struct SettingParameter {
     uint32_t sortMode = 0;                  // 0: 自然序，1: 修改时间，2: 文件大小
     bool stopAtListEnd = false;
     bool blackFullscreenBackground = false;
-    bool enableZoomSmoothing = true;        // 仅控制超过 100% 的放大插值
+    bool enableZoomSmoothing = true;        // 仅控制 200% 及以上的放大插值
     bool allowVideoHardwareDecode = true;   // D3D11VA 不可用时回退软解
     uint32_t reverseWasdPan = 0;
 };

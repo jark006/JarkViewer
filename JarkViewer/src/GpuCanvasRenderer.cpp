@@ -446,7 +446,7 @@ bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canva
     const double ratio = (std::max)(rotatedWidth / (values.imageRect[2] * values.sourceRegion[2]),
         rotatedHeight / (values.imageRect[3] * values.sourceRegion[3]));
     const bool shrinking = state.view.zoom < state.view.zoomBase || ratio > 1.00001;
-    const bool smoothing = state.view.zoom > state.view.zoomBase && GlobalVar::settingParameter.enableZoomSmoothing;
+    const bool smoothing = useSmoothSampling(state.view, GlobalVar::settingParameter.enableZoomSmoothing);
     const float filter = shrinking || (state.rotationActive && state.view.zoom == state.view.zoomBase)
         ? 1.0f : smoothing ? (state.video ? 1.0f : 2.0f) : 0.0f;
     values.sampling = { static_cast<float>(state.width), static_cast<float>(state.height), static_cast<float>(rotation), filter };
