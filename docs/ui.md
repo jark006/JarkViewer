@@ -61,6 +61,8 @@ WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋
 
 `getUIStringW()` 返回自带缓冲的 `UIStringWide`。需要跨语句保留文本时用 `.str()` 存 `std::wstring`；传给 `std::format` / `wstring_view` 等场合按接口显式 `.c_str()`。不能重新改成共用 thread_local 转换缓冲，否则同语句多次调用互相覆盖。
 
+面板说明、批处理结果、原生对话框和 Shell 关联类型名都使用具名资源；带参数的文案通过 `formatUIString()` / `formatUIStringW()` 格式化。文件筛选器须保留 Win32 的内嵌 NUL 与双 NUL 结尾，所用缓冲活到对话框返回。`UiHost` 在上下文创建和语言变化时重新注册 ImGui 默认菜单与停靠提示；交互项的 `###ID` 各语言保持一致。设置中切换语言会刷新已缓存的 EXIF 文本。
+
 六种语言的枚举、系统识别、显示名、设置选项和两张表的每列必须一致。帮助页以 `\t` 分隔“操作/输入”，`|` 分隔替代输入，不能按自然语言空格或标点拆列；增改快捷键时核对查看器与播放器各自的输入处理。回归 `--lang-test`、`test_language_override.ps1`、`test_help_page.py`。
 
 ## 导航与缩略图

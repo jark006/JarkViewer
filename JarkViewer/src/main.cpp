@@ -2962,7 +2962,6 @@ public:
 
         const float contentLeft = padding + dp(10);
         const float contentRight = padding + panelWidth - dp(10);
-        const bool chinese = jark::prefersChineseResources();
         float contentTop = padding + dp(8);
 
         // 头部：直方图与内嵌 ICC 的名字、JPEG 质量（都是"当前这张图"的附加信息）
@@ -2971,20 +2970,17 @@ public:
             contentTop += dp(56) + dp(6);
         }
         if (!panelColorSpace_.empty()) {
-            const std::string line = (chinese ? "色彩空间: " : "Color space: ") + panelColorSpace_;
+            const std::string line = std::format("{}: {}", getUIString(UIStringId::ColorSpaceLabel), panelColorSpace_);
             drawList->AddText(uiPos(contentLeft, contentTop), imColor(GlobalVar::currentTheme.FG), line.c_str());
             contentTop += ImGui::GetTextLineHeight();
         }
         if (curPar.imageAssetPtr->jpegQuality > 0) {
-            const std::string line = chinese
-                ? std::format("质量: 约 {}（由量化表反推）", curPar.imageAssetPtr->jpegQuality)
-                : std::format("Quality: approx. {} (from quantization table)", curPar.imageAssetPtr->jpegQuality);
+            const std::string line = formatUIString(UIStringId::JPEGQualityEstimate, curPar.imageAssetPtr->jpegQuality);
             drawList->AddText(uiPos(contentLeft, contentTop), imColor(GlobalVar::currentTheme.FG), line.c_str());
             contentTop += ImGui::GetTextLineHeight();
         }
 
-        // 图像缓存的两行统计（跟上面两行一样是"当前状态"，用面板既有的中/英双语而不是
-        // 六语言表：这一块本来就跟 exifInfo 一样只分中英，单独给这一行走表反而不一致）。
+        // 图像缓存的两行统计与其它界面文案共用六语目录。
         // 用途是排查"翻页为什么慢 / 内存占到多少"：占了多少 vs 上限、真解码了几次、
         // 淘汰了几条、有多少次是因为"当前图太大"跳过了邻图预取。
         {
@@ -2992,18 +2988,13 @@ public:
             const auto gb = [](size_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0); };
             // 字节上限理论上可以是不限（setByteBudget(0)），别把它打成天文数字
             const std::string budgetText = stats.budget == SIZE_MAX
-                ? (chinese ? "不限" : "unlimited")
+                ? getUIString(UIStringId::Unlimited)
                 : gb(stats.budget) >= 10.0 ? std::format("{:.1f}", gb(stats.budget))
                                            : std::format("{:.2f}", gb(stats.budget));
-            const std::string line1 = chinese
-                ? std::format("缓存: {}/{} 张 · {:.2f}/{} GB", stats.entries, stats.capacity,
-                    gb(stats.bytes), budgetText)
-                : std::format("Cache: {}/{} · {:.2f}/{} GB", stats.entries, stats.capacity,
-                    gb(stats.bytes), budgetText);
-            const std::string line2 = chinese
-                ? std::format("解码 {} · 淘汰 {} · 预取跳过 {}", stats.decodes, stats.evictions, prefetchSkips_)
-                : std::format("Decodes {} · evictions {} · prefetch skips {}",
-                    stats.decodes, stats.evictions, prefetchSkips_);
+            const std::string line1 = formatUIString(UIStringId::ImageCacheUsage, stats.entries, stats.capacity,
+                gb(stats.bytes), budgetText);
+            const std::string line2 = formatUIString(UIStringId::ImageCacheCounters,
+                stats.decodes, stats.evictions, prefetchSkips_);
             for (const std::string& line : { line1, line2 }) {
                 drawList->AddText(uiPos(contentLeft, contentTop), imColor(GlobalVar::currentTheme.FG), line.c_str());
                 contentTop += ImGui::GetTextLineHeight();

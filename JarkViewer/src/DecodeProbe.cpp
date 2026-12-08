@@ -317,7 +317,7 @@ namespace {
     // 观察播放时钟是否按采样率推进——用于无人耳参与时验证音频链路。
     // 语言自检：逐一切换语言并打印若干条文案，验证字符串表与回退逻辑
     std::string runLanguageTest() {
-        std::string report;
+        std::string report = runUIStringResourceTests();
         const uint32_t sampleIds[] = { 1, 2, 28, 39, 41, 54, 124, 126, 127, 129, 146, 149, 151, 156, 165, 190, 191, 192, 193,
             196, 197, 198, 199, 200, 213, 222, 223, 224, 225, 226,
             227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246 };
@@ -335,7 +335,29 @@ namespace {
             report += "\n     宽字符: ";
             for (const uint32_t id : wideIds)
                 report += std::format("{} | ", jarkUtils::wstringToUtf8(getUIStringW(id).c_str()));
-            report += std::format("\n     EXIF 标签文案：{}", jark::prefersChineseResources() ? "中文" : "英文");
+            report += std::format("\n     EXIF 标签文案：{}", jark::languageDisplayName(language));
+            report += std::format("\n     EXIF 分组：{} | {}", getUIString(UIStringId::EXIFSubImage),
+                getUIString(UIStringId::EXIFThumbnail));
+            try {
+                report += "\n     " + formatUIString(UIStringId::JPEGQualityEstimate, 95);
+                report += "\n     " + formatUIString(UIStringId::ImageCacheUsage, 2, 10, 0.25, std::string("1.00"));
+                report += "\n     " + formatUIString(UIStringId::ImageCacheCounters, 3, 1, 0);
+                report += "\n     " + formatUIString(UIStringId::MetadataValueLength, 120);
+                report += "\n     " + formatUIString(UIStringId::BytesCount, 123);
+                report += "\n     " + formatUIString(UIStringId::MediaRotation, 90);
+                report += "\n     " + formatUIString(UIStringId::AudioChannelCount, 2);
+                for (const UIStringWideId id : { UIStringWideId::BatchEncodingFailed,
+                    UIStringWideId::BatchEncodingException, UIStringWideId::BatchProcessingFailed,
+                    UIStringWideId::BatchFileMissing, UIStringWideId::BatchTargetExistsSkipped,
+                    UIStringWideId::BatchRenameFailed, UIStringWideId::BatchDecodeFileFailed,
+                    UIStringWideId::BatchNoLiveVideoSkipped, UIStringWideId::AssociatedImageType }) {
+                    report += "\n     " + jarkUtils::wstringToUtf8(formatUIStringW(id, std::wstring(L"example.jpg")));
+                }
+                report += "\n     " + jarkUtils::wstringToUtf8(formatUIStringW(UIStringWideId::BatchFileWriteFailed, 5u));
+            }
+            catch (const std::format_error& error) {
+                report += std::format("\n[FAIL] localized format: {}", error.what());
+            }
             // 供帮助页回归核对实际二进制中的六种语言，避免只检查源码却运行旧程序。
             for (uint32_t id = 205; id <= 209; ++id)
                 report += std::format("\n[help:{}]\n{}\n[/help]", id, getUIString(id));
@@ -3474,6 +3496,45 @@ namespace {
         decode(concat(std::vector<uint8_t>(8, 0), text(english)), false,
             "8 个 0 前缀（未指定字符集）+ 单字节正文", english);
 
+        Exiv2::ExifData groupedExif;
+        groupedExif["Exif.SubImage1.ImageWidth"] = uint32_t{ 160 };
+        groupedExif["Exif.SubImage9.ImageLength"] = uint32_t{ 120 };
+        groupedExif["Exif.SubImage1.0xc7fe"] = uint16_t{ 7 };
+        groupedExif["Exif.Thumbnail.ImageWidth"] = uint32_t{ 80 };
+        groupedExif["Exif.Thumbnail.0xc7fe"] = uint16_t{ 9 };
+        groupedExif["Exif.Image.ImageWidth"] = uint32_t{ 640 };
+
+        // 直接走实际 EXIF 文本生成，覆盖分组翻译、编号、未知字段和主图优先顺序。
+        const char* subImageLabels[] = { "子图", "子圖", "Subimage", "サブ画像", "하위 이미지", "Подизображение" };
+        const char* thumbnailLabels[] = { "缩略图", "縮圖", "Thumbnail", "サムネイル", "썸네일", "Миниатюра" };
+        const char* widthLabels[] = { "图像宽度", "圖像寬度", "Image width", "画像の幅", "이미지 너비", "Ширина изображения" };
+        const char* heightLabels[] = { "图像长度", "圖像長度", "Image height", "画像の高さ", "이미지 높이", "Высота изображения" };
+        static_assert(std::size(subImageLabels) == jark::kLanguageCount);
+        static_assert(std::size(thumbnailLabels) == jark::kLanguageCount);
+        const uint32_t savedLanguage = GlobalVar::settingParameter.UI_LANG;
+        for (size_t index = 0; index < jark::kLanguageCount; ++index) {
+            GlobalVar::settingParameter.UI_LANG = static_cast<uint32_t>(index);
+            const auto languageName = jark::languageDisplayName(static_cast<jark::Language>(index));
+            const std::string groupedText = ExifParse::exifDataToString(L"grouped-exif-test.tif", groupedExif);
+            const std::string widthLabel = widthLabels[index];
+            const std::string heightLabel = heightLabels[index];
+            const auto subImageLine = std::format("\n{}1.{}: 160", subImageLabels[index], widthLabel);
+            const auto thumbnailLine = std::format("\n{}.{}: 80", thumbnailLabels[index], widthLabel);
+            check(groupedText.contains(subImageLine), std::format("{} 子图前缀与字段", languageName), groupedText);
+            check(groupedText.contains(std::format("\n{}9.{}: 120", subImageLabels[index], heightLabel)),
+                std::format("{} 子图编号保留", languageName), groupedText);
+            check(groupedText.contains(thumbnailLine), std::format("{} 缩略图前缀与字段", languageName), groupedText);
+            check(groupedText.contains(std::format("\n{}1.0xc7fe: 7", subImageLabels[index])) &&
+                groupedText.contains(std::format("\n{}.0xc7fe: 9", thumbnailLabels[index])),
+                std::format("{} 未知分组字段保留原名", languageName), groupedText);
+            const auto mainImageLine = std::format("\n{}: 640", widthLabel);
+            const auto mainImagePosition = groupedText.find(mainImageLine);
+            check(mainImagePosition != std::string::npos && mainImagePosition < groupedText.find(subImageLine) &&
+                mainImagePosition < groupedText.find(thumbnailLine),
+                std::format("{} 主图字段先于子图与缩略图", languageName), groupedText);
+        }
+        GlobalVar::settingParameter.UI_LANG = savedLanguage;
+
         report = std::format("---- Exif 自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
         return report;
     }
@@ -4088,8 +4149,9 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
 
     if (languageTest) {
-        emit(runLanguageTest());
-        return 0;
+        const auto text = runLanguageTest();
+        emit(text);
+        return text.find("FAIL") == std::string::npos ? 0 : 1;
     }
 
     if (annotateTest) {

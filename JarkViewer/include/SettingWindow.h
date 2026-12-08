@@ -43,6 +43,7 @@ public:
         lastColorManagement_ = GlobalVar::settingParameter.enableColorManagement;
         lastUiMode_ = GlobalVar::settingParameter.UI_Mode;
         lastSortMode_ = GlobalVar::settingParameter.sortMode;
+        lastLanguage_ = GlobalVar::settingParameter.UI_LANG;
     }
 
     void close() {
@@ -124,6 +125,12 @@ private:
 
     void applySideEffects() {
         auto& parameter = GlobalVar::settingParameter;
+
+        if (parameter.UI_LANG != lastLanguage_) {
+            lastLanguage_ = parameter.UI_LANG;
+            // EXIF 文本在解码时生成，切换语言后复用现有异步重载路径更新当前图和缓存。
+            GlobalVar::isNeedReloadImageCache = true;
+        }
 
         if (parameter.sortMode != lastSortMode_) {
             lastSortMode_ = parameter.sortMode;
@@ -566,10 +573,10 @@ private:
 
         // 网盘分发单独一组（百度网盘与蓝奏云的提取码均为 6666）
         ImGui::TextDisabled("%s", getUIString(kStrNetdiskHint));
-        if (ImGui::Button("百度网盘", { buttonWidth, 0 }))
+        if (ImGui::Button(getUIString(UIStringId::BaiduNetdisk), { buttonWidth, 0 }))
             jarkUtils::openUrl(BaiduLink.data());
         ImGui::SameLine();
-        if (ImGui::Button("蓝奏云", { buttonWidth, 0 }))
+        if (ImGui::Button(getUIString(UIStringId::LanzouCloud), { buttonWidth, 0 }))
             jarkUtils::openUrl(LanzouLink.data());
 
         ImGui::Spacing();
@@ -712,6 +719,7 @@ private:
     bool lastColorManagement_ = false;
     uint32_t lastUiMode_ = 0;
     uint32_t lastSortMode_ = 0;
+    uint32_t lastLanguage_ = 0;
 
     std::vector<std::string> allSupportExt_;
     std::set<std::string> checkedExt_;

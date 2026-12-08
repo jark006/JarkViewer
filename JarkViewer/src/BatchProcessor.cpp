@@ -47,7 +47,7 @@ namespace {
     bool writeEncoded(const cv::Mat& image, const std::wstring& targetPath,
         const std::wstring& extension, int quality, bool overwrite, std::wstring& error) {
         if (image.empty()) {
-            error = L"图像为空";
+            error = getUIStringW(UIStringWideId::BatchImageEmpty).str();
             return false;
         }
 
@@ -63,17 +63,17 @@ namespace {
         std::vector<uchar> encoded;
         try {
             if (!cv::imencode(encodeExtension, image, encoded, encodeParams)) {
-                error = std::format(L"编码为 {} 失败", extension);
+                error = formatUIStringW(UIStringWideId::BatchEncodingFailed, extension);
                 return false;
             }
         }
         catch (const cv::Exception& exception) {
-            error = std::format(L"编码异常: {}", jarkUtils::utf8ToWstring(exception.what()));
+            error = formatUIStringW(UIStringWideId::BatchEncodingException, jarkUtils::utf8ToWstring(exception.what()));
             return false;
         }
 
         if (!jarkUtils::writeFileAtomically(targetPath, encoded, overwrite)) {
-            error = std::format(L"写入文件失败: 0x{:08X}", GetLastError());
+            error = formatUIStringW(UIStringWideId::BatchFileWriteFailed, GetLastError());
             return false;
         }
 
@@ -90,7 +90,7 @@ namespace {
             source = &imageAsset.frames.front(); // 动图取首帧
 
         if (!source || source->empty()) {
-            error = L"无法解码";
+            error = getUIStringW(UIStringWideId::BatchCannotDecode).str();
             return {};
         }
 
@@ -111,7 +111,7 @@ namespace {
 
         cv::Mat bgr = toBgrImage(*source);
         if (bgr.empty())
-            error = L"不支持的颜色通道";
+            error = getUIStringW(UIStringWideId::BatchUnsupportedChannels).str();
 
         return bgr;
     }
@@ -214,7 +214,7 @@ bool processImageFile(const std::wstring& sourcePath, const std::wstring& target
         std::error_code errorCode;
         std::filesystem::create_directories(target.parent_path(), errorCode);
         if (errorCode) {
-            errorMessage = L"无法创建输出目录";
+            errorMessage = getUIStringW(UIStringWideId::BatchCreateDirectoryFailed).str();
             return false;
         }
     }
@@ -228,7 +228,7 @@ bool processImageFile(const std::wstring& sourcePath, const std::wstring& target
         options.overwrite || inPlaceRotation, errorMessage);
 }
 catch (const std::exception& exception) {
-    errorMessage = std::format(L"处理失败: {}", jarkUtils::utf8ToWstring(exception.what()));
+    errorMessage = formatUIStringW(UIStringWideId::BatchProcessingFailed, jarkUtils::utf8ToWstring(exception.what()));
     return false;
 }
 
@@ -268,7 +268,7 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
 
         if (!std::filesystem::exists(source, errorCode)) {
             ++result.skipped;
-            result.messages.push_back(std::format(L"文件不存在: {}", sourcePath));
+            result.messages.push_back(formatUIStringW(UIStringWideId::BatchFileMissing, sourcePath));
             continue;
         }
 
@@ -276,7 +276,7 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
         if (options.task == BatchTask::Rename) {
             if (options.renamePrefix.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos) {
                 ++result.failed;
-                result.messages.push_back(L"重命名前缀含非法字符");
+                result.messages.push_back(getUIStringW(UIStringWideId::BatchRenamePrefixInvalid).str());
                 continue;
             }
             const std::wstring number = std::format(L"{:0{}}",
@@ -292,14 +292,14 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
             if (sourceKeys.contains(pathKey(target)) ||
                 (!options.overwrite && std::filesystem::exists(target, errorCode))) {
                 ++result.skipped;
-                result.messages.push_back(std::format(L"目标已存在，跳过: {}", target.wstring()));
+                result.messages.push_back(formatUIStringW(UIStringWideId::BatchTargetExistsSkipped, target.wstring()));
                 continue;
             }
 
             std::filesystem::rename(source, target, errorCode);
             if (errorCode) {
                 ++result.failed;
-                result.messages.push_back(std::format(L"重命名失败: {}", sourcePath));
+                result.messages.push_back(formatUIStringW(UIStringWideId::BatchRenameFailed, sourcePath));
             }
             else {
                 ++result.succeeded;
@@ -313,13 +313,13 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
             auto asset = batchDecoder().myLoader(sourcePath);
             if (asset.primaryFrame.empty() && asset.frames.empty()) {
                 ++result.failed;
-                result.messages.push_back(std::format(L"无法解码: {}", sourcePath));
+                result.messages.push_back(formatUIStringW(UIStringWideId::BatchDecodeFileFailed, sourcePath));
                 continue;
             }
             video = std::move(asset.videoSource);
             if (!video || video->data.empty()) {
                 ++result.skipped;
-                result.messages.push_back(std::format(L"没有实况视频，跳过: {}", sourcePath));
+                result.messages.push_back(formatUIStringW(UIStringWideId::BatchNoLiveVideoSkipped, sourcePath));
                 continue;
             }
         }
@@ -351,7 +351,7 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
         if (!inPlace && !options.overwrite &&
             std::filesystem::exists(target, errorCode)) {
             ++result.skipped;
-            result.messages.push_back(std::format(L"目标已存在，跳过: {}", target.wstring()));
+            result.messages.push_back(formatUIStringW(UIStringWideId::BatchTargetExistsSkipped, target.wstring()));
             continue;
         }
 
@@ -361,9 +361,9 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
             if (target.has_parent_path())
                 std::filesystem::create_directories(target.parent_path(), errorCode);
             if (errorCode)
-                error = L"无法创建输出目录";
+                error = getUIStringW(UIStringWideId::BatchCreateDirectoryFailed).str();
             else if (!jarkUtils::writeFileAtomically(target.wstring(), video->data, options.overwrite))
-                error = std::format(L"写入文件失败: 0x{:08X}", GetLastError());
+                error = formatUIStringW(UIStringWideId::BatchFileWriteFailed, GetLastError());
             else
                 succeeded = true;
         }

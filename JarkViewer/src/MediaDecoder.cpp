@@ -1198,15 +1198,16 @@ std::string mediaInfoText(const std::wstring& path, const MediaInfo& info) {
         if (info.displayWidth() != info.width || info.displayHeight() != info.height)
             text += std::format(" → {}x{}", info.displayWidth(), info.displayHeight());
         if (info.rotationDegrees != 0)
-            text += std::format(" rot={}", info.rotationDegrees);
+            text += " " + formatUIString(UIStringId::MediaRotation, info.rotationDegrees);
         if (info.frameRate > 0.0)
             text += std::format(" {:.2f}fps", info.frameRate);
         text += '\n';
     }
 
     if (info.hasAudio) {
-        text += std::format("{}: {} {}Hz {}ch", getUIString(UIStringId::Audio),
-            info.audioCodec.empty() ? "?" : info.audioCodec, info.audioSampleRate, info.audioChannels);
+        text += std::format("{}: {} {}Hz {}", getUIString(UIStringId::Audio),
+            info.audioCodec.empty() ? "?" : info.audioCodec, info.audioSampleRate,
+            formatUIString(UIStringId::AudioChannelCount, info.audioChannels));
         if (info.audioBitRate > 0)
             text += std::format(" {}", formatBitRate(info.audioBitRate));
         text += '\n';

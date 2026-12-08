@@ -389,99 +389,22 @@ std::string ExifParse::exifDataToString(wstring_view path, const Exiv2::ExifData
         bool toEnd = true;
         std::string translatedTagName;
 
-        if (jark::prefersChineseResources()) {
-            if (tagName.starts_with("Exif.SubImage")) {
-                string tag = "Exif.Image" + tagName.substr(14);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("子图" + tagName.substr(13, 2) + exifTagsMap.at(tag)) :
-                    ("子图" + tagName.substr(13));
-            }
-            else if (tagName.starts_with("Exif.Thumbnail")) {
-                string tag = "Exif.Image" + tagName.substr(14);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("缩略图." + exifTagsMap.at(tag)) :
-                    ("缩略图" + tagName.substr(14));
-            }
-            else if (tagName.starts_with("Exif.Nikon")) {
-                translatedTagName = "尼康" + tagName.substr(10);
-            }
-            else if (tagName.starts_with("Exif.CanonCs")) {
-                string tag = "Exif.Image" + tagName.substr(12);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(12);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("佳能Cs." + exifTagsMap.at(tag)) :
-                    ("佳能Cs." + tagName.substr(13));
-            }
-            else if (tagName.starts_with("Exif.CanonSi")) {
-                string tag = "Exif.Image" + tagName.substr(12);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(12);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("佳能Si." + exifTagsMap.at(tag)) :
-                    ("佳能Si." + tagName.substr(13));
-            }
-            else if (tagName.starts_with("Exif.CanonPi")) {
-                string tag = "Exif.Image" + tagName.substr(12);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(12);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("佳能Pi." + exifTagsMap.at(tag)) :
-                    ("佳能Pi." + tagName.substr(13));
-            }
-            else if (tagName.starts_with("Exif.CanonPa")) {
-                string tag = "Exif.Image" + tagName.substr(12);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(12);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("佳能Pa." + exifTagsMap.at(tag)) :
-                    ("佳能Pa." + tagName.substr(13));
-            }
-            else if (tagName.starts_with("Exif.Canon")) {
-                string tag = "Exif.Image" + tagName.substr(10);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(10);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("佳能." + exifTagsMap.at(tag)) :
-                    ("佳能." + tagName.substr(11));
-            }
-            else if (tagName.starts_with("Exif.Pentax")) {
-                string tag = "Exif.Image" + tagName.substr(11);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(11);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("宾得." + exifTagsMap.at(tag)) :
-                    ("宾得." + tagName.substr(12));
-            }
-            else if (tagName.starts_with("Exif.Fujifilm")) {
-                string tag = "Exif.Image" + tagName.substr(13);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(13);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("富士." + exifTagsMap.at(tag)) :
-                    ("富士." + tagName.substr(14));
-            }
-            else if (tagName.starts_with("Exif.Olympus")) {
-                string tag = "Exif.Image" + tagName.substr(12);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(12);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("奥林巴斯." + exifTagsMap.at(tag)) :
-                    ("奥林巴斯." + tagName.substr(13));
-            }
-            else if (tagName.starts_with("Exif.Panasonic")) {
-                string tag = "Exif.Image" + tagName.substr(14);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(14);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("松下." + exifTagsMap.at(tag)) :
-                    ("松下." + tagName.substr(15));
-            }
-            else if (tagName.starts_with("Exif.Sony1")) {
-                string tag = "Exif.Image" + tagName.substr(10);
-                if (!exifTagsMap.contains(tag))tag = "Exif.Photo" + tagName.substr(10);
-                translatedTagName = exifTagsMap.contains(tag) ?
-                    ("索尼." + exifTagsMap.at(tag)) :
-                    ("索尼." + tagName.substr(11));
-            }
-            else {
-                toEnd = false;
-                translatedTagName = exifTagsMap.contains(tagName) ? exifTagsMap.at(tagName) : tagName;
-            }
+        const std::string group = tag.groupName();
+        if (group.starts_with("SubImage") || group == "Thumbnail") {
+            const std::string field = tag.tagName();
+            const std::string imageTag = "Exif.Image." + field;
+            const char* fieldLabel = exifTagsMap.contains(imageTag) ?
+                getUIString(exifTagsMap.at(imageTag)) : field.c_str();
+            // 分组与已知字段都随界面语言切换；未知字段保留标准键名。
+            if (group.starts_with("SubImage"))
+                translatedTagName = std::format("{}{}.{}", getUIString(UIStringId::EXIFSubImage),
+                    std::string_view(group).substr(std::string_view("SubImage").size()), fieldLabel);
+            else
+                translatedTagName = std::format("{}.{}", getUIString(UIStringId::EXIFThumbnail), fieldLabel);
         }
         else {
-            translatedTagName = tagName;
+            toEnd = false;
+            translatedTagName = exifTagsMap.contains(tagName) ? getUIString(exifTagsMap.at(tagName)) : tagName;
         }
 
         std::string tagValue;
@@ -573,7 +496,7 @@ std::string ExifParse::exifDataToString(wstring_view path, const Exiv2::ExifData
             tmp = "\n" + translatedTagName + ": " + tagValue; // 可能是一整段提示词，不截断
         else
             tmp = "\n" + translatedTagName + ": " + (tagValue.length() < 100 ? tagValue :
-                tagValue.substr(0, 100) + std::format(" ...] length:{}", tagValue.length()));
+                tagValue.substr(0, 100) + formatUIString(UIStringId::MetadataValueLength, tagValue.length()));
 
         if (toEnd)ossEnd << tmp;
         else oss << tmp;
@@ -587,7 +510,7 @@ std::string ExifParse::xmpDataToString(wstring_view path, const Exiv2::XmpData& 
         return "";
     }
 
-    string xmpStr = "\n\nXmp Data:";
+    string xmpStr = std::format("\n\n{}:", getUIString(UIStringId::XMPData));
     for (const auto& tag : xmpData) {
         xmpStr += "\n" + tag.key() + ": " + tag.value().toString();
     }
@@ -599,7 +522,7 @@ std::string ExifParse::iptcDataToString(wstring_view path, const Exiv2::IptcData
         return "";
     }
 
-    string itpcStr = "\n\nIptc Data:";
+    string itpcStr = std::format("\n\n{}:", getUIString(UIStringId::IPTCData));
     for (const auto& tag : IptcData) {
         itpcStr += "\n" + tag.key() + ": " + tag.value().toString();
     }

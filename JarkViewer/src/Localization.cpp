@@ -57,9 +57,4 @@ std::string_view languageDisplayName(Language language) noexcept {
     }
 }
 
-bool prefersChineseResources() noexcept {
-    const Language language = currentLanguage();
-    return language == Language::SimplifiedChinese || language == Language::TraditionalChinese;
-}
-
 } // namespace jark

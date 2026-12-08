@@ -1,6 +1,8 @@
 #include "UiHost.h"
 
 #include "jarkUtils.h"
+#include "Localization.h"
+#include "imgui_internal.h"
 
 #include <d3d11.h>
 #include <dwmapi.h>
@@ -116,6 +118,7 @@ bool UiHost::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* context,
     platform.Platform_CreateWindow = createModalPlatformWindow;
 
     initialized_ = true;
+    updateLocalization();
 
     const UINT dpi = ::GetDpiForWindow(hwnd);
     refreshScale(dpi >= 48 ? static_cast<float>(dpi) / 96.0f : 1.0f, true);
@@ -145,6 +148,32 @@ void UiHost::shutdown() {
     swapChain_ = nullptr;
     imeContext_ = nullptr;
     initialized_ = false;
+    language_ = -1;
+}
+
+void UiHost::updateLocalization() {
+    const int language = static_cast<int>(jark::currentLanguage());
+    if (language_ == language)
+        return;
+    language_ = language;
+    // ImGui 保存文案指针；资源目录为静态字符串，切换语言和重建上下文后重新注册。
+    const ImGuiLocEntry entries[] = {
+        { ImGuiLocKey_TableSizeOne, getUIString(UIStringId::ImGuiTableSizeOne) },
+        { ImGuiLocKey_TableSizeAllFit, getUIString(UIStringId::ImGuiTableSizeAllFit) },
+        { ImGuiLocKey_TableSizeAllDefault, getUIString(UIStringId::ImGuiTableSizeAllDefault) },
+        { ImGuiLocKey_TableReset, getUIString(UIStringId::ImGuiTableReset) },
+        { ImGuiLocKey_TableResetOrder, getUIString(UIStringId::ImGuiTableResetOrder) },
+        { ImGuiLocKey_TableResetVisibility, getUIString(UIStringId::ImGuiTableResetVisibility) },
+        { ImGuiLocKey_WindowingMainMenuBar, getUIString(UIStringId::ImGuiMainMenuBar) },
+        { ImGuiLocKey_WindowingPopup, getUIString(UIStringId::ImGuiPopup) },
+        { ImGuiLocKey_WindowingUntitled, getUIString(UIStringId::ImGuiUntitled) },
+        { ImGuiLocKey_OpenLink_s, getUIString(UIStringId::ImGuiOpenLink) },
+        { ImGuiLocKey_CopyLink, getUIString(UIStringId::ImGuiCopyLink) },
+        { ImGuiLocKey_DockingHideTabBar, getUIString(UIStringId::ImGuiHideTabBar) },
+        { ImGuiLocKey_DockingHoldShiftToDock, getUIString(UIStringId::ImGuiHoldShiftToDock) },
+        { ImGuiLocKey_DockingDragToUndockOrMoveNode, getUIString(UIStringId::ImGuiDragToUndock) },
+    };
+    ImGui::LocalizeRegisterEntries(entries, static_cast<int>(std::size(entries)));
 }
 
 void UiHost::refreshScale(float scale, bool forceReload) {
@@ -662,6 +691,7 @@ void UiHost::newFrame() {
 
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    updateLocalization();
     ImGui::NewFrame();
 
     // io.WantTextInput 在 ImGui::NewFrame() 里刷新，所以放在它后面

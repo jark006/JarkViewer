@@ -1,5 +1,6 @@
 #pragma once
 
+#include "stringRes.h"
 #include <cwctype>
 #include <string>
 #include <string_view>
@@ -23,7 +24,8 @@ inline std::wstring BuildProgId(std::wstring_view extension) {
 
 inline std::wstring BuildTypeName(std::wstring_view extension) {
     auto normalized = NormalizeExtension(extension);
-    return normalized.empty() ? L"JarkViewer 图像" : L"JarkViewer " + normalized + L" 图像";
+    const std::wstring name = normalized.empty() ? L"JarkViewer" : L"JarkViewer " + normalized;
+    return formatUIStringW(UIStringWideId::AssociatedImageType, name);
 }
 
 inline std::wstring BuildExtensionKey(std::wstring_view extension) {

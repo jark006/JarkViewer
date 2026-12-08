@@ -308,7 +308,7 @@ rcFileInfo jarkUtils::GetResource(unsigned int idi, const wchar_t* type) {
 }
 
 std::string jarkUtils::size2Str(const size_t fileSize) {
-    if (fileSize < 1024) return std::format("{} Bytes", fileSize);
+    if (fileSize < 1024) return formatUIString(UIStringId::BytesCount, fileSize);
     if (fileSize < 1024ULL * 1024) return std::format("{:.1f} KiB", fileSize / 1024.0);
     if (fileSize < 1024ULL * 1024 * 1024) return std::format("{:.1f} MiB", fileSize / (1024.0 * 1024));
     return std::format("{:.1f} GiB", fileSize / (1024.0 * 1024 * 1024));
@@ -698,7 +698,10 @@ std::wstring jarkUtils::SelectFile(HWND hWnd) {
     ofn.lpstrFile = szFile;
     ofn.hwndOwner = hWnd;
     ofn.nMaxFile = sizeof(szFile) / sizeof(wchar_t);
-    ofn.lpstrFilter = L"All Files\0*.*\0"; // 过滤器
+    // 筛选器由本地名称和模式组成，内嵌 NUL 与末尾双 NUL 都必须保留。
+    std::wstring filter = getUIStringW(UIStringWideId::AllFiles).str();
+    filter.append(L"\0*.*\0", 5);
+    ofn.lpstrFilter = filter.c_str();
     ofn.nFilterIndex = 1;
     ofn.lpstrFileTitle = nullptr;
     ofn.nMaxFileTitle = 0;
@@ -792,7 +795,11 @@ std::pair<std::wstring, bool> jarkUtils::saveImageDialogW(wstring_view title, HW
     ofn.hwndOwner = owner;
     ofn.lpstrFile = szFile;
     ofn.nMaxFile = ARRAYSIZE(szFile);  // 使用字符数而非字节数
-    ofn.lpstrFilter = L"JPG\0*.jpg\0PNG\0*.png\0All\0*.*\0";
+    static constexpr wchar_t imageFilter[] = L"JPG\0*.jpg\0PNG\0*.png\0";
+    std::wstring filter(imageFilter, std::size(imageFilter) - 1);
+    filter += getUIStringW(UIStringWideId::AllFiles).str();
+    filter.append(L"\0*.*\0", 5);
+    ofn.lpstrFilter = filter.c_str();
     ofn.nFilterIndex = 1;
     ofn.lpstrTitle = title.data();
     ofn.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT;
@@ -834,16 +841,20 @@ std::wstring jarkUtils::saveVideoDialogW(wstring_view title, wstring_view defaul
     }
 
     // 过滤器按扩展名给出（默认项与 defaultExtension 一致），用户改选另一项时按所选补扩展名
-    static constexpr wchar_t mp4Filter[] = L"MP4\0*.mp4\0QuickTime\0*.mov\0All\0*.*\0";
-    static constexpr wchar_t movFilter[] = L"QuickTime\0*.mov\0MP4\0*.mp4\0All\0*.*\0";
+    static constexpr wchar_t mp4Filter[] = L"MP4\0*.mp4\0QuickTime\0*.mov\0";
+    static constexpr wchar_t movFilter[] = L"QuickTime\0*.mov\0MP4\0*.mp4\0";
     const bool preferMov = (defaultExtension == L"mov");
+    std::wstring filter = preferMov ? std::wstring(movFilter, std::size(movFilter) - 1) :
+        std::wstring(mp4Filter, std::size(mp4Filter) - 1);
+    filter += getUIStringW(UIStringWideId::AllFiles).str();
+    filter.append(L"\0*.*\0", 5);
     const std::wstring extension = defaultExtension.empty() ? L"mp4" : std::wstring(defaultExtension);
 
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
     ofn.lpstrFile = szFile;
     ofn.nMaxFile = ARRAYSIZE(szFile);
-    ofn.lpstrFilter = preferMov ? movFilter : mp4Filter;
+    ofn.lpstrFilter = filter.c_str();
     ofn.nFilterIndex = 1;
     ofn.lpstrDefExt = extension.c_str();
     ofn.lpstrTitle = title.data();

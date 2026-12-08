@@ -109,14 +109,14 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `--spectrum-test` | 频段、电平、直流过滤、衰减、按播放位置取帧 |
 | `--svg-test` | CSS 折叠、直通 alpha、区域/旋转、filter/textPath 能力边界 |
 | `--sort-test` | 自然序、时间/大小排序及当前图片下标 |
-| `--exif-test` | UserComment 字符集前缀、UTF-16 端序/BOM/中文 |
+| `--exif-test` | UserComment 字符集前缀、UTF-16 端序/BOM/中文；六语子图/缩略图分组前缀、编号、未知字段与显示顺序 |
 | `--print-test` | GDI 方向、颜色、行距及抖动布局；不提交打印作业 |
 | `--navigation-test` | 鸟瞰几何、定位和手势归属 |
 | `--thumbnail-test --out-dir <目录>` | 持久缓存、LRU、并发、清理 epoch 与本地解码兜底 |
 | `--shell-thumbnail <图片> --out-dir <目录>` | Shell 缩略图提取、方向和透明度 |
 | `--batch-test` | 原子保存、同批输入保护、失败保留、16 位透明图转换 |
 | `--background-test --out-dir <TEMP新目录>` | 桌面/锁屏接口只读激活、静态背景准备、位深/透明/旋转、覆盖保护、失败与 worker 生命周期；不调用系统设置接口 |
-| `--lang-test` | 窄/宽字符串表抽样，辅助检查 ID 与文案 |
+| `--lang-test` | 全目录六语完整性、格式占位符、ImGui 稳定 ID 与参数格式化；窄/宽文案和帮助正文抽样 |
 | `--timeline-test <媒体...>` | 原始时间戳、共同起点、跳转下界、暂停预览、拖动、重播与 EOF |
 | `--video-test <媒体...>` | 暂停、双向 seek 首帧、单帧、EOF、重播、拖动；纯音频走无帧断言 |
 | `--playback-test <媒体...>` | 交付率、间隔、时钟倍速、最大停滞，对照媒体时长 |

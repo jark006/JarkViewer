@@ -154,6 +154,7 @@ namespace jark::ui {
         void applyTheme();
         void applyStyleSizes();
         void updateImeAssociation(bool wantTextInput);
+        void updateLocalization();
         static std::string systemFontPath(const wchar_t* fileName);
         static void createModalPlatformWindow(ImGuiViewport* viewport);
         static LRESULT CALLBACK modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -182,6 +183,7 @@ namespace jark::ui {
         float scale_ = 1.0f;
         bool dark_ = true;
         bool initialized_ = false;
+        int language_ = -1;
         bool uiVisible_ = false;
         std::unordered_map<int, TextureEntry> textures_;
         std::unordered_map<ImGuiID, ModalWindow> modalWindows_;

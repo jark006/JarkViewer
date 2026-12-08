@@ -37,8 +37,4 @@ Language languageFromSystem() noexcept;
 // 语言选择项显示名（用各语言自己的写法）
 std::string_view languageDisplayName(Language language) noexcept;
 
-// 帮助/关于/提示/首页等资源图目前只有中文与英文两套：
-// 简体中文与繁體中文用中文图，其它语言用英文图
-bool prefersChineseResources() noexcept;
-
 } // namespace jark

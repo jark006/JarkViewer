@@ -42,7 +42,7 @@ public:
             return;
 
         if (!jarkUtils::limitSizeTo16K(sourceImage_)) {
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), L"调整图像尺寸发生错误", getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::ResizeImageFailed), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
             return;
         }
 
@@ -459,13 +459,14 @@ private:
         if (!PrintDlgW(&dialog))
             return;
         if (!dialog.hDC) {
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), L"无法获得打印机参数", getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::PrinterParametersUnavailable), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
             return;
         }
 
         DOCINFOW document{};
         document.cbSize = sizeof(document);
-        document.lpszDocName = L"JarkViewer Printed Image";
+        const std::wstring documentName = getUIStringW(UIStringWideId::PrintedImageDocument).str();
+        document.lpszDocName = documentName.c_str();
 
         if (StartDocW(dialog.hDC, &document) <= 0) {
             DeleteDC(dialog.hDC);
