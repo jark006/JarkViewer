@@ -22,9 +22,9 @@ namespace {
 constexpr int64_t kVolumeOsdDurationMs = 1200;
 constexpr float kBarHeightLogical = 50.0f;   // 与看图里动图播放条同高
 constexpr int kCoverTextureSlot = 5;
-constexpr uint32_t kPlaylistTitle = 216;
-constexpr uint32_t kPlaylistRefresh = 217;
-constexpr uint32_t kPlaylistSkipped = 218;
+constexpr UIStringId kPlaylistTitle = UIStringId::Playlist;
+constexpr UIStringId kPlaylistRefresh = UIStringId::RefreshList;
+constexpr UIStringId kPlaylistSkipped = UIStringId::CannotPlaySkipped;
 constexpr int64_t kRecordRevolutionMs = 30000;
 
 int64_t steadyNowMs() {

@@ -89,16 +89,28 @@ function Test-Break([string]$name, [hashtable]$edits) {
 
 Write-Host "== 反向验证源码不变量检查 =="
 
-Test-Break "窄表 // N 编号改错" @{
-    "JarkViewer/src/stringRes.cpp" = @("// 173  EXIF 方向：正常", "// 999  EXIF 方向：正常")
+Test-Break "窄表枚举 ID 重复" @{
+    "JarkViewer/include/stringRes.h" = @("    Settings = 1,", "    Settings = 0,")
 }
 
-Test-Break "宽表 // N 编号改错" @{
-    "JarkViewer/src/stringRes.cpp" = @('"설정", "Настройки"}, // 39', '"설정", "Настройки"}, // 40')
+Test-Break "宽表枚举 ID 重复" @{
+    "JarkViewer/include/stringRes.h" = @("    AssociationSuccessful = 2,", "    AssociationSuccessful = 0,")
+}
+
+Test-Break "窄表目录重复引用具名 ID" @{
+    "JarkViewer/src/stringRes.cpp" = @(
+        '{UIStringId::Settings, {"设置", "設定", "Settings", "設定", "설정", "Настройки"}},',
+        '{UIStringId::General, {"设置", "設定", "Settings", "設定", "설정", "Настройки"}},')
+}
+
+Test-Break "宽表目录重复引用具名 ID" @{
+    "JarkViewer/src/stringRes.cpp" = @(
+        '{UIStringWideId::AssociationSuccessful, {"文件关联设置成功！", "檔案關聯設定成功！", "Association successful!", "関連付けを設定しました", "파일 연결을 설정했습니다!", "Ассоциации файлов настроены!"}},',
+        '{UIStringWideId::Null, {"文件关联设置成功！", "檔案關聯設定成功！", "Association successful!", "関連付けを設定しました", "파일 연결을 설정했습니다!", "Ассоциации файлов настроены!"}},')
 }
 
 Test-Break "默认关联列表混入不支持的扩展名" @{
-    "JarkViewer/include/jarkUtils.h" = @('webp,wp2" };', 'webp,wp2,fakeext" };')
+    "JarkViewer/include/jarkUtils.h" = @('tiff,webp" };', 'tiff,webp,fakeext" };')
 }
 
 Test-Break "README 静态清单缺一个格式" @{

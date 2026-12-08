@@ -57,7 +57,7 @@ public:
             return;
 
         const float scale = jark::ui::UiHost::instance().scale();
-        const std::string title = std::string(getUIString(177)) + "###rename";
+        const std::string title = std::string(getUIString(UIStringId::Rename2)) + "###rename";
 
         ImGui::SetNextWindowSize(jark::ui::fitWindowSizeToMonitorWorkArea({ 560.0f * scale, 0.0f }), ImGuiCond_Always);
         if (focusRequested_) {
@@ -87,10 +87,10 @@ public:
             ImGui::SetCursorPosX((std::max)(ImGui::GetCursorPosX(),
                 ImGui::GetWindowWidth() - buttonWidth * 2.0f - ImGui::GetStyle().ItemSpacing.x -
                     ImGui::GetStyle().WindowPadding.x));
-            if (ImGui::Button(getUIString(178), ImVec2(buttonWidth, 0)) || submitted)
+            if (ImGui::Button(getUIString(UIStringId::OK), ImVec2(buttonWidth, 0)) || submitted)
                 apply();
             ImGui::SameLine();
-            if (ImGui::Button(getUIString(71), ImVec2(buttonWidth, 0)))
+            if (ImGui::Button(getUIString(UIStringId::Cancel), ImVec2(buttonWidth, 0)))
                 close();
         }
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape))
@@ -130,14 +130,14 @@ private:
             name.back() == L'.' || name.back() == L' ' ||
             name.size() > 200 ||
             isReservedDeviceName(name))
-            return getUIString(179);
+            return getUIString(UIStringId::InvalidNameEmptyIllegal);
 
         const std::filesystem::path oldPath(path_);
         const std::wstring newPath = (oldPath.parent_path() /
             (name + oldPath.extension().wstring())).wstring();
         std::error_code errorCode;
         if (std::filesystem::exists(newPath, errorCode) && _wcsicmp(newPath.c_str(), path_.c_str()) != 0)
-            return getUIString(180);
+            return getUIString(UIStringId::AFileWithThis);
 
         return {};
     }

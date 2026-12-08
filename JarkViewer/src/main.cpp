@@ -493,7 +493,7 @@ public:
         if (filePath.empty()) {
             imgFileList.emplace_back(m_wndCaption);
             curFileIdx = 0;
-            imgDB.put(m_wndCaption, placeholderAsset(PlaceholderKind::Home, {}, getUIString(32)));
+            imgDB.put(m_wndCaption, placeholderAsset(PlaceholderKind::Home, {}, getUIString(UIStringId::UseCtrlOOr)));
             return;
         }
 
@@ -551,7 +551,7 @@ public:
                     GetFileAttributesW(fullPath.c_str()) != INVALID_FILE_ATTRIBUTES;
                 imgDB.put(fullPath.wstring(), placeholderAsset(
                     readable ? PlaceholderKind::UnsupportedFormat : PlaceholderKind::FileMissing,
-                    fullPath.wstring(), getUIString(33)));
+                    fullPath.wstring(), getUIString(UIStringId::ImageFormatNotSupported)));
             }
         }
     }
@@ -614,7 +614,7 @@ public:
                 operateQueue.push({ ActionENUM::refresh });
             }break;
             case 3: {
-                auto [filePath, isJPG] = jarkUtils::saveImageDialogW(getUIStringW(4).c_str(), m_hWnd);
+                auto [filePath, isJPG] = jarkUtils::saveImageDialogW(getUIStringW(UIStringWideId::SaveTheCurrentFrame).c_str(), m_hWnd);
                 if (filePath.length() <= 2)
                     break;
 
@@ -1054,8 +1054,8 @@ public:
 
                 if (IDYES == MessageBoxW(
                     m_hWnd,
-                    std::format(L"{}{}", getUIStringW(5).c_str(), frames.size()).c_str(),
-                    getUIStringW(6),
+                    std::format(L"{}{}", getUIStringW(UIStringWideId::BatchSaveEachFrames).c_str(), frames.size()).c_str(),
+                    getUIStringW(UIStringWideId::SaveEachFrameTo),
                     MB_YESNO | MB_ICONQUESTION
                 )) {
                     std::thread saveThread([](std::wstring filePath, std::shared_ptr<ImageAsset> imageAssetPtr) {
@@ -1941,7 +1941,7 @@ public:
         std::wstring counter;
         if (curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause) {
             counter = std::format(L"{} [{}/{}]",
-                getUIStringW(9).c_str(),
+                getUIStringW(UIStringWideId::FrameByFrame).c_str(),
                 curPar.curFrameIdx + 1, curPar.curFrameIdxMax + 1);
         }
         else if (imgFileList.size() >= 10) {
@@ -1964,7 +1964,7 @@ public:
 
         if (curPar.rotation) {
             str += L" ";
-            str += (curPar.rotation == 1 ? getUIStringW(10) : (curPar.rotation == 3 ? getUIStringW(11) : getUIStringW(12)));
+            str += (curPar.rotation == 1 ? getUIStringW(UIStringWideId::Rotate90Counterclockwise) : (curPar.rotation == 3 ? getUIStringW(UIStringWideId::Rotate90Clockwise) : getUIStringW(UIStringWideId::Rotate180)));
         }
 
         if (slideshowActive)
@@ -2310,7 +2310,7 @@ public:
             curPar.imageAssetPtr->format != ImageFormat::None);
         if (allowPreviewSwap_)
             curPar.imageAssetPtr = std::make_shared<ImageAsset>(
-                placeholderAsset(PlaceholderKind::Home, {}, getUIString(32)));
+                placeholderAsset(PlaceholderKind::Home, {}, getUIString(UIStringId::UseCtrlOOr)));
 
         jark::ThumbnailService::instance().updateRequests({ path });
     }
@@ -2372,9 +2372,9 @@ public:
         std::error_code errorCode;
         std::filesystem::rename(oldPath, newPath, errorCode);
         if (errorCode) {
-            auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(51).c_str(),
+            auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(UIStringWideId::RenameFailedErrorCode).c_str(),
                 static_cast<unsigned>(errorCode.value()));
-            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(1), MB_OK | MB_ICONERROR);
+            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
             return;
         }
 
@@ -2420,11 +2420,11 @@ public:
     }
 
     jark::BackgroundService backgroundService_;
-    static constexpr uint32_t kStrSettingBackground = 224;
-    static constexpr uint32_t kStrDesktopBackgroundSet = 225;
-    static constexpr uint32_t kStrLockBackgroundSet = 226;
-    static constexpr uint32_t kStrBackgroundFailedW = 65;
-    static constexpr uint32_t kStrBackgroundFailureHintW = 66;
+    static constexpr UIStringId kStrSettingBackground = UIStringId::SettingBackground;
+    static constexpr UIStringId kStrDesktopBackgroundSet = UIStringId::DesktopWallpaperSet;
+    static constexpr UIStringId kStrLockBackgroundSet = UIStringId::LockScreenBackgroundSet;
+    static constexpr UIStringWideId kStrBackgroundFailedW = UIStringWideId::FailedToSetBackground;
+    static constexpr UIStringWideId kStrBackgroundFailureHintW = UIStringWideId::CheckThatTheImage;
     std::string backgroundStatus_;
     std::chrono::steady_clock::time_point backgroundStatusUntil_{};
 
@@ -2441,7 +2441,7 @@ public:
                     backgroundStatus_.clear();
                     const auto text = std::format(L"{}\n0x{:08X}\n\n{}", getUIStringW(kStrBackgroundFailedW).c_str(),
                         static_cast<unsigned long>(result->error), getUIStringW(kStrBackgroundFailureHintW).c_str());
-                    MessageBoxW(m_hWnd, text.c_str(), getUIStringW(1), MB_OK | MB_ICONERROR);
+                    MessageBoxW(m_hWnd, text.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
                 }
                 markPresentRequested();
             }
@@ -2480,16 +2480,16 @@ public:
         defaultName += L"." + extension;
 
         const std::wstring target = jarkUtils::saveVideoDialogW(
-            getUIStringW(60).str(), defaultName, extension, m_hWnd);
+            getUIStringW(UIStringWideId::ExportVideo).str(), defaultName, extension, m_hWnd);
         if (target.empty())
             return; // 用户取消
 
         const bool ok = jarkUtils::writeFileAtomically(target, source->data);
 
         if (!ok) {
-            auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(61).c_str(),
+            auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(UIStringWideId::FailedToExportVideo).c_str(),
                 static_cast<unsigned>(GetLastError()));
-            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(1), MB_OK | MB_ICONERROR);
+            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
             return;
         }
 
@@ -2513,9 +2513,9 @@ public:
         std::error_code errorCode;
 
         const auto showError = [&]() {
-            auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(move ? 56 : 55).c_str(),
+            auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(move ? UIStringWideId::MoveFailedErrorCode : UIStringWideId::CopyFailedErrorCode).c_str(),
                 static_cast<unsigned>(errorCode.value()));
-            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(1), MB_OK | MB_ICONERROR);
+            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
         };
 
         std::filesystem::create_directories(target, errorCode); // 目标不存在自动创建（含多层）
@@ -2562,7 +2562,7 @@ public:
             if (imgFileList.empty()) {
                 imgFileList.emplace_back(m_wndCaption);
                 curFileIdx = 0;
-                imgDB.put(m_wndCaption, placeholderAsset(PlaceholderKind::Home, {}, getUIString(32)));
+                imgDB.put(m_wndCaption, placeholderAsset(PlaceholderKind::Home, {}, getUIString(UIStringId::UseCtrlOOr)));
             }
             else if (curFileIdx >= (int)imgFileList.size()) {
                 curFileIdx = (int)imgFileList.size() - 1;
@@ -2597,8 +2597,8 @@ public:
         const INT_PTR result = reinterpret_cast<INT_PTR>(ShellExecuteW(m_hWnd, L"open",
             editor.c_str(), (L"\"" + file + L"\"").c_str(), nullptr, SW_SHOWNORMAL));
         if (result <= 32) {
-            auto errMsg = std::format(L"{} {}", getUIStringW(59).c_str(), result);
-            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(1), MB_OK | MB_ICONERROR);
+            auto errMsg = std::format(L"{} {}", getUIStringW(UIStringWideId::FailedToLaunchExternal).c_str(), result);
+            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
         }
     }
 
@@ -2810,7 +2810,7 @@ public:
         const float scale = uiScale();
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - pendingLoadStart_).count();
-        const std::string label = std::format("{} {:.1f}s", getUIString(182), elapsedMs / 1000.0);
+        const std::string label = std::format("{} {:.1f}s", getUIString(UIStringId::Loading2), elapsedMs / 1000.0);
 
         const float padX = 9.0f * scale;
         const float padY = 4.0f * scale;
@@ -2839,7 +2839,7 @@ public:
             return;
 
         const float scale = uiScale();
-        const std::string label = getUIString(172);
+        const std::string label = getUIString(UIStringId::LIVE);
         const float padX = 9.0f * scale;
         const float padY = 4.0f * scale;
         const ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(
@@ -3157,7 +3157,7 @@ public:
                     jark::ThumbnailService::instance().invalidate(currentPath);
 
                 if (currentPath == m_wndCaption) {
-                    imgDB.put(m_wndCaption, placeholderAsset(PlaceholderKind::Home, {}, getUIString(32)));
+                    imgDB.put(m_wndCaption, placeholderAsset(PlaceholderKind::Home, {}, getUIString(UIStringId::UseCtrlOOr)));
                     if (auto asset = requestCurrentImage(currentPath))
                         curPar.imageAssetPtr = std::move(asset);
                 }
@@ -3229,7 +3229,7 @@ public:
 
             if (batchFiles.empty())
                 // 49：当前目录下没有可批量处理的图片（原来写的是 33，那是“关于”菜单项）
-                MessageBoxW(m_hWnd, getUIStringW(49), getUIStringW(15), MB_OK | MB_ICONINFORMATION);
+                MessageBoxW(m_hWnd, getUIStringW(UIStringWideId::NoImagesToBatch), getUIStringW(UIStringWideId::Tips), MB_OK | MB_ICONINFORMATION);
             else
                 BatchWindow::instance().open(std::move(batchFiles));
         }
@@ -3450,8 +3450,8 @@ public:
 
             bool shouldDelete = true;
             if (GlobalVar::settingParameter.isNoteBeforeDelete) {
-                auto tips = std::format(L"{}\n\n{}", getUIStringW(7).c_str(), target);
-                shouldDelete = MessageBoxW(m_hWnd, tips.c_str(), getUIStringW(1),
+                auto tips = std::format(L"{}\n\n{}", getUIStringW(UIStringWideId::MoveTheFollowingFiles).c_str(), target);
+                shouldDelete = MessageBoxW(m_hWnd, tips.c_str(), getUIStringW(UIStringWideId::Jarkviewer),
                     MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES;
             }
 
@@ -3470,8 +3470,8 @@ public:
             int opResult = SHFileOperationW(&fileOp);
             if (opResult != 0 || fileOp.fAnyOperationsAborted) {
                 DWORD lastError = opResult != 0 ? (DWORD)opResult : GetLastError();
-                auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(8).c_str(), lastError);
-                MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(1), MB_OK | MB_ICONERROR);
+                auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(UIStringWideId::DeletionFailedErrorCode).c_str(), lastError);
+                MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
                 break;
             }
 
@@ -3482,7 +3482,7 @@ public:
             if (imgFileList.empty()) {
                 imgFileList.emplace_back(m_wndCaption);
                 curFileIdx = 0;
-                imgDB.put(m_wndCaption, placeholderAsset(PlaceholderKind::Home, {}, getUIString(32)));
+                imgDB.put(m_wndCaption, placeholderAsset(PlaceholderKind::Home, {}, getUIString(UIStringId::UseCtrlOOr)));
             }
             else if (curFileIdx >= (int)imgFileList.size()) {
                 curFileIdx = (int)imgFileList.size() - 1;
@@ -3715,7 +3715,7 @@ int WINAPI wWinMain(
             VideoPlayerApp player;
             player.setStartupFile(pendingPath);
             if (FAILED(player.Initialize(hInstance))) {
-                MessageBoxW(NULL, getUIStringW(13), getUIStringW(14), MB_ICONERROR);
+                MessageBoxW(NULL, getUIStringW(UIStringWideId::WindowCreationFailed), getUIStringW(UIStringWideId::Error), MB_ICONERROR);
                 break;
             }
             player.Run();
@@ -3729,7 +3729,7 @@ int WINAPI wWinMain(
             JarkViewerApp app;
             app.setStartupFile(pendingPath);
             if (FAILED(app.InitWindow(hInstance))) {
-                MessageBoxW(NULL, getUIStringW(13), getUIStringW(14), MB_ICONERROR);
+                MessageBoxW(NULL, getUIStringW(UIStringWideId::WindowCreationFailed), getUIStringW(UIStringWideId::Error), MB_ICONERROR);
                 break;
             }
             app.initOpenFile(pendingPath);

@@ -42,7 +42,7 @@ public:
             return;
 
         if (!jarkUtils::limitSizeTo16K(sourceImage_)) {
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), L"调整图像尺寸发生错误", getUIStringW(14), MB_OK | MB_ICONERROR);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), L"调整图像尺寸发生错误", getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
             return;
         }
 
@@ -212,7 +212,7 @@ private:
     PrintWindow() = default;
 
     static std::string title() {
-        return jarkUtils::wstringToUtf8(getUIStringW(40).c_str()) + "###print";
+        return jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::Print2).c_str()) + "###print";
     }
 
     void drawAdjustmentSlider(const char* id, int& value, float& wheelRemainder) {
@@ -431,7 +431,7 @@ private:
     }
 
     void saveToFile() {
-        auto [filePath, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(23).c_str(), jark::ui::UiHost::instance().dialogOwner());
+        auto [filePath, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(UIStringWideId::SaveToImageFile).c_str(), jark::ui::UiHost::instance().dialogOwner());
         if (filePath.empty())
             return;
 
@@ -459,7 +459,7 @@ private:
         if (!PrintDlgW(&dialog))
             return;
         if (!dialog.hDC) {
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), L"无法获得打印机参数", getUIStringW(14), MB_OK | MB_ICONERROR);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), L"无法获得打印机参数", getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
             return;
         }
 
@@ -566,17 +566,17 @@ private:
     }
 
     // 字符串表 ID
-    static constexpr uint32_t kStrColorMode = 88;   // 颜色模式
-    static constexpr uint32_t kStrColor = 66;       // 彩色
-    static constexpr uint32_t kStrGray = 67;        // 黑白
-    static constexpr uint32_t kStrDocument = 68;    // 黑白文档
-    static constexpr uint32_t kStrDither = 69;      // 黑白抖动
-    static constexpr uint32_t kStrBrightness = 89;  // 亮度
-    static constexpr uint32_t kStrContrast = 90;    // 对比度
-    static constexpr uint32_t kStrInvert = 108;     // 反相
-    static constexpr uint32_t kStrSaveAs = 109;     // 另存为
-    static constexpr uint32_t kStrPrint = 126;      // 打印
-    static constexpr uint32_t kStrWheelFineTune = 196; // 滚轮可微调
+    static constexpr UIStringId kStrColorMode = UIStringId::ColorMode;   // 颜色模式
+    static constexpr UIStringId kStrColor = UIStringId::Color1;       // 彩色
+    static constexpr UIStringId kStrGray = UIStringId::Grayscale;        // 黑白
+    static constexpr UIStringId kStrDocument = UIStringId::BWDocument;    // 黑白文档
+    static constexpr UIStringId kStrDither = UIStringId::BWDither;      // 黑白抖动
+    static constexpr UIStringId kStrBrightness = UIStringId::Brightness;  // 亮度
+    static constexpr UIStringId kStrContrast = UIStringId::Contrast;    // 对比度
+    static constexpr UIStringId kStrInvert = UIStringId::Invert;     // 反相
+    static constexpr UIStringId kStrSaveAs = UIStringId::SaveAs;     // 另存为
+    static constexpr UIStringId kStrPrint = UIStringId::Print2;      // 打印
+    static constexpr UIStringId kStrWheelFineTune = UIStringId::FineTuneWithWheel; // 滚轮可微调
 
     bool visible_ = false;
     bool focusRequested_ = false;

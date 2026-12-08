@@ -198,21 +198,21 @@ std::string formatWebUiParameters(std::string_view text) {
     std::string prompt(text);
 
     if (const auto index = prompt.find("parameters"); index != std::string::npos)
-        prompt.replace(index, 11, getUIString(43)); // 正向提示词
+        prompt.replace(index, 11, getUIString(UIStringId::PositivePrompt)); // 正向提示词
     else
-        prompt.insert(0, getUIString(43));
+        prompt.insert(0, getUIString(UIStringId::PositivePrompt));
 
     if (const auto index = prompt.find("Negative prompt:"); index != std::string::npos)
-        prompt.replace(index, 16, getUIString(44)); // 负向提示词
+        prompt.replace(index, 16, getUIString(UIStringId::NegativePrompt)); // 负向提示词
 
     if (const auto index = prompt.find("\nSteps:"); index != std::string::npos)
-        prompt.replace(index, 7, getUIString(45)); // 采样参数
+        prompt.replace(index, 7, getUIString(UIStringId::ParameterSteps)); // 采样参数
 
     return prompt;
 }
 
 std::string formatComfyWorkflow(std::string_view json) {
-    return std::string(getUIString(52)) + jarkUtils::convertUnicodeEscapesToUTF8(std::string(json));
+    return std::string(getUIString(UIStringId::ComfyUIWorkflowPrompt)) + jarkUtils::convertUnicodeEscapesToUTF8(std::string(json));
 }
 
 bool looksLikeJsonObject(std::string_view text) {
@@ -258,7 +258,7 @@ std::vector<AiPromptSection> extractAiPrompts(std::span<const uint8_t> data) {
         }
         else if (chunk.keyword == "Comment" || chunk.keyword == "Description") {
             // 其它写入器留下的自由文本，按提示词原样展示
-            addSection(std::string(getUIString(46)) + std::string(trimAscii(chunk.text)));
+            addSection(std::string(getUIString(UIStringId::AIGeneratedImagePrompt)) + std::string(trimAscii(chunk.text)));
         }
     }
 

@@ -20,18 +20,18 @@ namespace jark {
 namespace {
 
 // 窄表新增文案（追加在表尾，见 stringRes.cpp）
-constexpr uint32_t kStrErrorUnsupported = 156;
-constexpr uint32_t kStrErrorDecode = 157;
-constexpr uint32_t kStrErrorMissing = 158;
-constexpr uint32_t kStrReasonUnsupported = 159;
-constexpr uint32_t kStrReasonDecode = 160;
-constexpr uint32_t kStrReasonMissing = 161;
-constexpr uint32_t kStrFormatsTitle = 162;
-constexpr uint32_t kStrFormatsCommon = 163;
-constexpr uint32_t kStrFormatsVideo = 164;
-constexpr uint32_t kStrOpenImage = 165;
-constexpr uint32_t kStrMediaDecodeFailed = 214;
-constexpr uint32_t kStrMediaDecodeReason = 215;
+constexpr UIStringId kStrErrorUnsupported = UIStringId::UnsupportedFormat;
+constexpr UIStringId kStrErrorDecode = UIStringId::ImageDecodingFailed;
+constexpr UIStringId kStrErrorMissing = UIStringId::FileCannotBeOpened;
+constexpr UIStringId kStrReasonUnsupported = UIStringId::ThisIsNotA;
+constexpr UIStringId kStrReasonDecode = UIStringId::TheFileIsCorrupted;
+constexpr UIStringId kStrReasonMissing = UIStringId::TheFileDoesNot;
+constexpr UIStringId kStrFormatsTitle = UIStringId::SupportedImageFormats;
+constexpr UIStringId kStrFormatsCommon = UIStringId::Common;
+constexpr UIStringId kStrFormatsVideo = UIStringId::Video;
+constexpr UIStringId kStrOpenImage = UIStringId::OpenImage;
+constexpr UIStringId kStrMediaDecodeFailed = UIStringId::MediaDecodingFailed;
+constexpr UIStringId kStrMediaDecodeReason = UIStringId::TheFileMayBe;
 
 // 警示色：只用于失败页的徽章与标题点缀（主题里没有红色）
 constexpr uint32_t kErrorAccentDeep = 0xFFE06E5E;

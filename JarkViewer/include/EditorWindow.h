@@ -356,7 +356,7 @@ private:
     void drawToolbar(float scale) {
         static const struct {
             const char* icon;
-            uint32_t stringId;
+            UIStringId stringId;
             jark::AnnoTool tool;
         } tools[] = {
             { jark::ui::icon::kRect, kStrRect, jark::AnnoTool::Rect },
@@ -552,7 +552,7 @@ private:
     // 侧栏的「标签 + 滑块」：标签放左边、滑块占满剩余宽度。
     // 标签写在滑块后面会被挤出可视区（滑块是 SetNextItemWidth(-1) 占满整行），
     // 结果就是"必须横向滚动才看得到线宽/字号"。
-    void drawSidebarSlider(uint32_t labelId, int* value, int minimum, int maximum, const char* format) {
+    void drawSidebarSlider(UIStringId labelId, int* value, int minimum, int maximum, const char* format) {
         const float labelWidth = (std::max)(ImGui::CalcTextSize(ui(kStrWidth)).x,
             ImGui::CalcTextSize(ui(kStrFontSize)).x) + ImGui::GetStyle().ItemSpacing.x;
 
@@ -711,7 +711,7 @@ private:
     }
 
     void saveAs() {
-        auto [path, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(kStrSaveAs).c_str(), jark::ui::UiHost::instance().dialogOwner());
+        auto [path, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(UIStringWideId::SaveToImageFile).c_str(), jark::ui::UiHost::instance().dialogOwner());
         if (path.size() <= 2)
             return;
 
@@ -752,7 +752,7 @@ private:
             return;
         }
 
-        if (MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(46), getUIStringW(kStrTitle), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+        if (MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::OverwriteTheOriginalFile), getUIStringW(UIStringWideId::ImageEditor), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
             return;
 
         if (saveTo(sourcePath_, extension))
@@ -764,7 +764,7 @@ private:
         setStatus(kStrCopied);
     }
 
-    void setStatus(uint32_t stringId) {
+    void setStatus(UIStringId stringId) {
         setStatusText(ui(stringId));
         statusUntil_ = nowSeconds() + 3.0;
     }
@@ -777,7 +777,7 @@ private:
         return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
-    static const char* ui(uint32_t id) { return getUIString(id); }
+    static const char* ui(UIStringId id) { return getUIString(id); }
 
     static ImU32 imColor(uint32_t argb) {
         return IM_COL32((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, 255);
@@ -789,39 +789,39 @@ private:
     }
 
     // 文案 ID（见 stringRes.cpp 图像编辑与标注段）
-    static constexpr uint32_t kStrTitle = 91;
-    static constexpr uint32_t kStrRect = 93;
-    static constexpr uint32_t kStrEllipse = 94;
-    static constexpr uint32_t kStrArrow = 95;
-    static constexpr uint32_t kStrLine = 96;
-    static constexpr uint32_t kStrPen = 97;
-    static constexpr uint32_t kStrMosaic = 98;
-    static constexpr uint32_t kStrText = 99;
-    static constexpr uint32_t kStrCrop = 100;
-    static constexpr uint32_t kStrColor = 101;
-    static constexpr uint32_t kStrWidth = 102;
-    static constexpr uint32_t kStrFontSize = 103;
-    static constexpr uint32_t kStrFilled = 104;
-    static constexpr uint32_t kStrUndo = 105;
-    static constexpr uint32_t kStrRedo = 106;
-    static constexpr uint32_t kStrEdit = 107;
-    static constexpr uint32_t kStrInvert = 108;
-    static constexpr uint32_t kStrSaveAs = 109;
-    static constexpr uint32_t kStrCopy = 110;
-    static constexpr uint32_t kStrOverwrite = 111;
-    static constexpr uint32_t kStrCopied = 112;
-    static constexpr uint32_t kStrSaved = 113;
-    static constexpr uint32_t kStrSaveFailed = 114;
-    static constexpr uint32_t kStrTextPrompt = 116;
-    static constexpr uint32_t kStrDone = 117;
-    static constexpr uint32_t kStrNeedSelection = 119;
-    static constexpr uint32_t kStrApplyCrop = 120;
-    static constexpr uint32_t kStrRotate90 = 77;   // 顺时针90°
-    static constexpr uint32_t kStrRotate270 = 78;  // 逆时针90°
-    static constexpr uint32_t kStrFlipH = 79;
-    static constexpr uint32_t kStrFlipV = 80;
-    static constexpr uint32_t kStrJpegQuality = 219;
-    static constexpr uint32_t kStrQualityHint = 221;
+    static constexpr UIStringId kStrTitle = UIStringId::ImageEditor;
+    static constexpr UIStringId kStrRect = UIStringId::Rectangle;
+    static constexpr UIStringId kStrEllipse = UIStringId::Ellipse;
+    static constexpr UIStringId kStrArrow = UIStringId::Arrow;
+    static constexpr UIStringId kStrLine = UIStringId::Line;
+    static constexpr UIStringId kStrPen = UIStringId::Pen;
+    static constexpr UIStringId kStrMosaic = UIStringId::Mosaic;
+    static constexpr UIStringId kStrText = UIStringId::Text;
+    static constexpr UIStringId kStrCrop = UIStringId::Crop;
+    static constexpr UIStringId kStrColor = UIStringId::Color2;
+    static constexpr UIStringId kStrWidth = UIStringId::Width1;
+    static constexpr UIStringId kStrFontSize = UIStringId::FontSize;
+    static constexpr UIStringId kStrFilled = UIStringId::Filled;
+    static constexpr UIStringId kStrUndo = UIStringId::Undo;
+    static constexpr UIStringId kStrRedo = UIStringId::Redo;
+    static constexpr UIStringId kStrEdit = UIStringId::Edit;
+    static constexpr UIStringId kStrInvert = UIStringId::Invert;
+    static constexpr UIStringId kStrSaveAs = UIStringId::SaveAs;
+    static constexpr UIStringId kStrCopy = UIStringId::Copy;
+    static constexpr UIStringId kStrOverwrite = UIStringId::Overwrite;
+    static constexpr UIStringId kStrCopied = UIStringId::CopiedToClipboard;
+    static constexpr UIStringId kStrSaved = UIStringId::Saved;
+    static constexpr UIStringId kStrSaveFailed = UIStringId::SaveFailed;
+    static constexpr UIStringId kStrTextPrompt = UIStringId::TextEnterToPlace;
+    static constexpr UIStringId kStrDone = UIStringId::Done;
+    static constexpr UIStringId kStrNeedSelection = UIStringId::SelectAnAreaOn;
+    static constexpr UIStringId kStrApplyCrop = UIStringId::ApplyCrop;
+    static constexpr UIStringId kStrRotate90 = UIStringId::Clockwise90Option;   // 顺时针90°
+    static constexpr UIStringId kStrRotate270 = UIStringId::CounterClockwise90Option;  // 逆时针90°
+    static constexpr UIStringId kStrFlipH = UIStringId::FlipHorizontal;
+    static constexpr UIStringId kStrFlipV = UIStringId::FlipVertical;
+    static constexpr UIStringId kStrJpegQuality = UIStringId::JPEGQuality;
+    static constexpr UIStringId kStrQualityHint = UIStringId::HigherQualityUsuallyMeans;
 
     static inline const uint32_t kColors[] = {
         0xFFFF3B30, 0xFFFFCC00, 0xFF34C759, 0xFF0A84FF,

@@ -57,7 +57,7 @@ public:
             return;
 
         const float scale = jark::ui::UiHost::instance().scale();
-        const std::string title = jarkUtils::wstringToUtf8(getUIStringW(39).c_str()) + "###settings";
+        const std::string title = jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::Settings2).c_str()) + "###settings";
 
         ImGui::SetNextWindowSize(
             jark::ui::fitWindowSizeToMonitorWorkArea({ 680.0f * scale, 680.0f * scale }), ImGuiCond_FirstUseEver);
@@ -78,7 +78,7 @@ public:
         }
 
         if (ImGui::BeginTabBar("settingsTabs", ImGuiTabBarFlags_None)) {
-            const char* tabNames[] = { getUIString(2), getUIString(3), getUIString(4), getUIString(5) };
+            const char* tabNames[] = { getUIString(UIStringId::General), getUIString(UIStringId::Association), getUIString(UIStringId::Help), getUIString(UIStringId::About) };
             std::string testTabs;
             for (int tab = 0; tab < 4; ++tab) {
                 ImGuiTabItemFlags flags = (focusRequestedTab_ == tab) ? ImGuiTabItemFlags_SetSelected : 0;
@@ -158,13 +158,13 @@ private:
             bool* value;
         };
         const CheckItem checkItems[] = {
-            { getUIString(12), &parameter.isAllowRotateAnimation },
-            { getUIString(13), &parameter.isAllowZoomAnimation },
-            { getUIString(14), &parameter.isNoteBeforeDelete },
-            { getUIString(15), &parameter.enableColorManagement },
-            { getUIString(54), &parameter.isOneToOnePreferred },
+            { getUIString(UIStringId::RotateAnimation), &parameter.isAllowRotateAnimation },
+            { getUIString(UIStringId::ZoomAnimation), &parameter.isAllowZoomAnimation },
+            { getUIString(UIStringId::ConfirmBeforeDelete), &parameter.isNoteBeforeDelete },
+            { getUIString(UIStringId::ICCColorManagement), &parameter.enableColorManagement },
+            { getUIString(UIStringId::PreferOneToOneDisplay), &parameter.isOneToOnePreferred },
             { getUIString(kStrShowNavigator), &parameter.showNavigator },
-            { getUIString(171), &parameter.livePhotoAutoPlaySound }, // 实况自动播放声音（默认静音）
+            { getUIString(UIStringId::PlayLivePhotoSound), &parameter.livePhotoAutoPlaySound }, // 实况自动播放声音（默认静音）
             { getUIString(kStrStopAtLast), &parameter.stopAtListEnd },          // 到最后一张停住
             { getUIString(kStrBlackFullscreen), &parameter.blackFullscreenBackground }, // 全屏纯黑背景
             { getUIString(kStrSmoothZoom), &parameter.enableZoomSmoothing },
@@ -185,14 +185,14 @@ private:
         parameter.reverseWasdPan = reverseWasdPan ? 1u : 0u;
 
         ImGui::Spacing();
-        drawRadioRow(20, { getUIString(21), getUIString(22), getUIString(23) }, &parameter.switchImageAnimationMode, 0);
+        drawRadioRow(UIStringId::SwitchAnimationLabel, { getUIString(UIStringId::Off), getUIString(UIStringId::Vertical), getUIString(UIStringId::Horizontal) }, &parameter.switchImageAnimationMode, 0);
 
         ImGui::Spacing();
         drawRadioRow(kStrSortMode, { getUIString(kStrSortName), getUIString(kStrSortTime),
             getUIString(kStrSortSize) }, &parameter.sortMode, 0);
 
         ImGui::Spacing();
-        drawRadioRow(17, { getUIString(121), getUIString(122), getUIString(123) }, &parameter.pptOrder, 0);
+        drawRadioRow(UIStringId::SlideshowOrder, { getUIString(UIStringId::Forward), getUIString(UIStringId::Backward), getUIString(UIStringId::Random) }, &parameter.pptOrder, 0);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(160.0f * scale);
         int timeout = static_cast<int>(parameter.pptTimeout);
@@ -201,10 +201,10 @@ private:
         }
 
         ImGui::Spacing();
-        drawRadioRow(24, { getUIString(25), getUIString(26), getUIString(27) }, &parameter.UI_Mode, 0);
+        drawRadioRow(UIStringId::Theme, { getUIString(UIStringId::System), getUIString(UIStringId::Light), getUIString(UIStringId::Dark) }, &parameter.UI_Mode, 0);
 
         ImGui::Spacing();
-        drawRadioRow(28,
+        drawRadioRow(UIStringId::Language,
             { std::string(jark::languageDisplayName(jark::Language::SimplifiedChinese)),
               std::string(jark::languageDisplayName(jark::Language::TraditionalChinese)),
               std::string(jark::languageDisplayName(jark::Language::English)),
@@ -239,7 +239,7 @@ private:
     }
 
     // 一行「标签 + 单选项」
-    void drawRadioRow(uint32_t labelId, const std::vector<std::string>& options, uint32_t* value, float indent) {
+    void drawRadioRow(UIStringId labelId, const std::vector<std::string>& options, uint32_t* value, float indent) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(getUIString(labelId));
         ImGui::SameLine();
@@ -251,7 +251,7 @@ private:
             if (index > 0)
                 ImGui::SameLine();
 
-            const std::string id = std::string(options[index]) + "##" + std::to_string(labelId) + "_" + std::to_string(index);
+            const std::string id = std::string(options[index]) + "##" + std::to_string(static_cast<uint32_t>(labelId)) + "_" + std::to_string(index);
             if (ImGui::RadioButton(id.c_str(), *value == index))
                 *value = static_cast<uint32_t>(index);
         }
@@ -265,7 +265,7 @@ private:
         const float scale = jark::ui::UiHost::instance().scale();
 
         // 底部（说明文字按实际折行高度 + 按钮行）精确留白，否则整页会多出一条窗口滚动条
-        const float textHeight = ImGui::CalcTextSize(getUIString(11), nullptr, false,
+        const float textHeight = ImGui::CalcTextSize(getUIString(UIStringId::PortableAssociationInstructions), nullptr, false,
             ImGui::GetContentRegionAvail().x).y;
         const float footerHeight = textHeight + ImGui::GetStyle().ItemSpacing.y +
             ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
@@ -288,20 +288,20 @@ private:
         }
         ImGui::EndChild();
 
-        ImGui::TextWrapped("%s", getUIString(11));
+        ImGui::TextWrapped("%s", getUIString(UIStringId::PortableAssociationInstructions));
 
         const float buttonWidth = 140.0f * scale;
-        if (ImGui::Button(getUIString(7), { buttonWidth, 0 }))
+        if (ImGui::Button(getUIString(UIStringId::SelectCommon), { buttonWidth, 0 }))
             restoreDefaultExtensions();
         ImGui::SameLine();
-        if (ImGui::Button(getUIString(8), { buttonWidth, 0 })) {
+        if (ImGui::Button(getUIString(UIStringId::SelectAll), { buttonWidth, 0 })) {
             checkedExt_.insert(allSupportExt_.begin(), allSupportExt_.end());
         }
         ImGui::SameLine();
-        if (ImGui::Button(getUIString(9), { buttonWidth, 0 }))
+        if (ImGui::Button(getUIString(UIStringId::ClearAll), { buttonWidth, 0 }))
             checkedExt_.clear();
         ImGui::SameLine();
-        if (ImGui::Button(getUIString(10), { buttonWidth, 0 }))
+        if (ImGui::Button(getUIString(UIStringId::Apply), { buttonWidth, 0 }))
             applyFileAssociations();
     }
 
@@ -349,11 +349,11 @@ private:
         const auto result = manager.ManageFileAssociations(checkedExtW, unCheckedExtW);
 
         if (!result.associationSucceeded)
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(3), getUIStringW(1), MB_OK | MB_ICONERROR);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::AssociationFailed), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
         else if (result.thumbnailOperationFailed)
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(41), getUIStringW(1), MB_OK | MB_ICONWARNING);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::AssociationCompletedButThumbnail), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONWARNING);
         else
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(2), getUIStringW(1), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::AssociationSuccessful), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONINFORMATION);
     }
 
     void finishAssociateTab() {
@@ -384,7 +384,7 @@ private:
         ImGui::PopStyleColor();
         ImGui::Spacing();
 
-        const uint32_t categories[] = { kStrHelpBrowse, kStrHelpTools, kStrHelpPlayback };
+        const UIStringId categories[] = { kStrHelpBrowse, kStrHelpTools, kStrHelpPlayback };
         const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2) / 3;
         bool categoryChanged = false;
         for (int index = 0; index < IM_ARRAYSIZE(categories); ++index) {
@@ -455,7 +455,7 @@ private:
         }
     }
 
-    static void drawHelpSection(const char* id, uint32_t title, uint32_t body) {
+    static void drawHelpSection(const char* id, UIStringId title, UIStringId body) {
         const float scale = jark::ui::UiHost::instance().scale();
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 14.0f * scale, 12.0f * scale });
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, { 6.0f * scale, 7.0f * scale });
@@ -528,14 +528,14 @@ private:
             ImGui::SameLine(0.0f, 10.0f * scale);
             ImGui::SetCursorPosY(afterTitleY - ImGui::GetStyle().ItemSpacing.y - ImGui::GetFontSize());
             ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(appVersion).c_str());
-            ImGui::TextDisabled("%s %s UTC+8", getUIString(19), std::string(jarkUtils::COMPILE_DATE_TIME).c_str());
+            ImGui::TextDisabled("%s %s UTC+8", getUIString(UIStringId::BuildTime), std::string(jarkUtils::COMPILE_DATE_TIME).c_str());
             ImGui::EndGroup();
         }
         else {
             ImGui::TextUnformatted("JarkViewer");
             ImGui::SameLine();
             ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(appVersion).c_str());
-            ImGui::TextDisabled("%s %s UTC+8", getUIString(19), std::string(jarkUtils::COMPILE_DATE_TIME).c_str());
+            ImGui::TextDisabled("%s %s UTC+8", getUIString(UIStringId::BuildTime), std::string(jarkUtils::COMPILE_DATE_TIME).c_str());
         }
 
         // 软件简介（正文色，超宽自动换行）
@@ -589,7 +589,7 @@ private:
         const auto result = service.result();
         const bool checking = result.state == jark::UpdateState::Checking;
         ImGui::BeginDisabled(checking);
-        if (ImGui::Button(getUIString(227))) {
+        if (ImGui::Button(getUIString(UIStringId::CheckForUpdates))) {
             updateBrowserFailed_ = false;
             service.start(jarkUtils::wstringToUtf8(appVersion));
         }
@@ -597,7 +597,7 @@ private:
         ImGui::EndDisabled();
         ImGui::SameLine();
         if (checking) {
-            if (ImGui::Button(getUIString(238))) service.cancel();
+            if (ImGui::Button(getUIString(UIStringId::CancelCheck))) service.cancel();
         }
         else if (ImGui::Button(getUIString(result.state == jark::UpdateState::Available ? 233 : 234))) {
             const auto url = result.releaseUrl.empty() ? std::wstring(jark::kReleasesUrl) : result.releaseUrl;
@@ -622,12 +622,12 @@ private:
                 ImGui::SetTooltip("%s", result.diagnostics.c_str());
         }
         if (!result.version.empty() && result.error == jark::UpdateError::None) {
-            ImGui::TextWrapped("%s: %s", getUIString(244), result.version.c_str());
-            ImGui::TextWrapped("%s: %s (UTC)", getUIString(235), result.publishedDate.c_str());
+            ImGui::TextWrapped("%s: %s", getUIString(UIStringId::LatestStableReleaseLabel), result.version.c_str());
+            ImGui::TextWrapped("%s: %s (UTC)", getUIString(UIStringId::Published), result.publishedDate.c_str());
         }
-        if (!result.source.empty()) ImGui::TextWrapped("%s: %s", getUIString(236), result.source.c_str());
-        if (updateBrowserFailed_) ImGui::TextWrapped("%s", getUIString(246));
-        ImGui::TextWrapped("%s", getUIString(245));
+        if (!result.source.empty()) ImGui::TextWrapped("%s: %s", getUIString(UIStringId::ConnectionSource), result.source.c_str());
+        if (updateBrowserFailed_) ImGui::TextWrapped("%s", getUIString(UIStringId::BrowserOpenFailed));
+        ImGui::TextWrapped("%s", getUIString(UIStringId::ConnectsOnlyWhenClicked));
         // 固定场景回归读取真实屏幕控件坐标，避免随语言、字体与 DPI 猜点击位置。
         if (!jark::updateTestDirectory().empty()) {
             const auto text = std::format(
@@ -657,27 +657,27 @@ private:
         return aboutIcon_;
     }
 
-    static constexpr uint32_t kStrShowNavigator = 149;
-    static constexpr uint32_t kStrThumbnailCache = 150;
-    static constexpr uint32_t kStrClearCache = 151;
-    static constexpr uint32_t kStrClearingCache = 152;
-    static constexpr uint32_t kStrCacheCleared = 153;
-    static constexpr uint32_t kStrClearCacheFailed = 154;
-    static constexpr uint32_t kStrMemoryCacheOnly = 155;
-    static constexpr uint32_t kStrSortMode = 183;
-    static constexpr uint32_t kStrSortName = 184;
-    static constexpr uint32_t kStrSortTime = 185;
-    static constexpr uint32_t kStrSortSize = 186;
-    static constexpr uint32_t kStrStopAtLast = 187;
-    static constexpr uint32_t kStrBlackFullscreen = 188;
-    static constexpr uint32_t kStrSmoothZoom = 189; // 放大时平滑插值
-    static constexpr uint32_t kStrVideoHardwareDecode = 195; // 视频硬件解码
-    static constexpr uint32_t kStrReverseWasdPan = 213;
-    static constexpr uint32_t kStrNetdiskHint = 166;
-    static constexpr uint32_t kStrAboutLinks = 167;
-    static constexpr uint32_t kStrAboutIntro = 168;
-    static constexpr uint32_t kStrAboutLicense = 169;
-    static constexpr uint32_t kStrAboutComponents = 170;
+    static constexpr UIStringId kStrShowNavigator = UIStringId::ShowNavigator;
+    static constexpr UIStringId kStrThumbnailCache = UIStringId::ThumbnailCache;
+    static constexpr UIStringId kStrClearCache = UIStringId::ClearCache;
+    static constexpr UIStringId kStrClearingCache = UIStringId::Clearing;
+    static constexpr UIStringId kStrCacheCleared = UIStringId::ThumbnailCacheCleared;
+    static constexpr UIStringId kStrClearCacheFailed = UIStringId::CouldNotClearCache;
+    static constexpr UIStringId kStrMemoryCacheOnly = UIStringId::CacheFolderIsNot;
+    static constexpr UIStringId kStrSortMode = UIStringId::SortBy;
+    static constexpr UIStringId kStrSortName = UIStringId::Name;
+    static constexpr UIStringId kStrSortTime = UIStringId::DateModified;
+    static constexpr UIStringId kStrSortSize = UIStringId::SortByFileSize;
+    static constexpr UIStringId kStrStopAtLast = UIStringId::StopAtLastImage;
+    static constexpr UIStringId kStrBlackFullscreen = UIStringId::BlackBackgroundInFullscreen;
+    static constexpr UIStringId kStrSmoothZoom = UIStringId::SmoothEnlargedImages; // 放大时平滑插值
+    static constexpr UIStringId kStrVideoHardwareDecode = UIStringId::HardwareVideoDecoding; // 视频硬件解码
+    static constexpr UIStringId kStrReverseWasdPan = UIStringId::ReverseWASDPanning;
+    static constexpr UIStringId kStrNetdiskHint = UIStringId::NetdiskDistributionExtractionCode;
+    static constexpr UIStringId kStrAboutLinks = UIStringId::Links;
+    static constexpr UIStringId kStrAboutIntro = UIStringId::ALightweightNativeImage;
+    static constexpr UIStringId kStrAboutLicense = UIStringId::License;
+    static constexpr UIStringId kStrAboutComponents = UIStringId::OpenSourceComponents;
 
     // 关于页的三方开源组件清单（库名不翻译）
     static constexpr std::string_view kAboutComponents =
@@ -685,23 +685,23 @@ private:
         "psd_sdk · Dear ImGui · stb · QOI · libwebp2 · DirectXTex · minizip · Lepton";
 
     // 帮助页文案；每行用 TAB 分隔「操作 / 按键」，| 分隔可替代的输入方式。
-    static constexpr uint32_t kStrHelpTitle = 127;
-    static constexpr uint32_t kStrHelpIntro = 197;
-    static constexpr uint32_t kStrHelpBrowse = 198;
-    static constexpr uint32_t kStrHelpTools = 199;
-    static constexpr uint32_t kStrHelpPlayback = 200;
-    static constexpr uint32_t kStrHelpMouse = 201;
-    static constexpr uint32_t kStrHelpKeyboard = 202;
-    static constexpr uint32_t kStrHelpAnimation = 203;
-    static constexpr uint32_t kStrHelpPlayer = 204;
-    static constexpr uint32_t kStrHelpMouseRows = 205;
-    static constexpr uint32_t kStrHelpBrowseRows = 206;
-    static constexpr uint32_t kStrHelpToolRows = 207;
-    static constexpr uint32_t kStrHelpAnimationRows = 208;
-    static constexpr uint32_t kStrHelpPlayerRows = 209;
-    static constexpr uint32_t kStrHelpBrowseTip = 210;
-    static constexpr uint32_t kStrHelpToolsTip = 211;
-    static constexpr uint32_t kStrHelpPlaybackTip = 212;
+    static constexpr UIStringId kStrHelpTitle = UIStringId::ShortcutsAndControls;
+    static constexpr UIStringId kStrHelpIntro = UIStringId::FindMouseControlsAnd;
+    static constexpr UIStringId kStrHelpBrowse = UIStringId::BrowseImages;
+    static constexpr UIStringId kStrHelpTools = UIStringId::FilesTools;
+    static constexpr UIStringId kStrHelpPlayback = UIStringId::Playback;
+    static constexpr UIStringId kStrHelpMouse = UIStringId::MouseControls;
+    static constexpr UIStringId kStrHelpKeyboard = UIStringId::KeyboardShortcuts;
+    static constexpr UIStringId kStrHelpAnimation = UIStringId::AnimationsLivePhotos;
+    static constexpr UIStringId kStrHelpPlayer = UIStringId::VideoAudioPlayer;
+    static constexpr UIStringId kStrHelpMouseRows = UIStringId::ZoomAroundThePointer;
+    static constexpr UIStringId kStrHelpBrowseRows = UIStringId::PreviousNextImagePgup;
+    static constexpr UIStringId kStrHelpToolRows = UIStringId::OpenAFileCtrl;
+    static constexpr UIStringId kStrHelpAnimationRows = UIStringId::PauseResumeAnimationK;
+    static constexpr UIStringId kStrHelpPlayerRows = UIStringId::PlayPauseSpaceClick;
+    static constexpr UIStringId kStrHelpBrowseTip = UIStringId::HoverAtTheBottom;
+    static constexpr UIStringId kStrHelpToolsTip = UIStringId::InPrintPreviewHover;
+    static constexpr UIStringId kStrHelpPlaybackTip = UIStringId::AnimationsAndLivePhotos;
 
     bool visible_ = false;
     bool focusRequested_ = false;

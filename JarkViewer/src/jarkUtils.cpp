@@ -398,7 +398,7 @@ bool jarkUtils::limitSizeTo16K(cv::Mat& image) {
             JARK_LOG("limitSizeTo16K failed: {}", e.what());
             return false;
         }
-        MessageBoxW(nullptr, std::format(L"{} {}x{}", getUIStringW(16).c_str(), image.cols, image.rows).c_str(), getUIStringW(15), MB_OK | MB_ICONWARNING);
+        MessageBoxW(nullptr, std::format(L"{} {}x{}", getUIStringW(UIStringWideId::ResolutionIsTooHigh).c_str(), image.cols, image.rows).c_str(), getUIStringW(UIStringWideId::Tips), MB_OK | MB_ICONWARNING);
     }
     return true;
 }
@@ -438,7 +438,7 @@ void jarkUtils::flattenRGBAonWhite(cv::Mat& image) {
 
 void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath) {
     if (image.empty()) {
-        MessageBoxW(nullptr, getUIStringW(17), getUIStringW(14), MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, getUIStringW(UIStringWideId::TheImageIsEmpty), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
         return;
     }
 
@@ -456,12 +456,12 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
             processedImage = image.clone();
         }
         else {
-            MessageBoxW(nullptr, std::format(L"{} {}", getUIStringW(18).c_str(), processedImage.channels()).c_str(), getUIStringW(19), MB_OK | MB_ICONERROR);
+            MessageBoxW(nullptr, std::format(L"{} {}", getUIStringW(UIStringWideId::Channel).c_str(), processedImage.channels()).c_str(), getUIStringW(UIStringWideId::UnsupportedImageFormats), MB_OK | MB_ICONERROR);
             return;
         }
     }
     catch (const cv::Exception& e) {
-        MessageBoxW(nullptr, jarkUtils::utf8ToWstring(e.what()).c_str(), getUIStringW(20), MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, jarkUtils::utf8ToWstring(e.what()).c_str(), getUIStringW(UIStringWideId::ImageFormatConversionFailed), MB_OK | MB_ICONERROR);
         return;
     }
 
@@ -475,14 +475,14 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
 
     // 打开剪贴板
     if (!OpenClipboard(nullptr)) {
-        MessageBoxW(nullptr, getUIStringW(21), getUIStringW(14), MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, getUIStringW(UIStringWideId::UnableToOpenClipboard), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
         return;
     }
 
     // 清空剪贴板
     if (!EmptyClipboard()) {
         CloseClipboard();
-        MessageBoxW(nullptr, getUIStringW(22), getUIStringW(14), MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, getUIStringW(UIStringWideId::ClearingClipboardFailed), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
         return;
     }
 
@@ -749,7 +749,7 @@ void jarkUtils::startupTraceMark(const char* stage) {
 
 std::wstring jarkUtils::SelectFolder(HWND hWnd) {
     // lpszTitle 要活到 SHBrowseForFolder 返回：getUIStringW 按值返回，先存一份 wstring
-    const std::wstring title = getUIStringW(181).str();
+    const std::wstring title = getUIStringW(UIStringWideId::ChooseTargetFolder).str();
 
     BROWSEINFOW browseInfo{};
     browseInfo.hwndOwner = hWnd;

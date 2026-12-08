@@ -1526,7 +1526,7 @@ std::tuple<cv::Mat, string> ImageDatabase::loadICO(wstring_view path, std::span<
 
     cv::Mat result(maxHeight, totalWidth, CV_8UC4, cv::Scalar(0, 0, 0, 0));
 
-    string resolutionStr = std::format("\n{}:", getUIString(41));
+    string resolutionStr = std::format("\n{}:", getUIString(UIStringId::Resolution));
     int imageCnt = 0;
     int currentX = 0;
     for (const auto& img : imgs) {
@@ -1539,7 +1539,7 @@ std::tuple<cv::Mat, string> ImageDatabase::loadICO(wstring_view path, std::span<
         resolutionStr += std::format(" {}x{}", img.cols, img.rows);
         imageCnt++;
     }
-    resolutionStr += std::format("\n{}: {}", getUIString(51), imageCnt);
+    resolutionStr += std::format("\n{}: {}", getUIString(UIStringId::NumberOfSubimage), imageCnt);
 
     return { result,ExifParse::getSimpleInfo(path, result.cols, result.rows, buf.data(), buf.size()) + resolutionStr };
 }

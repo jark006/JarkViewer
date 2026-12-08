@@ -132,10 +132,10 @@ private:
     ~BatchWindow() { shutdown(); }
 
     static std::string title() {
-        return jarkUtils::wstringToUtf8(getUIStringW(42).c_str()) + "###batch";
+        return jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::Batch).c_str()) + "###batch";
     }
 
-    static const char* ui(uint32_t id) { return getUIString(id); }
+    static const char* ui(UIStringId id) { return getUIString(id); }
 
     // —— 文件列表 ——
 
@@ -156,12 +156,12 @@ private:
         }
         ImGui::EndChild();
 
-        if (ImGui::Button(ui(8), { 120.0f * scale, 0 })) {
+        if (ImGui::Button(ui(UIStringId::SelectAll), { 120.0f * scale, 0 })) {
             for (size_t i = 0; i < files_.size(); ++i)
                 selected_.insert(i);
         }
         ImGui::SameLine();
-        if (ImGui::Button(ui(9), { 120.0f * scale, 0 }))
+        if (ImGui::Button(ui(UIStringId::ClearAll), { 120.0f * scale, 0 }))
             selected_.clear();
 
         ImGui::SameLine();
@@ -493,7 +493,7 @@ private:
 
     void chooseOutputDirectory() {
         // 用 owning 的局部变量：指针要活到对话框结束，不能指向临时对象
-        const std::wstring browseTitle = getUIStringW(kStrOutputDir).str();
+        const std::wstring browseTitle = getUIStringW(UIStringWideId::ChooseTargetFolder).str();
 
         BROWSEINFOW browse{};
         browse.hwndOwner = jark::ui::UiHost::instance().dialogOwner();
@@ -563,68 +563,68 @@ private:
     static constexpr uint32_t kVideoFormatIndex = 5;
 
     // 字符串表 ID（与 stringRes.cpp 中批量处理段落对应）
-    static constexpr uint32_t kStrFileList = 59;
-    static constexpr uint32_t kStrConvert = 60;
-    static constexpr uint32_t kStrRename = 61;
-    static constexpr uint32_t kStrRotate = 62;
-    static constexpr uint32_t kStrOutputFormat = 64;
-    static constexpr uint32_t kStrColor = 66;
-    static constexpr uint32_t kStrGray = 67;
-    static constexpr uint32_t kStrDocument = 68;
-    static constexpr uint32_t kStrDither = 69;
-    static constexpr uint32_t kStrStart = 70;
-    static constexpr uint32_t kStrCancel = 71;
-    static constexpr uint32_t kStrOutputDir = 72;
-    static constexpr uint32_t kStrChooseDir = 73;
-    static constexpr uint32_t kStrSameDir = 74;
-    static constexpr uint32_t kStrPrefix = 75;
-    static constexpr uint32_t kStrNoRotation = 76;
-    static constexpr uint32_t kStrRotate90 = 77;
-    static constexpr uint32_t kStrRotate270 = 78;
-    static constexpr uint32_t kStrFlipH = 79;
-    static constexpr uint32_t kStrFlipV = 80;
-    static constexpr uint32_t kStrOverwrite = 81;
-    static constexpr uint32_t kStrSelectFirst = 82;
-    static constexpr uint32_t kStrProcessing = 83;
-    static constexpr uint32_t kStrFinished = 84;
-    static constexpr uint32_t kStrTask = 86;
-    static constexpr uint32_t kStrApplyAdjust = 87;
-    static constexpr uint32_t kStrColorMode = 88;
-    static constexpr uint32_t kStrBrightness = 89;
-    static constexpr uint32_t kStrContrast = 90;
-    static constexpr uint32_t kStrClose = 124;  // 关闭
-    static constexpr uint32_t kStrDigits = 125; // 序号位数
+    static constexpr UIStringId kStrFileList = UIStringId::FilesToProcess;
+    static constexpr UIStringId kStrConvert = UIStringId::Convert;
+    static constexpr UIStringId kStrRename = UIStringId::Rename1;
+    static constexpr UIStringId kStrRotate = UIStringId::RotateFlip;
+    static constexpr UIStringId kStrOutputFormat = UIStringId::OutputFormat;
+    static constexpr UIStringId kStrColor = UIStringId::Color1;
+    static constexpr UIStringId kStrGray = UIStringId::Grayscale;
+    static constexpr UIStringId kStrDocument = UIStringId::BWDocument;
+    static constexpr UIStringId kStrDither = UIStringId::BWDither;
+    static constexpr UIStringId kStrStart = UIStringId::Start;
+    static constexpr UIStringId kStrCancel = UIStringId::Cancel;
+    static constexpr UIStringId kStrOutputDir = UIStringId::OutputFolder;
+    static constexpr UIStringId kStrChooseDir = UIStringId::ChooseFolder;
+    static constexpr UIStringId kStrSameDir = UIStringId::SameFolderAsSource;
+    static constexpr UIStringId kStrPrefix = UIStringId::NamePrefix;
+    static constexpr UIStringId kStrNoRotation = UIStringId::NoRotation;
+    static constexpr UIStringId kStrRotate90 = UIStringId::Clockwise90Option;
+    static constexpr UIStringId kStrRotate270 = UIStringId::CounterClockwise90Option;
+    static constexpr UIStringId kStrFlipH = UIStringId::FlipHorizontal;
+    static constexpr UIStringId kStrFlipV = UIStringId::FlipVertical;
+    static constexpr UIStringId kStrOverwrite = UIStringId::OverwriteExisting;
+    static constexpr UIStringId kStrSelectFirst = UIStringId::SelectFilesFirst;
+    static constexpr UIStringId kStrProcessing = UIStringId::Processing;
+    static constexpr UIStringId kStrFinished = UIStringId::DoneOkSkippedFailed;
+    static constexpr UIStringId kStrTask = UIStringId::Task;
+    static constexpr UIStringId kStrApplyAdjust = UIStringId::ApplyAdjustments;
+    static constexpr UIStringId kStrColorMode = UIStringId::ColorMode;
+    static constexpr UIStringId kStrBrightness = UIStringId::Brightness;
+    static constexpr UIStringId kStrContrast = UIStringId::Contrast;
+    static constexpr UIStringId kStrClose = UIStringId::Close;  // 关闭
+    static constexpr UIStringId kStrDigits = UIStringId::Digits; // 序号位数
 
     // 缩放任务（窄表新增条目，追加在表尾）
-    static constexpr uint32_t kStrScale = 129;        // 缩放
-    static constexpr uint32_t kStrScaleMode = 130;    // 缩放方式
-    static constexpr uint32_t kStrByPercent = 131;    // 按百分比
-    static constexpr uint32_t kStrByWidth = 132;      // 按宽度
-    static constexpr uint32_t kStrByHeight = 133;     // 按高度
-    static constexpr uint32_t kStrCustomSize = 134;   // 自定义宽高
-    static constexpr uint32_t kStrMaxLongEdge = 135;  // 限制长边
-    static constexpr uint32_t kStrPercent = 136;      // 百分比
-    static constexpr uint32_t kStrWidth = 137;        // 宽度
-    static constexpr uint32_t kStrHeight = 138;       // 高度
-    static constexpr uint32_t kStrLongEdge = 139;     // 长边
-    static constexpr uint32_t kStrResample = 140;     // 缩放算法
-    static constexpr uint32_t kStrAuto = 141;         // 自动
-    static constexpr uint32_t kStrNearest = 142;      // 最近邻
-    static constexpr uint32_t kStrBilinear = 143;     // 双线性
-    static constexpr uint32_t kStrArea = 144;         // 面积平均
-    static constexpr uint32_t kStrCubic = 145;        // 三次插值
-    static constexpr uint32_t kStrPreview = 146;      // 预览
-    static constexpr uint32_t kStrLoading = 147;      // 读取中...
-    static constexpr uint32_t kStrUnreadableImage = 148; // 无法读取该图像
+    static constexpr UIStringId kStrScale = UIStringId::Scale;        // 缩放
+    static constexpr UIStringId kStrScaleMode = UIStringId::ResizeMode;    // 缩放方式
+    static constexpr UIStringId kStrByPercent = UIStringId::ByPercent;    // 按百分比
+    static constexpr UIStringId kStrByWidth = UIStringId::ByWidth;      // 按宽度
+    static constexpr UIStringId kStrByHeight = UIStringId::ByHeight;     // 按高度
+    static constexpr UIStringId kStrCustomSize = UIStringId::CustomSize;   // 自定义宽高
+    static constexpr UIStringId kStrMaxLongEdge = UIStringId::MaxLongEdge;  // 限制长边
+    static constexpr UIStringId kStrPercent = UIStringId::Percent;      // 百分比
+    static constexpr UIStringId kStrWidth = UIStringId::Width2;        // 宽度
+    static constexpr UIStringId kStrHeight = UIStringId::Height;       // 高度
+    static constexpr UIStringId kStrLongEdge = UIStringId::LongEdge;     // 长边
+    static constexpr UIStringId kStrResample = UIStringId::Resampling;     // 缩放算法
+    static constexpr UIStringId kStrAuto = UIStringId::Auto;         // 自动
+    static constexpr UIStringId kStrNearest = UIStringId::Nearest;      // 最近邻
+    static constexpr UIStringId kStrBilinear = UIStringId::Bilinear;     // 双线性
+    static constexpr UIStringId kStrArea = UIStringId::Area;         // 面积平均
+    static constexpr UIStringId kStrCubic = UIStringId::Cubic;        // 三次插值
+    static constexpr UIStringId kStrPreview = UIStringId::Preview;      // 预览
+    static constexpr UIStringId kStrLoading = UIStringId::Loading1;      // 读取中...
+    static constexpr UIStringId kStrUnreadableImage = UIStringId::CannotReadThisImage; // 无法读取该图像
 
     // 重命名任务（窄表新增条目，追加在表尾）
     // 序号起点**不能**借用 kStrStart（70 =「开始处理」）：ImGui 的控件 ID 由标签文本派生，
     // 两者同标签就同 ID，输入框与「开始处理」按钮会互相抢焦点/命中。
-    static constexpr uint32_t kStrStartNumber = 194;  // 起始序号
-    static constexpr uint32_t kStrLossyQuality = 220;
-    static constexpr uint32_t kStrQualityHint = 221;
-    static constexpr uint32_t kStrOriginalVideo = 222;
-    static constexpr uint32_t kStrOriginalVideoHint = 223;
+    static constexpr UIStringId kStrStartNumber = UIStringId::StartNumber;  // 起始序号
+    static constexpr UIStringId kStrLossyQuality = UIStringId::JPEGWebpQuality;
+    static constexpr UIStringId kStrQualityHint = UIStringId::HigherQualityUsuallyMeans;
+    static constexpr UIStringId kStrOriginalVideo = UIStringId::LivePhotoVideoMP4;
+    static constexpr UIStringId kStrOriginalVideoHint = UIStringId::ExtractsTheOriginalVideo;
 
     bool visible_ = false;
     bool focusRequested_ = false;

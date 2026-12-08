@@ -986,19 +986,19 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
     mi.dwStyle = MNS_NOCHECK;
     SetMenuInfo(hMenu, &mi);
 
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openNewImage, getUIStringW(35));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openNewImage, getUIStringW(UIStringWideId::OpenNewImage));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageInfo, getUIStringW(25));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImagePath, getUIStringW(26));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageData, getUIStringW(27));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageInfo, getUIStringW(UIStringWideId::CopyEXIFInfo));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImagePath, getUIStringW(UIStringWideId::CopyFilePath));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageData, getUIStringW(UIStringWideId::CopyImageData));
 
     // 导出视频：实况照片/视频文件才有内嵌视频，其余情况置灰（不弹"没有视频"的框）。
     // 菜单文案走**宽表**的 60（两张表的 ID 各自独立，别拿窄表的编号来查）。
     const auto* app = reinterpret_cast<const D3D11App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     const UINT exportFlags = MF_STRING | ((app && app->hasExportableVideo()) ? 0u : MF_GRAYED);
-    AppendMenuW(hMenu, exportFlags, (UINT_PTR)ContextMenu::exportVideo, getUIStringW(60));
-    constexpr uint32_t kStrBackgroundMenuW = 62, kStrDesktopBackgroundW = 63, kStrLockBackgroundW = 64;
+    AppendMenuW(hMenu, exportFlags, (UINT_PTR)ContextMenu::exportVideo, getUIStringW(UIStringWideId::ExportVideo));
+    constexpr UIStringWideId kStrBackgroundMenuW = UIStringWideId::SetAsBackground, kStrDesktopBackgroundW = UIStringWideId::DesktopWallpaper, kStrLockBackgroundW = UIStringWideId::LockScreenBackground;
     HMENU backgroundMenu = CreatePopupMenu();
     const UINT backgroundFlags = MF_STRING | ((app && app->canSetBackground()) ? 0u : MF_GRAYED);
     AppendMenuW(backgroundMenu, backgroundFlags, (UINT_PTR)ContextMenu::setDesktopBackground, getUIStringW(kStrDesktopBackgroundW));
@@ -1006,29 +1006,29 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
     AppendMenuW(hMenu, MF_POPUP | backgroundFlags, reinterpret_cast<UINT_PTR>(backgroundMenu), getUIStringW(kStrBackgroundMenuW));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleExifDisplay, getUIStringW(28));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openContainerFloder, getUIStringW(29));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::renameImage, getUIStringW(50));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyToTarget, getUIStringW(52));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::moveToTarget, getUIStringW(53));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::chooseTargetDir, getUIStringW(54));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openWithEditor, getUIStringW(57));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::chooseEditor, getUIStringW(58));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::deleteImage, getUIStringW(30));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openFileProperties, getUIStringW(36));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, getUIStringW(31));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::editImage, getUIStringW(47));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::slideshow, getUIStringW(48));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::batchProcess, getUIStringW(44));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleExifDisplay, getUIStringW(UIStringWideId::ShowEXIFInfo));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openContainerFloder, getUIStringW(UIStringWideId::OpenFileLocation));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::renameImage, getUIStringW(UIStringWideId::Rename));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyToTarget, getUIStringW(UIStringWideId::CopyToTargetFolder));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::moveToTarget, getUIStringW(UIStringWideId::MoveToTargetFolder));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::chooseTargetDir, getUIStringW(UIStringWideId::ChooseTargetFolder));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openWithEditor, getUIStringW(UIStringWideId::OpenWithExternalEditor));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::chooseEditor, getUIStringW(UIStringWideId::ChooseExternalEditor));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::deleteImage, getUIStringW(UIStringWideId::MoveToRecycleBin));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openFileProperties, getUIStringW(UIStringWideId::FileProperties));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, getUIStringW(UIStringWideId::Print1));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::editImage, getUIStringW(UIStringWideId::EditAndAnnotate));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::slideshow, getUIStringW(UIStringWideId::Slideshow));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::batchProcess, getUIStringW(UIStringWideId::BatchProcess));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleFullScreen, getUIStringW(38));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openSetting, getUIStringW(32));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openHelp, getUIStringW(37));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::aboutSoftware, getUIStringW(33));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleFullScreen, getUIStringW(UIStringWideId::Fullscreen));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openSetting, getUIStringW(UIStringWideId::Settings1));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openHelp, getUIStringW(UIStringWideId::Help));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::aboutSoftware, getUIStringW(UIStringWideId::About));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(34));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(UIStringWideId::Exit));
 
     return hMenu;
 }

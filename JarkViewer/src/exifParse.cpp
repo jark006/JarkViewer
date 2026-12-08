@@ -129,9 +129,9 @@ namespace {
 std::string ExifParse::getSimpleInfo(wstring_view path, int width, int height, const uint8_t* buf, size_t fileSize) {
     return (path.ends_with(L".ico") || width == 0 || height == 0) ?
         std::format("{}: {}\n{}: {}\n",
-            getUIString(39), jarkUtils::wstringToUtf8(path), getUIString(40), jarkUtils::size2Str(fileSize)) :
+            getUIString(UIStringId::Path), jarkUtils::wstringToUtf8(path), getUIString(UIStringId::ImageFileSize), jarkUtils::size2Str(fileSize)) :
         std::format("{}: {}\n{}: {}\n{}: {}x{}",
-            getUIString(39), jarkUtils::wstringToUtf8(path), getUIString(40), jarkUtils::size2Str(fileSize), getUIString(41), width, height);
+            getUIString(UIStringId::Path), jarkUtils::wstringToUtf8(path), getUIString(UIStringId::ImageFileSize), jarkUtils::size2Str(fileSize), getUIString(UIStringId::Resolution), width, height);
 }
 
 std::string ExifParse::handleMathDiv(std::string_view str) {
@@ -354,10 +354,10 @@ namespace {
             if (!parseExifFraction(value, orientation))
                 return {};
             switch (std::lround(orientation)) {
-            case 1: return getUIString(173); // 正常
-            case 3: return getUIString(176); // 旋转180°
-            case 6: return getUIString(175); // 顺时针旋转90°
-            case 8: return getUIString(174); // 逆时针旋转90°
+            case 1: return getUIString(UIStringId::Normal); // 正常
+            case 3: return getUIString(UIStringId::Rotate180); // 旋转180°
+            case 6: return getUIString(UIStringId::Rotate90Clockwise); // 顺时针旋转90°
+            case 8: return getUIString(UIStringId::Rotate90Counterclockwise); // 逆时针旋转90°
             default: return {};              // 镜像等少见值保持数字
             }
         }
@@ -505,10 +505,10 @@ std::string ExifParse::exifDataToString(wstring_view path, const Exiv2::ExifData
             if (tagValue.length() > 0) {
                 switch (tagValue[0])
                 {
-                case 'N':tagValue = getUIString(47); break;
-                case 'S':tagValue = getUIString(48); break;
-                case 'E':tagValue = getUIString(49); break;
-                case 'W':tagValue = getUIString(50); break;
+                case 'N':tagValue = getUIString(UIStringId::NorthLatitude); break;
+                case 'S':tagValue = getUIString(UIStringId::SouthLatitude); break;
+                case 'E':tagValue = getUIString(UIStringId::EastLongitude); break;
+                case 'W':tagValue = getUIString(UIStringId::WestLongitude); break;
                 }
             }
         }
@@ -649,7 +649,7 @@ ExifParse::Detail ExifParse::getExifDetail(wstring_view path, const uint8_t* buf
             prompt += section.text;
 
         if ((exifStr.length() + xmpStr.length() + iptcStr.length() + prompt.length()) > 0)
-            detail.text = std::format("\n\n{}\n{}{}{}{}", getUIString(42), exifStr, xmpStr, iptcStr, prompt);
+            detail.text = std::format("\n\n{}\n{}{}{}{}", getUIString(UIStringId::PressCToCopy), exifStr, xmpStr, iptcStr, prompt);
     }
     catch ([[maybe_unused]] const Exiv2::Error& e) {
         JARK_LOG("Caught Exiv2 exception {}\n{}", jarkUtils::wstringToUtf8(path), e.what());

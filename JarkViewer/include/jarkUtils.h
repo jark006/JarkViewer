@@ -127,7 +127,7 @@ inline constexpr ThemeColor lightTheme{
 // 运行时设置。持久化字段在 SettingsStore.cpp 按名称读写。
 struct SettingParameter {
     static constexpr std::string_view defaultExtList{
-        "apng,avif,bmp,gif,heic,heif,ico,jfif,jp2,jpe,jpeg,jpg,jxl,jxr,livp,pbm,pfm,pgm,pnm,ppm,qoi,svg,tga,tif,tiff,webp,wp2" };
+        "apng,avif,bmp,gif,heic,heif,ico,jpeg,jpg,jxl,livp,png,svg,tif,tiff,webp" };
 
     RECT rect{};
     uint32_t showCmd = SW_MAXIMIZE;

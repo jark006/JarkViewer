@@ -1183,17 +1183,17 @@ std::string mediaInfoText(const std::wstring& path, const MediaInfo& info) {
     // （39 路径 / 40 大小 / 164 视频 / 190 音频），流参数用 FFmpeg 的短名与单位，
     // 语言无关，不占多语言表
     std::string text = std::format("{}: {}\n{}: {}\n{}: {}\n",
-        getUIString(39), jarkUtils::wstringToUtf8(path),
-        getUIString(40), errorCode ? std::string("-") : jarkUtils::size2Str(fileSize),
-        getUIString(191), formatDurationMs(info.durationMs));
+        getUIString(UIStringId::Path), jarkUtils::wstringToUtf8(path),
+        getUIString(UIStringId::ImageFileSize), errorCode ? std::string("-") : jarkUtils::size2Str(fileSize),
+        getUIString(UIStringId::Duration), formatDurationMs(info.durationMs));
 
     if (!info.formatName.empty())
-        text += std::format("{}: {}\n", getUIString(192), info.formatName);
+        text += std::format("{}: {}\n", getUIString(UIStringId::Format), info.formatName);
     if (info.bitRate > 0)
-        text += std::format("{}: {}\n", getUIString(193), formatBitRate(info.bitRate));
+        text += std::format("{}: {}\n", getUIString(UIStringId::TotalBitRate), formatBitRate(info.bitRate));
 
     if (info.hasVideo) {
-        text += std::format("{}: {} {}x{}", getUIString(164),
+        text += std::format("{}: {} {}x{}", getUIString(UIStringId::Video),
             info.videoCodec.empty() ? "?" : info.videoCodec, info.width, info.height);
         if (info.displayWidth() != info.width || info.displayHeight() != info.height)
             text += std::format(" → {}x{}", info.displayWidth(), info.displayHeight());
@@ -1205,7 +1205,7 @@ std::string mediaInfoText(const std::wstring& path, const MediaInfo& info) {
     }
 
     if (info.hasAudio) {
-        text += std::format("{}: {} {}Hz {}ch", getUIString(190),
+        text += std::format("{}: {} {}Hz {}ch", getUIString(UIStringId::Audio),
             info.audioCodec.empty() ? "?" : info.audioCodec, info.audioSampleRate, info.audioChannels);
         if (info.audioBitRate > 0)
             text += std::format(" {}", formatBitRate(info.audioBitRate));

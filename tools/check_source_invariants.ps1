@@ -3,7 +3,7 @@
 # （逐项制造错误确认真会报错——静态检查最危险的失效方式是写歪了正则照样 PASS）。
 #
 # 检查项：
-#   1/2. 两张字符串表的 // N 编号与实际下标一致（编号被硬编码引用，中间插条目会整体错位）
+#   1/2. 两张多语言目录的具名 ID 与稳定编号一一对应，目录顺序不参与编号
 #   3.   默认关联列表（defaultExtList）都在 supportExt/supportRaw 里
 #   4/5. 中文 README 的静态/RAW 格式清单与代码里的集合完全一致
 #   6/6b. 视频/音频扩展名清单（代码 ↔ README）一致，且音频不得混进看图/视频清单
@@ -50,29 +50,63 @@ function Report([bool]$ok, [string]$name) {
 
 Write-Host "== 源码不变量检查 =="
 
-# 1/2. 字符串表编号
+# 1/2. 字符串目录具名 ID
 $stringRes = Read-Source "JarkViewer/src/stringRes.cpp"
-foreach ($tableName in @("UIStringTable[", "UIStringTableWide[")) {
-    $startIndex = $stringRes.IndexOf("std::string_view $tableName")
-    $endIndex = $stringRes.IndexOf("`n};", $startIndex)
-    if ($startIndex -lt 0 -or $endIndex -lt 0) {
-        Report $false "$tableName 找不到表体"
-        continue
+$stringResHeader = Read-Source "JarkViewer/include/stringRes.h"
+
+function Test-StringCatalog([string]$enumName, [string]$entriesName) {
+    $enumPattern = "enum class $([regex]::Escape($enumName))\s*:\s*std::uint32_t\s*\{(?<body>.*?)\};"
+    $enumMatch = [regex]::Match($stringResHeader, $enumPattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
+    $entryDeclaration = "constexpr LocalizedEntry<$enumName> $entriesName[] = {"
+    $entryStart = $stringRes.IndexOf($entryDeclaration)
+    $entryEnd = if ($entryStart -ge 0) { $stringRes.IndexOf("`n};", $entryStart) } else { -1 }
+    if (-not $enumMatch.Success -or $entryStart -lt 0 -or $entryEnd -lt 0) {
+        Report $false "$entriesName 找不到具名 ID 或目录"
+        return
     }
-    $block = $stringRes.Substring($startIndex, $endIndex - $startIndex)
-    $index = 0
-    $mismatch = @()
-    foreach ($line in ($block -split "`n")) {
-        if ($line -match '^\s*\{') {
-            if ($line -match '//\s*(\d+)') {
-                if ([int]$Matches[1] -ne $index) { $mismatch += "第 $index 条标注为 $($Matches[1])" }
-            }
-            $index++
+
+    $enumMembers = [regex]::Matches($enumMatch.Groups["body"].Value, '(?m)^\s*(?<name>\w+)\s*=\s*(?<id>\d+),\s*$')
+    $enumIds = @{}
+    $enumValues = @{}
+    foreach ($member in $enumMembers) {
+        $name = $member.Groups["name"].Value
+        $id = [int]$member.Groups["id"].Value
+        if ($name -eq "Count") { $enumCount = $id; continue }
+        if ($enumIds.ContainsKey($name) -or $enumValues.ContainsKey($id)) {
+            $enumIds["__duplicate__"] = $true
         }
+        $enumIds[$name] = $id
+        $enumValues[$id] = $true
     }
-    Report ($mismatch.Count -eq 0) "$tableName 的 // N 编号与下标一致（共 $index 条）"
-    $mismatch | Select-Object -First 5 | ForEach-Object { Write-Host "    $_" }
+
+    $entryBlock = $stringRes.Substring($entryStart, $entryEnd - $entryStart)
+    $entryMatches = [regex]::Matches($entryBlock, "(?m)^\s*\{\s*$([regex]::Escape($enumName))::(?<name>\w+)\s*,\s*\{")
+    $entryNames = @{}
+    foreach ($entry in $entryMatches) {
+        $name = $entry.Groups["name"].Value
+        if ($entryNames.ContainsKey($name)) { $entryNames["__duplicate__"] = $true }
+        $entryNames[$name] = $true
+    }
+
+    $valid = $enumCount -gt 0 -and $enumValues.Count -eq $enumCount -and
+        $entryMatches.Count -eq $enumCount -and $entryNames.Count -eq $enumCount -and
+        -not $enumIds.ContainsKey("__duplicate__") -and -not $entryNames.ContainsKey("__duplicate__")
+    for ($id = 0; $id -lt $enumCount; $id++) {
+        if (-not $enumValues.ContainsKey($id)) { $valid = $false }
+    }
+    foreach ($name in $entryNames.Keys) {
+        if ($name -eq "__duplicate__") { continue }
+        if (-not $enumIds.ContainsKey($name)) { $valid = $false }
+    }
+    foreach ($name in $enumIds.Keys) {
+        if ($name -eq "__duplicate__") { continue }
+        if (-not $entryNames.ContainsKey($name)) { $valid = $false }
+    }
+    Report $valid "$entriesName 的具名 ID 唯一且完整（$enumCount 项）"
 }
+
+Test-StringCatalog "UIStringId" "UIStringEntries"
+Test-StringCatalog "UIStringWideId" "UIStringWideEntries"
 
 # 3. 默认关联列表
 $jarkUtils = Read-Source "JarkViewer/include/jarkUtils.h"
@@ -210,21 +244,24 @@ else {
     Report $false "找不到 ~ImageDatabase"
 }
 
-# 9. 右键菜单加速键唯一（文案在宽表里：先取 CreateContextMenu 引用的 ID，再看这些文案的 (&X)）
+# 9. 右键菜单加速键唯一（文案在宽表里：先取 CreateContextMenu 引用的具名 ID，再看这些文案的 (&X)）
 $d3dCpp = Read-Source "JarkViewer/src/D3D11App.cpp"
 $menuStart = $d3dCpp.IndexOf("HMENU hMenu = CreatePopupMenu();")
 $menuEnd = $d3dCpp.IndexOf("return hMenu;", $menuStart)
 $menuBlock = $d3dCpp.Substring($menuStart, $menuEnd - $menuStart)
-$menuIds = @([regex]::Matches($menuBlock, 'getUIStringW\((\d+)\)') | ForEach-Object { [int]$_.Groups[1].Value })
+$menuIds = @([regex]::Matches($menuBlock, 'getUIStringW\(UIStringWideId::(\w+)\)') | ForEach-Object { $_.Groups[1].Value })
 
-$wideStart = $stringRes.IndexOf("std::string_view UIStringTableWide[")
+$wideStart = $stringRes.IndexOf("constexpr LocalizedEntry<UIStringWideId> UIStringWideEntries[] = {")
 $wideEnd = $stringRes.IndexOf("`n};", $wideStart)
 $wideBlock = $stringRes.Substring($wideStart, $wideEnd - $wideStart)
-$wideRows = @(($wideBlock -split "`n") | Where-Object { $_ -match '^\s*\{' })
+$wideRows = @{}
+foreach ($entry in [regex]::Matches($wideBlock, '(?ms)^\s*\{\s*UIStringWideId::(?<name>\w+)\s*,\s*\{(?<body>.*?)\}\},?\s*(?://[^\r\n]*)?$')) {
+    $wideRows[$entry.Groups["name"].Value] = $entry.Groups["body"].Value
+}
 
 $keys = @()
 foreach ($id in $menuIds) {
-    if ($id -lt $wideRows.Count -and $wideRows[$id] -match '\(&([A-Za-z])\)') {
+    if ($wideRows.ContainsKey($id) -and $wideRows[$id] -match '\(&([A-Za-z])\)') {
         $keys += $Matches[1].ToUpperInvariant()
     }
 }

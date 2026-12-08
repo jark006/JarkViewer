@@ -1539,9 +1539,9 @@ namespace {
                 check(!infoText.empty(), "信息面板：文本非空");
                 check(infoText.find(fileName) != std::string::npos,
                     std::format("信息面板：含文件名 {}", fileName));
-                check(infoText.find(getUIString(191)) != std::string::npos, "信息面板：含时长行");
-                check(infoText.find(getUIString(192)) != std::string::npos, "信息面板：含格式行");
-                const bool hasVideoLine = infoText.find(getUIString(164)) != std::string::npos;
+                check(infoText.find(getUIString(UIStringId::Duration)) != std::string::npos, "信息面板：含时长行");
+                check(infoText.find(getUIString(UIStringId::Format)) != std::string::npos, "信息面板：含格式行");
+                const bool hasVideoLine = infoText.find(getUIString(UIStringId::Video)) != std::string::npos;
                 report += "            | 信息面板: " +
                     infoText.substr(0, infoText.find_last_not_of('\n') + 1) + "\n";
                 if (infoDecoder && infoDecoder->info().hasVideo) {
@@ -1553,7 +1553,7 @@ namespace {
                         }
                     }
                 }
-                const bool hasAudioLine = infoText.find(getUIString(190)) != std::string::npos;
+                const bool hasAudioLine = infoText.find(getUIString(UIStringId::Audio)) != std::string::npos;
                 check(hasVideoLine == player->hasVideo(),
                     player->hasVideo() ? "信息面板：有视频轨时有视频行" : "信息面板：没有视频轨就没有视频行");
                 check(hasAudioLine == player->hasAudio(),

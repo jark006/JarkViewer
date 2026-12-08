@@ -57,7 +57,7 @@ WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋
 
 看图窗口 `F1` 打开设置中的帮助页，`F2` 与 `Ctrl+R` 一样重命名当前图片，`F3`／`F4` 无绑定；常规、文件关联和关于页仍从设置窗口的标签进入。固定快捷键复用现有操作队列，工具窗口显示时仍由主窗口输入屏蔽逻辑隔离，不增加可配置按键。回归 `test_viewer_shortcuts.py`、`test_wasd_pan.py` 与 `test_help_page.py`。
 
-`UIStringTable`（ImGui/画布）与 `UIStringTableWide`（Win32 标题/菜单/消息框）有独立 ID，同编号不保证同文案。新文案追加到相应表尾，使用处以具名 `kStr*` 常量引用；不得在中间插入导致旧 ID 错位。
+窄字符串使用 `UIStringId`，Win32 标题/菜单/消息框使用独立的 `UIStringWideId`。两套 ID 都显式固定，目录项通过枚举名关联翻译，因此可按功能调整目录顺序；相同数值在两套目录中不保证对应同一文案。新增文案时，在对应枚举中分配下一个 ID、更新 `Count`，并添加带枚举名的翻译项；删除文案时保留空白占位，不复用或改动已有 ID。调用点优先传具名枚举，保留的整数重载只用于动态 ID。
 
 `getUIStringW()` 返回自带缓冲的 `UIStringWide`。需要跨语句保留文本时用 `.str()` 存 `std::wstring`；传给 `std::format` / `wstring_view` 等场合按接口显式 `.c_str()`。不能重新改成共用 thread_local 转换缓冲，否则同语句多次调用互相覆盖。
 
