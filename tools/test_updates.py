@@ -46,7 +46,9 @@ class Handler(BaseHTTPRequestHandler):
             self.server.requests.append(self.path)
         kind = self.path.rsplit("/", 1)[-1]
         if kind in ("slow", "timeout"):
-            time.sleep(2 if kind == "slow" else 12)
+            # Keep the in-progress UI state visible long enough for CI and slower
+            # hardware/WARP runs to capture it before checking duplicate clicks.
+            time.sleep(4 if kind == "slow" else 12)
         status, body = 200, release().encode()
         if kind == "invalid":
             body = b"<html>proxy error</html>"
@@ -180,7 +182,7 @@ def main():
                 finally:
                     user.mouse_event(4, 0, 0, 0, 0)
 
-            for language in range(6):
+            for language in range(11):
                 name = f"gui-{language}"
                 directory = root / name
                 # Session 创建目录后才可写 endpoint 文件；环境先给定路径。

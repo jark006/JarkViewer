@@ -1,9 +1,9 @@
 ﻿# Verify the command-line language override (`--lang N`) and that it stays TEMPORARY:
 #   1) with no arguments the home page uses the default language (Simplified Chinese);
-#   2) `--lang 3` renders the home page in Japanese -- the override must survive the settings
+#   2) `--lang 10` renders the home page in Hindi -- the override must survive the settings
 #      file, which the window reads AFTER the command line has been parsed (regression: the
 #      file used to overwrite the override, so `--lang` did nothing in the GUI);
-#   3) after quitting a `--lang 3` session (settings are written on exit), the next launch
+#   3) after quitting a `--lang 10` session (settings are written on exit), the next launch
 #      without arguments is back to the default language -- the temporary language must not
 #      have been persisted to JarkViewer.db.
 #
@@ -91,20 +91,20 @@ function Get-ButtonDiff([string]$pathA, [string]$pathB) {
 }
 
 $baseShot = Invoke-Capture "home_default.png" ""
-$jaShot = Invoke-Capture "home_japanese.png" "--lang 3"
+$hiShot = Invoke-Capture "home_hindi.png" "--lang 10"
 
-# Quit a --lang 3 session through WM_CLOSE so saveSettings() actually runs.
-$proc = Start-Process -FilePath $workExe -ArgumentList "--lang 3" -PassThru
+# Quit a --lang 10 session through WM_CLOSE so saveSettings() actually runs.
+$proc = Start-Process -FilePath $workExe -ArgumentList "--lang 10" -PassThru
 Start-Sleep -Seconds 4
 $null = $proc.CloseMainWindow()
 if (-not $proc.WaitForExit(15000)) { $proc.Kill() }
 $afterShot = Invoke-Capture "home_after.png" ""
 
-$changed = Get-ButtonDiff $baseShot $jaShot
+$changed = Get-ButtonDiff $baseShot $hiShot
 $persisted = Get-ButtonDiff $baseShot $afterShot
-Write-Host ("button-area pixel diff: --lang 3 -> {0:P1}, after restart -> {1:P1}" -f $changed, $persisted)
+Write-Host ("button-area pixel diff: --lang 10 -> {0:P1}, after restart -> {1:P1}" -f $changed, $persisted)
 
-Report ($changed -gt 0.02) "`--lang 3 actually changes the UI language"
+Report ($changed -gt 0.02) "`--lang 10 actually changes the UI language"
 Report ($persisted -lt 0.01) "the temporary language is NOT persisted (restart is back to default)"
 
 Write-Host ""

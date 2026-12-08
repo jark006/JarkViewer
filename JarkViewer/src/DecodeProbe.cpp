@@ -16,6 +16,7 @@
 #include "NavigationOverlay.h"
 #include "PrintWindow.h"
 #include "ThumbnailService.h"
+#include "TextRenderer.h"
 #include "UpdateService.h"
 #include <sstream>
 #include "MediaDecoder.h"
@@ -318,6 +319,12 @@ namespace {
     // 语言自检：逐一切换语言并打印若干条文案，验证字符串表与回退逻辑
     std::string runLanguageTest() {
         std::string report = runUIStringResourceTests();
+        // 主页/错误页走 TextRenderer，不能只验证 UTF-8 表中有字而实际画成缺字方框。
+        TextRenderer renderer;
+        for (const wchar_t codePoint : std::wstring_view(L"Français Deutsch Español Português हिन्दी सेटिंग्स दृश्य")) {
+            if (codePoint != L' ' && !renderer.hasGlyph(codePoint))
+                report += std::format("[FAIL] language glyph U+{:04X}\n", static_cast<uint32_t>(codePoint));
+        }
         const uint32_t sampleIds[] = { 1, 2, 28, 39, 41, 54, 124, 126, 127, 129, 146, 149, 151, 156, 165, 190, 191, 192, 193,
             196, 197, 198, 199, 200, 213, 222, 223, 224, 225, 226,
             227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246 };
@@ -358,7 +365,7 @@ namespace {
             catch (const std::format_error& error) {
                 report += std::format("\n[FAIL] localized format: {}", error.what());
             }
-            // 供帮助页回归核对实际二进制中的六种语言，避免只检查源码却运行旧程序。
+            // 供帮助页回归核对实际二进制中的全部语言，避免只检查源码却运行旧程序。
             for (uint32_t id = 205; id <= 209; ++id)
                 report += std::format("\n[help:{}]\n{}\n[/help]", id, getUIString(id));
         }
@@ -3505,12 +3512,18 @@ namespace {
         groupedExif["Exif.Image.ImageWidth"] = uint32_t{ 640 };
 
         // 直接走实际 EXIF 文本生成，覆盖分组翻译、编号、未知字段和主图优先顺序。
-        const char* subImageLabels[] = { "子图", "子圖", "Subimage", "サブ画像", "하위 이미지", "Подизображение" };
-        const char* thumbnailLabels[] = { "缩略图", "縮圖", "Thumbnail", "サムネイル", "썸네일", "Миниатюра" };
-        const char* widthLabels[] = { "图像宽度", "圖像寬度", "Image width", "画像の幅", "이미지 너비", "Ширина изображения" };
-        const char* heightLabels[] = { "图像长度", "圖像長度", "Image height", "画像の高さ", "이미지 높이", "Высота изображения" };
+        const char* subImageLabels[] = { "子图", "子圖", "Subimage", "サブ画像", "하위 이미지", "Подизображение",
+            "Sous-image", "Teilbild", "Subimagen", "Subimagem", "उपचित्र" };
+        const char* thumbnailLabels[] = { "缩略图", "縮圖", "Thumbnail", "サムネイル", "썸네일", "Миниатюра",
+            "Miniature", "Vorschaubild", "Miniatura", "Miniatura", "थंबनेल" };
+        const char* widthLabels[] = { "图像宽度", "圖像寬度", "Image width", "画像の幅", "이미지 너비", "Ширина изображения",
+            "Largeur de l'image", "Bildbreite", "Ancho de imagen", "Largura da imagem", "चित्र की चौड़ाई" };
+        const char* heightLabels[] = { "图像长度", "圖像長度", "Image height", "画像の高さ", "이미지 높이", "Высота изображения",
+            "Hauteur de l'image", "Bildhöhe", "Alto de imagen", "Altura da imagem", "चित्र की ऊँचाई" };
         static_assert(std::size(subImageLabels) == jark::kLanguageCount);
         static_assert(std::size(thumbnailLabels) == jark::kLanguageCount);
+        static_assert(std::size(widthLabels) == jark::kLanguageCount);
+        static_assert(std::size(heightLabels) == jark::kLanguageCount);
         const uint32_t savedLanguage = GlobalVar::settingParameter.UI_LANG;
         for (size_t index = 0; index < jark::kLanguageCount; ++index) {
             GlobalVar::settingParameter.UI_LANG = static_cast<uint32_t>(index);

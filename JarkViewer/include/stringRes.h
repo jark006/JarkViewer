@@ -790,5 +790,5 @@ std::wstring formatUIStringW(UIStringWideId stringId, Args&&... args) {
     return std::vformat(getUIStringW(stringId).str(), std::make_wformat_args(args...));
 }
 
-// --lang-test 验证实际编译进二进制的六语文案、格式占位符与 ImGui ID。
+// --lang-test 验证实际编译进二进制的全部语言文案、格式占位符与 ImGui ID。
 std::string runUIStringResourceTests();

@@ -1,7 +1,7 @@
 #pragma once
 
 // 界面语言：字符串表按语言维度存放（见 stringRes.cpp），设置文件里仍以整数保存，
-// 保持对旧设置文件的兼容（0=简体中文、1=English 与旧版一致）。
+// 保持已有编号不变；旧版二进制设置中的语言编号由 SettingsStore 单独迁移。
 
 #include <cstdint>
 #include <string_view>
@@ -15,7 +15,12 @@ enum class Language : uint8_t {
     Japanese = 3,
     Korean = 4,
     Russian = 5,
-    Count = 6,
+    French = 6,
+    German = 7,
+    Spanish = 8,
+    Portuguese = 9,
+    Hindi = 10,
+    Count = 11,
 };
 
 inline constexpr size_t kLanguageCount = static_cast<size_t>(Language::Count);

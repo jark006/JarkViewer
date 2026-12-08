@@ -217,7 +217,12 @@ private:
               std::string(jark::languageDisplayName(jark::Language::English)),
               std::string(jark::languageDisplayName(jark::Language::Japanese)),
               std::string(jark::languageDisplayName(jark::Language::Korean)),
-              std::string(jark::languageDisplayName(jark::Language::Russian)) },
+              std::string(jark::languageDisplayName(jark::Language::Russian)),
+              std::string(jark::languageDisplayName(jark::Language::French)),
+              std::string(jark::languageDisplayName(jark::Language::German)),
+              std::string(jark::languageDisplayName(jark::Language::Spanish)),
+              std::string(jark::languageDisplayName(jark::Language::Portuguese)),
+              std::string(jark::languageDisplayName(jark::Language::Hindi)) },
             &parameter.UI_LANG, 0);
 
         ImGui::Spacing();
@@ -255,7 +260,11 @@ private:
             ImGui::Indent(indent);
 
         for (size_t index = 0; index < options.size(); ++index) {
-            if (index > 0)
+            // 语言增多或翻译较长时按可用宽度换行，保证末尾选项仍能点击。
+            const float optionWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+                ImGui::CalcTextSize(options[index].c_str()).x;
+            const float rightEdge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + optionWidth <= rightEdge)
                 ImGui::SameLine();
 
             const std::string id = std::string(options[index]) + "##" + std::to_string(static_cast<uint32_t>(labelId)) + "_" + std::to_string(index);

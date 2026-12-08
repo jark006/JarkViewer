@@ -39,13 +39,13 @@
 | 子窗口缩放黑帧与拉伸 | `test_native_modal_windows.py --geometry-only`，在硬件与 WARP 下连续采样实际桌面像素。用测试节拍拉长重绘间隔，检查设置页固定控件像素和松手前的布局 |
 | 子窗口缩小时的内边缘色块 | `test_native_modal_windows.py --resize-edges`，在硬件与 WARP 下分别用深浅主题拖动设置窗口的左、右、下边框，采样右侧与底部内边缘 |
 | 文件名泰文字体回退 | `test_player_filename_fonts.py`（硬件/WARP、列表/音频画布字形和完整名称提示；可用 `--media` 只读验证真实文件） |
-| 命令行语言覆盖、多语言 | `test_language_override.ps1`、`--lang-test`，文案改动检查对应界面 |
+| 命令行语言覆盖、多语言 | `test_language_override.ps1`（验证最高新编号印地语临时覆盖不落盘）、`--lang-test`（含占位符、EXIF 和天城文字体回退），文案改动检查对应界面 |
 | 字符串表、格式清单、工程列表、不变量检查 | `check_source_invariants.ps1`；修改检查逻辑时再跑 `verify_source_invariant_checks.ps1` |
 | 探针控制台/重定向、WP2 计时 | `test_probe_redirection.py` |
 
 ## 隔离与结果判定
 
-检查更新专项：`python -I tools/test_updates.py --exe x64/Release/JarkViewer.exe --gui --out <TEMP新目录>`。脚本复制 exe，启动仅监听 127.0.0.1 的本地 HTTP 服务，验证真实 WinHTTP 的三来源次序、网络断开、非 200/限流、损坏/超大响应、拒绝重定向、同版/本地领先与超时回退。GUI 串行覆盖六语、深浅主题、硬件/WARP、最小窗口、实际按钮、重复点击、官方具体发布页地址、取消、关闭重开结果及检查中退出；报告 `report.json`，截图和状态保留在各副本目录。浏览器跳转记录到文件，不打开浏览器或下载 exe。
+检查更新专项：`python -I tools/test_updates.py --exe x64/Release/JarkViewer.exe --gui --out <TEMP新目录>`。脚本复制 exe，启动仅监听 127.0.0.1 的本地 HTTP 服务，验证真实 WinHTTP 的三来源次序、网络断开、非 200/限流、损坏/超大响应、拒绝重定向、同版/本地领先与超时回退。GUI 串行覆盖十一种语言、深浅主题、硬件/WARP、最小窗口、实际按钮、重复点击、官方具体发布页地址、取消、关闭重开结果及检查中退出；报告 `report.json`，截图和状态保留在各副本目录。浏览器跳转记录到文件，不打开浏览器或下载 exe。
 
 纯逻辑：`JarkViewer.exe --probe --update-test --out <TEMP报告.txt>`。真实网络：`JarkViewer.exe --probe --update-check --out <TEMP报告.txt>`，可追加 `--update-source 0`（GitHub）、`1`（gh-proxy.com）或 `2`（gh-proxy.org）只请求指定来源。指定来源不回退，便于区分代理本身是否可用；未指定则走完整回退。必须同时核对退出码和报告。真实网络可用性是当次结果，不作为代理持续可用的保证。
 
@@ -109,14 +109,14 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `--spectrum-test` | 频段、电平、直流过滤、衰减、按播放位置取帧 |
 | `--svg-test` | CSS 折叠、直通 alpha、区域/旋转、filter/textPath 能力边界 |
 | `--sort-test` | 自然序、时间/大小排序及当前图片下标 |
-| `--exif-test` | UserComment 字符集前缀、UTF-16 端序/BOM/中文；六语子图/缩略图分组前缀、编号、未知字段与显示顺序 |
+| `--exif-test` | UserComment 字符集前缀、UTF-16 端序/BOM/中文；十一种语言的子图/缩略图分组前缀、编号、未知字段与显示顺序 |
 | `--print-test` | GDI 方向、颜色、行距及抖动布局；不提交打印作业 |
 | `--navigation-test` | 鸟瞰几何、定位和手势归属 |
 | `--thumbnail-test --out-dir <目录>` | 持久缓存、LRU、并发、清理 epoch 与本地解码兜底 |
 | `--shell-thumbnail <图片> --out-dir <目录>` | Shell 缩略图提取、方向和透明度 |
 | `--batch-test` | 原子保存、同批输入保护、失败保留、16 位透明图转换 |
 | `--background-test --out-dir <TEMP新目录>` | 桌面/锁屏接口只读激活、静态背景准备、位深/透明/旋转、覆盖保护、失败与 worker 生命周期；不调用系统设置接口 |
-| `--lang-test` | 全目录六语完整性、格式占位符、ImGui 稳定 ID 与参数格式化；窄/宽文案和帮助正文抽样 |
+| `--lang-test` | 全目录十一种语言完整性、格式占位符、ImGui 稳定 ID 与参数格式化、拉丁字母与天城文字体覆盖；窄/宽文案和帮助正文抽样 |
 | `--timeline-test <媒体...>` | 原始时间戳、共同起点、跳转下界、暂停预览、拖动、重播与 EOF |
 | `--video-test <媒体...>` | 暂停、双向 seek 首帧、单帧、EOF、重播、拖动；纯音频走无帧断言 |
 | `--playback-test <媒体...>` | 交付率、间隔、时钟倍速、最大停滞，对照媒体时长 |

@@ -161,11 +161,12 @@ bool TextRenderer::loadFallbackFonts() const {
     if (fontDir.empty())
         return false;
 
-    // 中文主字体缺字时按需加载：东亚与泰文各取一个候选，不能因为韩文字体
-    // 已加载就停止泰文字体回退。字体文件仍按路径共享，避免每个字号重复读盘。
+    // 中文主字体缺字时按需加载：东亚、泰文与天城文各取一个候选，
+    // 每组独立回退。字体文件仍按路径共享，避免每个字号重复读盘。
     const std::initializer_list<const wchar_t*> groups[] = {
         { L"malgun.ttf", L"gulim.ttc", L"meiryo.ttc", L"YuGothM.ttc", L"msjh.ttc" },
         { L"LeelawUI.ttf", L"leelawad.ttf", L"tahoma.ttf" },
+        { L"Nirmala.ttc", L"Nirmala.ttf", L"mangal.ttf" },
     };
     for (const auto& candidates : groups) {
         for (const wchar_t* fileName : candidates) {
@@ -344,11 +345,8 @@ bool TextRenderer::hasGlyph(int codePoint) {
     if (faces_.empty())
         return false;
 
-    for (const auto& face : faces_) {
-        if (face.ready && stbtt_FindGlyphIndex(face.info, codePoint) != 0)
-            return true;
-    }
-    return false;
+    const FontFace& face = pickFace(codePoint);
+    return face.ready && stbtt_FindGlyphIndex(face.info, codePoint) != 0;
 }
 
 // —— 绘制 ——

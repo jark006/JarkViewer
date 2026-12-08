@@ -124,6 +124,10 @@ def main():
           loaded["futurePreference"] == "kept" and loaded["extCheckedListStr"] == "" and
           loaded["copyTargetDir"] == long_path)
 
+    write_settings(config, UI_LANG="10")
+    run_app(exe)
+    check("new Hindi language index persists across restarts", values()["UI_LANG"] == "10")
+
     for original in (b'<JarkViewerSettings version="9"/>',
                      b'<JarkViewerSettings version="1"><showNavigator',
                      b'<JarkViewerSettings version="1">\xff</JarkViewerSettings>',

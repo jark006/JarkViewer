@@ -251,6 +251,16 @@ void UiHost::reloadFonts() {
             break;
     }
 
+    // 印地语使用天城文字体；不依赖用户安装可选的东亚字体包。
+    ImFontConfig devanagariConfig = baseConfig;
+    devanagariConfig.MergeMode = true;
+    for (const wchar_t* devanagariFont : { L"Nirmala.ttc", L"Nirmala.ttf", L"mangal.ttf" }) {
+        const std::string path = systemFontPath(devanagariFont);
+        if (!path.empty() && std::filesystem::exists(path) &&
+            io.Fonts->AddFontFromFileTTF(path.c_str(), size, &devanagariConfig))
+            break;
+    }
+
     // 图标（占位用的符号字体）
     ImFontConfig iconConfig;
     iconConfig.MergeMode = true;

@@ -63,7 +63,11 @@ WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋
 
 面板说明、批处理结果、原生对话框和 Shell 关联类型名都使用具名资源；带参数的文案通过 `formatUIString()` / `formatUIStringW()` 格式化。文件筛选器须保留 Win32 的内嵌 NUL 与双 NUL 结尾，所用缓冲活到对话框返回。`UiHost` 在上下文创建和语言变化时重新注册 ImGui 默认菜单与停靠提示；交互项的 `###ID` 各语言保持一致。设置中切换语言会刷新已缓存的 EXIF 文本。
 
-六种语言的枚举、系统识别、显示名、设置选项和两张表的每列必须一致。帮助页以 `\t` 分隔“操作/输入”，`|` 分隔替代输入，不能按自然语言空格或标点拆列；增改快捷键时核对查看器与播放器各自的输入处理。回归 `--lang-test`、`test_language_override.ps1`、`test_help_page.py`。
+十一种语言的枚举、系统识别、显示名、设置选项和两张表的每列必须一致。已有编号 0–5 保持不变，6–10 依次为法语、德语、西班牙语、葡萄牙语、印地语；系统识别按 Windows 主语言 ID，涵盖相应地区变体。设置页的单选项按实际文字宽度换行，避免末尾语言被裁掉。ImGui 与主页/错误页的 `TextRenderer` 均补充 Nirmala UI / Mangal 天城文字体回退。
+
+当前 ImGui 与 `TextRenderer` 主要按 Unicode 码点逐字绘制，未接入完整的复杂文字塑形与双向排版。印地语已验证文案、字体覆盖和界面交互，连字、元音重排与组合字簇断行尚未完整验收；字体有字形不能证明这些排版正确。后续若支持藏文或使用阿拉伯字母的维吾尔语，需要先补足对应的排版与编辑能力。
+
+帮助页以 `\t` 分隔“操作/输入”，`|` 分隔替代输入，不能按自然语言空格或标点拆列；增改快捷键时核对查看器与播放器各自的输入处理。回归 `--lang-test`、`--exif-test`、`test_language_override.ps1`、`test_help_page.py`；帮助页回归默认覆盖全部十一种语言，可用 `--languages 6,7,8,9,10` 定向验证新增语言的深浅主题、滚动与窄窗口布局。
 
 ## 导航与缩略图
 
@@ -110,7 +114,7 @@ WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋
 
 ## 关于页检查更新
 
-`SettingWindow::drawUpdateSection()` 只在点击时调用 `UpdateService::start()`，显示检查中、新版、同版、本地领先、失败和取消状态，六语文字追加在窄字符串表尾部。关闭/重开设置保留本进程内结果，不写设置。检查中禁用重复请求，可取消；结果列出最新正式版、UTC 发布日期和实际连接来源。发布页按钮通过浏览器打开本次结果对应的官方 Release 页面；失败时仍可打开固定的 latest 页面，ShellExecute 失败显示提示。
+`SettingWindow::drawUpdateSection()` 只在点击时调用 `UpdateService::start()`，显示检查中、新版、同版、本地领先、失败和取消状态，多语言文字追加在窄字符串表尾部。关闭/重开设置保留本进程内结果，不写设置。检查中禁用重复请求，可取消；结果列出最新正式版、UTC 发布日期和实际连接来源。发布页按钮通过浏览器打开本次结果对应的官方 Release 页面；失败时仍可打开固定的 latest 页面，ShellExecute 失败显示提示。
 
 后台使用 Windows SDK 的 WinHTTP 异步 HTTPS 和 Windows.Data.Json。依次请求 GitHub `releases/latest`、`https://gh-proxy.com/https://api.github.com/repos/jark006/JarkViewer/releases/latest`、`https://gh-proxy.org/https://api.github.com/repos/jark006/JarkViewer/releases/latest`。连接错误、超时、非 200 和无效元数据均进入下一来源，成功后停止；默认系统代理与证书校验保持启用，不带访问令牌，不保存 cookie，不自动跟随重定向。每来源整体上限 10 秒（阶段超时可提前结束），UTF-8 响应最多 1 MiB；失败悬停提示保留逐来源类别与 WinHTTP/HTTP 错误码。
 

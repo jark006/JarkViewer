@@ -2980,7 +2980,7 @@ public:
             contentTop += ImGui::GetTextLineHeight();
         }
 
-        // 图像缓存的两行统计与其它界面文案共用六语目录。
+        // 图像缓存的两行统计与其它界面文案共用多语言目录。
         // 用途是排查"翻页为什么慢 / 内存占到多少"：占了多少 vs 上限、真解码了几次、
         // 淘汰了几条、有多少次是因为"当前图太大"跳过了邻图预取。
         {
@@ -3670,7 +3670,7 @@ int WINAPI wWinMain(
                     continue;
                 }
                 if (argList[i] == L"--lang" && i + 1 < argList.size()) {
-                    // 临时指定界面语言：0简体 1繁體 2English 3日本語 4한국어 5Русский
+                    // 临时指定界面语言：编号与 Language 枚举一致，不写入持久设置。
                     // 记录待用：设置文件在窗口初始化时才会读入，那时才能覆盖
                     languageOverride = ::_wtoi(argList[++i].c_str());
                     continue;

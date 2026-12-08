@@ -40,6 +40,16 @@ Language languageFromSystem() noexcept {
         return Language::Korean;
     case LANG_RUSSIAN:
         return Language::Russian;
+    case LANG_FRENCH:
+        return Language::French;
+    case LANG_GERMAN:
+        return Language::German;
+    case LANG_SPANISH:
+        return Language::Spanish;
+    case LANG_PORTUGUESE:
+        return Language::Portuguese;
+    case LANG_HINDI:
+        return Language::Hindi;
     default:
         return Language::English;
     }
@@ -53,6 +63,11 @@ std::string_view languageDisplayName(Language language) noexcept {
     case Language::Japanese:           return "日本語";
     case Language::Korean:             return "한국어";
     case Language::Russian:            return "Русский";
+    case Language::French:             return "Français";
+    case Language::German:             return "Deutsch";
+    case Language::Spanish:            return "Español";
+    case Language::Portuguese:         return "Português";
+    case Language::Hindi:              return "हिन्दी";
     default:                           return "简体中文";
     }
 }

@@ -1,4 +1,4 @@
-"""帮助页回归：六种语言的条目结构、分类切换、固定导航、纵向滚动和窄窗口截图。
+"""帮助页回归：十一种语言的条目结构、分类切换、固定导航、纵向滚动和窄窗口截图。
 
 python -I tools/test_help_page.py --exe x64/Release/JarkViewer.exe
 依赖 Pillow/numpy，会操作鼠标键盘；程序、设置和输出均在独立 TEMP 目录。
@@ -29,7 +29,7 @@ from settings_fixture import SETTINGS_NAME, write_settings
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
-    parser.add_argument("--languages", default="0,1,2,3,4,5")
+    parser.add_argument("--languages", default="0,1,2,3,4,5,6,7,8,9,10")
     args = parser.parse_args()
     input_state = InputState()
     root = Path(tempfile.mkdtemp(prefix="JarkViewer-help-page-"))
@@ -49,11 +49,12 @@ def main():
                              stderr=subprocess.DEVNULL, timeout=20)
     check(process.returncode == 0, "语言自检正常结束")
     blocks = re.findall(r"\[help:(\d+)\]\n(.*?)\n\[/help\]", report.read_text(encoding="utf-8"), re.S)
-    check(len(blocks) == 30, "六种语言均包含五组操作", groups=len(blocks))
+    language_count = 11
+    check(len(blocks) == language_count * 5, "十一种语言均包含五组操作", groups=len(blocks))
     # 包含看图的幻灯片快捷键，以及播放器独立的 Ctrl+W 退出条目。
     counts = {205: 8, 206: 10, 207: 11, 208: 4, 209: 11}
     catalogs = []
-    for language in range(6):
+    for language in range(language_count):
         catalog = {}
         for index, (id_text, body) in enumerate(blocks[language * 5:language * 5 + 5]):
             id_number = int(id_text)
@@ -69,14 +70,14 @@ def main():
         catalogs.append(catalog)
     check(all([row.split("\t")[1] for row in catalog[206]] ==
               [row.split("\t")[1] for row in catalogs[0][206]] for catalog in catalogs),
-          "六种语言的看图快捷键一致")
+          "十一种语言的看图快捷键一致")
     for language, catalog in enumerate(catalogs):
         check(catalog[206][0].split("\t")[1] == "← / →|PgUp / PgDn|[ / ]" and
               catalog[206][2].split("\t")[1] == "↑ / ↓|+ / -" and
               catalog[207][3].split("\t")[1] == "F2|Ctrl+R" and
               catalog[207][9].split("\t")[1] == "F1",
               f"语言 {language} 新旧快捷键与功能键映射正确")
-    print(f"PASS language catalogs: 6 x {sum(counts.values())} actions", flush=True)
+    print(f"PASS language catalogs: {language_count} x {sum(counts.values())} actions", flush=True)
 
     user, gdi, kernel = ct.windll.user32, ct.windll.gdi32, ct.windll.kernel32
     user.SetProcessDpiAwarenessContext.argtypes = [ct.c_void_p]
