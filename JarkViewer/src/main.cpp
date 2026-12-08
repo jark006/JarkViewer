@@ -3742,6 +3742,7 @@ int WINAPI wWinMain(
         }
     }
 
+    jark::UpdateService::instance().shutdown(); // 独立于窗口交接；退出时先取消并回收网络回调。
     ::CoUninitialize();
     return 0;
 }

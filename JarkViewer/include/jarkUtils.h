@@ -573,7 +573,7 @@ public:
     static std::wstring saveVideoDialogW(wstring_view title, wstring_view defaultFileName,
         wstring_view defaultExtension, HWND owner);
 
-    static void openUrl(const wchar_t* url);
+    static bool openUrl(const wchar_t* url);
 
     static std::vector<std::string> splitString(std::string_view str, std::string_view delim);
 

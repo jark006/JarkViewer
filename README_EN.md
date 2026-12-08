@@ -53,6 +53,8 @@ The main executable runs on its own. To use JarkViewer's File Explorer thumbnail
 
 Settings are stored in `JarkViewer.db` beside the executable.
 
+Click **Check for updates** in **Settings → About** to see the latest stable release and its download page. The check connects only when clicked. If GitHub fails, it tries `gh-proxy.com`, then `gh-proxy.org`, and shows the connection source. The download button opens the official release page in your browser.
+
 ### 📦 Winget
 
 ```powershell

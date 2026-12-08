@@ -16,6 +16,7 @@
 #include "NavigationOverlay.h"
 #include "PrintWindow.h"
 #include "ThumbnailService.h"
+#include "UpdateService.h"
 #include <sstream>
 #include "MediaDecoder.h"
 #include "MappedFileReader.h"
@@ -40,6 +41,8 @@
 #include <wrl/client.h>
 
 #pragma comment(lib, "dbghelp.lib")
+
+extern std::wstring_view appVersion;
 
 namespace jark {
 namespace {
@@ -316,7 +319,8 @@ namespace {
     std::string runLanguageTest() {
         std::string report;
         const uint32_t sampleIds[] = { 1, 2, 28, 39, 41, 54, 124, 126, 127, 129, 146, 149, 151, 156, 165, 190, 191, 192, 193,
-            196, 197, 198, 199, 200, 213, 222, 223, 224, 225, 226 };
+            196, 197, 198, 199, 200, 213, 222, 223, 224, 225, 226,
+            227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246 };
         const uint32_t wideIds[] = { 1, 13, 30, 49, 62, 63, 64, 65, 66 };
 
         const uint32_t savedLanguage = GlobalVar::settingParameter.UI_LANG;
@@ -3757,6 +3761,8 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     bool batchTest = false;
     bool batchRegressionTest = false;
     bool backgroundTest = false;
+    bool updateTest = false, updateCheck = false;
+    int updateSource = -1;
     bool annotateTest = false;
     bool navigationTest = false;
     bool colorTest = false;
@@ -3807,6 +3813,14 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         }
         if (argv[i] == L"--batch-test") {
             batchRegressionTest = true;
+            continue;
+        }
+        if (argv[i] == L"--update-test") { updateTest = true; continue; }
+        if (argv[i] == L"--update-check") { updateCheck = true; continue; }
+        if (argv[i] == L"--update-source" && i + 1 < argv.size()) {
+            const auto value = argv[++i];
+            if (value != L"0" && value != L"1" && value != L"2") return 2;
+            updateSource = ::_wtoi(value.c_str());
             continue;
         }
         if (argv[i] == L"--background-test") {
@@ -3975,7 +3989,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
 
     // 合成类自检不需要输入文件（用合成底图/纯逻辑断言），用真实图片只是额外输出可视化结果
-    if (targets.empty() && !backgroundTest && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !printTest && !cacheTest && thumbnailWriter < 0) {
+    if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !printTest && !cacheTest && thumbnailWriter < 0) {
         std::println("usage: JarkViewer.exe --probe <file> [<file>...] [--out <report>]");
         return 2;
     }
@@ -3987,6 +4001,16 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
             report.write(line.data(), static_cast<std::streamsize>(line.size())) << '\n';
     };
 
+    if (updateTest) {
+        const auto text = runUpdateTests();
+        emit(text);
+        return text.find("FAIL") == std::string::npos ? 0 : 1;
+    }
+    if (updateCheck) {
+        bool ok = false;
+        emit(runUpdateCheck(jarkUtils::wstringToUtf8(::appVersion), updateSource, ok));
+        return ok ? 0 : 1;
+    }
     if (backgroundTest) {
         if (batchOptions.outputDirectory.empty()) {
             emit("[FAIL] --background-test requires --out-dir");

@@ -486,6 +486,9 @@
     <ClCompile Include="src\ThumbnailService.cpp">
       <Filter>Core</Filter>
     </ClCompile>
+    <ClCompile Include="src\UpdateService.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
     <ClCompile Include="src\tinyxml2.cpp">
       <Filter>ThirdParty\tinyxml2</Filter>
     </ClCompile>
@@ -663,6 +666,9 @@
       <Filter>Core</Filter>
     </ClInclude>
     <ClInclude Include="include\ThumbnailService.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\UpdateService.h">
       <Filter>Core</Filter>
     </ClInclude>
     <ClInclude Include="include\aom\aom.h">

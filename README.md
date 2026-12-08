@@ -53,6 +53,8 @@
 
 配置保存在程序同目录的 `JarkViewer.db`。
 
+在「设置 → 关于」点击「检查更新」可查看最新正式版及下载入口。仅在点击时联网；GitHub 连接失败后依次尝试 `gh-proxy.com`、`gh-proxy.org`，结果中显示连接来源。下载入口通过浏览器打开官方发布页。
+
 ### 📦 Winget
 
 ```powershell

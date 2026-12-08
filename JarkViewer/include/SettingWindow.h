@@ -12,6 +12,7 @@
 #include "Localization.h"
 #include "UiHost.h"
 #include "ThumbnailService.h"
+#include "UpdateService.h"
 #include "jarkUtils.h"
 
 #include <imgui.h>
@@ -78,9 +79,15 @@ public:
 
         if (ImGui::BeginTabBar("settingsTabs", ImGuiTabBarFlags_None)) {
             const char* tabNames[] = { getUIString(2), getUIString(3), getUIString(4), getUIString(5) };
+            std::string testTabs;
             for (int tab = 0; tab < 4; ++tab) {
                 ImGuiTabItemFlags flags = (focusRequestedTab_ == tab) ? ImGuiTabItemFlags_SetSelected : 0;
-                if (ImGui::BeginTabItem(tabNames[tab], nullptr, flags)) {
+                const bool selected = ImGui::BeginTabItem(tabNames[tab], nullptr, flags);
+                if (!jark::updateTestDirectory().empty()) {
+                    const auto first = ImGui::GetItemRectMin(), last = ImGui::GetItemRectMax();
+                    testTabs += std::format("{}={} {} {} {}\n", tab, first.x, first.y, last.x, last.y);
+                }
+                if (selected) {
                     activeTab_ = tab;
                     if (focusRequestedTab_ == tab)
                         focusRequestedTab_ = -1; // 请求已被满足
@@ -93,6 +100,10 @@ public:
                     }
                     ImGui::EndTabItem();
                 }
+            }
+            if (!testTabs.empty() && testTabs != updateTestTabs_) {
+                updateTestTabs_ = testTabs;
+                jark::writeUpdateTestFile(L"settings-tabs.txt", testTabs);
             }
             ImGui::EndTabBar();
         }
@@ -533,6 +544,11 @@ private:
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
+        drawUpdateSection();
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
 
         const float buttonWidth = 200.0f * scale;
 
@@ -566,6 +582,63 @@ private:
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s", std::string(kAboutComponents).c_str());
         ImGui::PopStyleColor();
+    }
+
+    void drawUpdateSection() {
+        auto& service = jark::UpdateService::instance();
+        const auto result = service.result();
+        const bool checking = result.state == jark::UpdateState::Checking;
+        ImGui::BeginDisabled(checking);
+        if (ImGui::Button(getUIString(227))) {
+            updateBrowserFailed_ = false;
+            service.start(jarkUtils::wstringToUtf8(appVersion));
+        }
+        const auto checkMin = ImGui::GetItemRectMin(), checkMax = ImGui::GetItemRectMax();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (checking) {
+            if (ImGui::Button(getUIString(238))) service.cancel();
+        }
+        else if (ImGui::Button(getUIString(result.state == jark::UpdateState::Available ? 233 : 234))) {
+            const auto url = result.releaseUrl.empty() ? std::wstring(jark::kReleasesUrl) : result.releaseUrl;
+            updateBrowserFailed_ = !jark::openUpdateReleasePage(url);
+        }
+        const auto actionMin = ImGui::GetItemRectMin(), actionMax = ImGui::GetItemRectMax();
+
+        uint32_t status = 0;
+        switch (result.state) {
+        case jark::UpdateState::Checking: status = 228; break;
+        case jark::UpdateState::Available: status = 229; break;
+        case jark::UpdateState::Current: status = 230; break;
+        case jark::UpdateState::Ahead: status = 231; break;
+        case jark::UpdateState::Failed: status = 232; break;
+        case jark::UpdateState::Cancelled: status = 237; break;
+        default: break;
+        }
+        if (status) ImGui::TextWrapped("%s", getUIString(status));
+        if (result.error != jark::UpdateError::None) {
+            ImGui::TextWrapped("%s", getUIString(238 + static_cast<uint32_t>(result.error)));
+            if (!result.diagnostics.empty() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", result.diagnostics.c_str());
+        }
+        if (!result.version.empty() && result.error == jark::UpdateError::None) {
+            ImGui::TextWrapped("%s: %s", getUIString(244), result.version.c_str());
+            ImGui::TextWrapped("%s: %s (UTC)", getUIString(235), result.publishedDate.c_str());
+        }
+        if (!result.source.empty()) ImGui::TextWrapped("%s: %s", getUIString(236), result.source.c_str());
+        if (updateBrowserFailed_) ImGui::TextWrapped("%s", getUIString(246));
+        ImGui::TextWrapped("%s", getUIString(245));
+        // 固定场景回归读取真实屏幕控件坐标，避免随语言、字体与 DPI 猜点击位置。
+        if (!jark::updateTestDirectory().empty()) {
+            const auto text = std::format(
+                "state={}\nerror={}\nsource={}\nversion={}\ncheck={} {} {} {}\naction={} {} {} {}\n",
+                static_cast<int>(result.state), static_cast<int>(result.error), result.source, result.version,
+                checkMin.x, checkMin.y, checkMax.x, checkMax.y, actionMin.x, actionMin.y, actionMax.x, actionMax.y);
+            if (text != updateTestState_) {
+                updateTestState_ = text;
+                jark::writeUpdateTestFile(L"update-ui.txt", text);
+            }
+        }
     }
 
     // 关于页的图标纹理：第一次用到时才解码上传
@@ -645,4 +718,6 @@ private:
 
     ImTextureID aboutIcon_ = 0;
     bool aboutIconTried_ = false;
+    bool updateBrowserFailed_ = false;
+    std::string updateTestState_, updateTestTabs_;
 };

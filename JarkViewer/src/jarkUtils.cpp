@@ -868,7 +868,7 @@ std::wstring jarkUtils::saveVideoDialogW(wstring_view title, wstring_view defaul
     return filePath;
 }
 
-void jarkUtils::openUrl(const wchar_t* url) {
+bool jarkUtils::openUrl(const wchar_t* url) {
     SHELLEXECUTEINFOW sei = {
         .cbSize = sizeof(sei),
         .lpVerb = L"open",
@@ -876,7 +876,7 @@ void jarkUtils::openUrl(const wchar_t* url) {
         .nShow = SW_SHOWNORMAL,
     };
 
-    ShellExecuteExW(&sei);
+    return ShellExecuteExW(&sei) != FALSE;
 }
 
 

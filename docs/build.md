@@ -15,6 +15,8 @@ pwsh ./buildRelease.ps1
 
 设置桌面/锁屏背景模块使用 Windows SDK 自带的 C++/WinRT 头文件和 `windowsapp.lib`，不增加第三方运行库、应用包身份或 UWP 工程。调用 WinRT 异步接口的工作线程初始化为 MTA，查看器主 UI 继续沿用 STA。
 
+检查更新使用同一套 SDK 的 Windows.Data.Json（`windowsapp.lib`）和 `winhttp.lib`；不增加第三方 JSON/网络依赖。网络与 JSON 解析均在 MTA 工作线程运行。
+
 构建期间不要改源码，也不要运行会原地修改文件的反向验证。等待自己启动的构建进程退出；不要等全部 `MSBuild.exe` 消失，节点复用进程可能长期驻留。
 
 ## 第三方静态库

@@ -106,6 +106,16 @@ WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋
 
 「设置为背景」包含桌面与锁屏两项，主页、加载中、解码失败或任务运行中置灰。`BackgroundService` 由查看器持有 `jthread`，独立重新解码原文件，取静态图/动图首帧，归一化位深、内嵌 ICC 转 sRGB、透明合成白底，追加当前旋转并用原子写入保存 PNG；不使用屏幕截图、显示器 ICC、缩放裁剪或渐进预览。文件放在 `%LOCALAPPDATA%/JarkViewer/Backgrounds`，使用唯一名称，避免锁屏复用同名文件的缓存。桌面经 `IDesktopWallpaper::SetWallpaper(nullptr, ...)` 设置所有显示器，保留现有适应方式；锁屏在 MTA 后台线程经 WinRT `LockScreen::SetImageFileAsync` 设置，不绕过系统策略。失败清除本次输出，UI 显示错误码；成功浮层短暂提示。完成结果在看图主窗口获得焦点且工具窗口已关闭后呈现，避免对禁用的 owner 弹出错误框或抢前台。退出/播放器交接前请求停止、回收任务；已进入系统异步调用后等待完成，不允许后台引用已销毁的窗口。
 
+## 关于页检查更新
+
+`SettingWindow::drawUpdateSection()` 只在点击时调用 `UpdateService::start()`，显示检查中、新版、同版、本地领先、失败和取消状态，六语文字追加在窄字符串表尾部。关闭/重开设置保留本进程内结果，不写设置。检查中禁用重复请求，可取消；结果列出最新正式版、UTC 发布日期和实际连接来源。发布页按钮通过浏览器打开本次结果对应的官方 Release 页面；失败时仍可打开固定的 latest 页面，ShellExecute 失败显示提示。
+
+后台使用 Windows SDK 的 WinHTTP 异步 HTTPS 和 Windows.Data.Json。依次请求 GitHub `releases/latest`、`https://gh-proxy.com/https://api.github.com/repos/jark006/JarkViewer/releases/latest`、`https://gh-proxy.org/https://api.github.com/repos/jark006/JarkViewer/releases/latest`。连接错误、超时、非 200 和无效元数据均进入下一来源，成功后停止；默认系统代理与证书校验保持启用，不带访问令牌，不保存 cookie，不自动跟随重定向。每来源整体上限 10 秒（阶段超时可提前结束），UTF-8 响应最多 1 MiB；失败悬停提示保留逐来源类别与 WinHTTP/HTTP 错误码。
+
+版本为可带 v/V 前缀的 2–4 段无符号整数，按数字比较、缺段补零；预发布、草稿、非数字标签、类型/日期/UTF-8 异常都不算成功。远端 URL 必须等于本仓库与该数字标签对应的 HTTPS 官方发布页。此阶段只检查元数据并打开浏览器，主程序下载/替换与缩略图扩展升级留待后续。
+
+回归入口见 [验证指南](testing.md)。`JARKVIEWER_UPDATE_TEST_DIR` 仅当它指向系统 TEMP 子目录、且与当前 exe 的规范化所在目录相同才启用。测试端点文件每行只能是 IPv4 回环 HTTP 地址；测试记录控件屏幕坐标与实际状态，并将浏览器操作记入文件。正常程序目录忽略该覆盖。
+
 ## 打印预览
 
 `ImageAdjust` 为打印、编辑和批量共用的就地图像调整。打印预览基于 `sourceImage_` 的副本，即使小图不用缩放也 clone，不能让预览反复修改源图。对比度计算在 pow 前夹值，避免负底数产生 NaN；关闭窗口即记住参数，不要求先打印。

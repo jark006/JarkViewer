@@ -188,7 +188,7 @@ def settings(path, smooth=True, hardware=True, one_to_one=False, switch_animatio
 
 class Session:
     def __init__(self, exe, media, root, name, smooth=True, hardware=True, one_to_one=False,
-                 no_ui=True, switch_animation=0, rotate_animation=False, env_overrides=None, ui_mode=2):
+                 no_ui=True, switch_animation=0, rotate_animation=False, env_overrides=None, ui_mode=2, language=None):
         # Helpers may be imported by a separate regression runner; keep Win32/GDI
         # coordinates physical even when that runner did not call main().
         user.SetThreadDpiAwarenessContext.argtypes = [C.c_void_p]
@@ -209,7 +209,10 @@ class Session:
             env["JARKVIEWER_NO_UI"] = "1"
         if env_overrides:
             env.update(env_overrides)
-        self.proc = subprocess.Popen([str(self.exe), str(media)], cwd=self.directory, env=env,
+        arguments = [str(self.exe), str(media)]
+        if language is not None:
+            arguments.extend(["--lang", str(language)])
+        self.proc = subprocess.Popen(arguments, cwd=self.directory, env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 15
         self.hwnd = None

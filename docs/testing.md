@@ -13,6 +13,7 @@
 | WASD 平移、反向设置、方向键缩放锚点 | `test_wasd_pan.py` |
 | 看图快捷键、功能键映射 | `test_viewer_shortcuts.py`（硬件/WARP；加减键中心缩放、方括号翻页、F1 帮助、F2 重命名、F3/F4 无动作），帮助页另跑 `test_help_page.py` |
 | 设置桌面壁纸 / 锁屏背景 | `test_background.py`；`--background-test --out-dir <TEMP新目录>` 自检，均不改系统背景。实际个性化策略、多屏桌面和锁屏外观需人工验收 |
+| 关于页检查更新、网络回退 | `--update-test`；`test_updates.py --gui --out <TEMP新目录>`；实际三来源用 `--update-check` 与 `--update-source 0/1/2` 分别验证 |
 | 图像缓存、预读、内存 | `--cache-test`、`test_cache_budget.ps1` |
 | 重命名与浏览顺序 | `--cache-test`、`test_rename_order.py`；改动导航时再跑 `--navigation-test`、`test_navigation.ps1` |
 | 超大不透明位图、JXL 显示层级 | `--resample-test`、`--cache-test`、`--thumbnail-test`、`test_large_image.py`、`test_jxl_decode.py`；对照原图接管、缩放耗时、平移像素和工作集，核验 RGB/灰度/alpha |
@@ -43,6 +44,10 @@
 | 探针控制台/重定向、WP2 计时 | `test_probe_redirection.py` |
 
 ## 隔离与结果判定
+
+检查更新专项：`python -I tools/test_updates.py --exe x64/Release/JarkViewer.exe --gui --out <TEMP新目录>`。脚本复制 exe，启动仅监听 127.0.0.1 的本地 HTTP 服务，验证真实 WinHTTP 的三来源次序、网络断开、非 200/限流、损坏/超大响应、拒绝重定向、同版/本地领先与超时回退。GUI 串行覆盖六语、深浅主题、硬件/WARP、最小窗口、实际按钮、重复点击、官方具体发布页地址、取消、关闭重开结果及检查中退出；报告 `report.json`，截图和状态保留在各副本目录。浏览器跳转记录到文件，不打开浏览器或下载 exe。
+
+纯逻辑：`JarkViewer.exe --probe --update-test --out <TEMP报告.txt>`。真实网络：`JarkViewer.exe --probe --update-check --out <TEMP报告.txt>`，可追加 `--update-source 0`（GitHub）、`1`（gh-proxy.com）或 `2`（gh-proxy.org）只请求指定来源。指定来源不回退，便于区分代理本身是否可用；未指定则走完整回退。必须同时核对退出码和报告。真实网络可用性是当次结果，不作为代理持续可用的保证。
 
 - PowerShell 用 `pwsh`，Python 脚本用 `python -I`。Python 回归通常需要 Pillow / numpy，媒体语料生成需要命令行 ffmpeg / ffprobe；这与应用内的静态 FFmpeg 是两回事。
 - 生成语料、设置、缩略图缓存、导出、截图与报告使用独立 TEMP 目录。真实语料 `D:/Downloads/test` 只读；测试前后核对原文件哈希和修改时间。

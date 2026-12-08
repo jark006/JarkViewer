@@ -201,6 +201,7 @@
     <ClCompile Include="src\SettingsStore.cpp" />
     <ClCompile Include="src\stringRes.cpp" />
     <ClCompile Include="src\ThumbnailService.cpp" />
+    <ClCompile Include="src\UpdateService.cpp" />
     <ClCompile Include="src\tinyxml2.cpp" />
     <ClCompile Include="vendor\imgui\backends\imgui_impl_dx11.cpp" />
     <ClCompile Include="vendor\imgui\backends\imgui_impl_win32.cpp" />
@@ -262,6 +263,7 @@
     <ClInclude Include="include\ThumbnailProviderGuids.h" />
     <ClInclude Include="include\ThumbnailRegistrar.h" />
     <ClInclude Include="include\ThumbnailService.h" />
+    <ClInclude Include="include\UpdateService.h" />
     <ClInclude Include="include\aom\aom.h" />
     <ClInclude Include="include\aom\aom_codec.h" />
     <ClInclude Include="include\aom\aom_decoder.h" />
