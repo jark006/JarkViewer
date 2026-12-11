@@ -231,9 +231,18 @@ void DialogService::draw() {
     const float textWidth = ImGui::CalcTextSize(request.message.c_str()).x;
     const float desiredWidth = (std::max)(minimumWidth,
         (std::min)(maximumWidth, textWidth + style.WindowPadding.x * 2.0f));
-    const float contentWidth = (std::max)(80.0f * scale, desiredWidth - style.WindowPadding.x * 2.0f);
-    const ImVec2 wrappedMessage = ImGui::CalcTextSize(request.message.c_str(), nullptr, false, contentWidth);
-    const float bodyHeight = std::clamp(wrappedMessage.y, ImGui::GetTextLineHeight(), 280.0f * scale);
+    // The severity glyph shares the message row, so account for its width when
+    // predicting wraps. Otherwise a final line can fall just below the child area.
+    const float glyphWidth = ImGui::CalcTextSize(severityGlyph(request.severity)).x + style.ItemSpacing.x;
+    const float textWrapWidth = (std::max)(80.0f * scale,
+        desiredWidth - style.WindowPadding.x * 2.0f - glyphWidth);
+    const ImVec2 wrappedMessage = ImGui::CalcTextSize(request.message.c_str(), nullptr, false, textWrapWidth);
+    const float maximumHeight = fitWindowSizeToMonitorWorkArea({ desiredWidth, 640.0f * scale }).y;
+    const float fixedHeight = ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f +
+        style.ItemSpacing.y + 8.0f * scale;
+    const float bodyLimit = (std::max)(ImGui::GetTextLineHeight(),
+        (std::min)(420.0f * scale, maximumHeight - fixedHeight));
+    const float bodyHeight = std::clamp(wrappedMessage.y, ImGui::GetTextLineHeight(), bodyLimit);
     const float actionHeight = ImGui::GetFrameHeight();
     const float windowHeight = bodyHeight + actionHeight +
         style.WindowPadding.y * 2.0f + style.ItemSpacing.y + 8.0f * scale;
