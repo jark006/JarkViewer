@@ -45,7 +45,7 @@ public:
     DWORD frameWaitMilliseconds() const override;
     void DrawScene() override;
     void DrawUi() override;
-    bool hasVisibleWindows() const override { return false; } // 只用 ImGui 画条带，不做输入捕获
+    bool hasVisibleWindows() const override { return contextMenuVisible() || playlistContextMenuOpen_; }
 
     void OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) override;
     void OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) override;
@@ -92,6 +92,7 @@ private:
     void switchPlaylistItem(int direction);
     void togglePlaylist();
     void drawPlaylist();
+    void drawPlaylistContextMenu();
     void ensurePlaylistItemVisible(int index);
     float playlistWidth() const;
     cv::Rect2f playlistRect() const;
@@ -130,6 +131,9 @@ private:
     int64_t lastPlaylistClickMs_ = 0;
     int64_t playlistNoticeUntilMs_ = 0;
     std::string playlistNotice_;
+    bool playlistContextMenuPending_ = false;
+    bool playlistContextMenuOpen_ = false;
+    POINT playlistContextMenuPosition_{};
 
     jark::VideoPlayback playback_;
 

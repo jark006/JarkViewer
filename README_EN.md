@@ -129,8 +129,9 @@ The Help page in Settings (`F1`) also provides a shortcut reference.
 - **Navigator**: the bottom-right panel shows the whole image and the visible area. Drag the box to move around, hide it with `✕`, or toggle it in Settings.
 - **Display and window**: transparent areas use a checkerboard background. Window position and size are remembered.
 - **Enlarged images**: zoom levels below 200% always use smoothing, except 100%, which preserves exact pixels. At 200% and above, **Smooth enlarged images** in Settings → General selects smoothing or nearest-neighbor display.
-- **Languages and themes**: Simplified Chinese / Traditional Chinese / English / Japanese / Korean / Russian / French / German / Spanish / Portuguese / Hindi, following the system or selected manually. UI messages, batch results and known EXIF field names follow the selected language. Hindi ligatures and vowel positioning may display incorrectly. Light and dark themes are available.
+- **Languages and themes**: Simplified Chinese / Traditional Chinese / English / Japanese / Korean / Russian / French / German / Spanish / Portuguese / Hindi, following the system or selected manually. UI messages, batch results and known EXIF field names follow the selected language. Hindi ligatures and vowel positioning may display incorrectly. Light and dark themes are available, and in-app prompts, confirmations and context menus use the same theme.
 - **Context menu**: copy EXIF / file path / image data, open the file location, and access file management, video export, printing, editing and other common actions.
+- **Unified dialogs and file pickers**: information, warning, error and confirmation dialogs use the themed in-app UI; opening, saving and choosing folders use the modern Windows file picker.
 
 ## 🎬 Player (video / audio)
 

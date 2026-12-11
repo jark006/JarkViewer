@@ -165,6 +165,7 @@
   <ItemGroup>
     <ClCompile Include="src\D3D11App.cpp" />
     <ClCompile Include="src\DecodeProbe.cpp" />
+    <ClCompile Include="src\DialogService.cpp" />
     <ClCompile Include="src\InfoScreen.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\UiHost.cpp" />
@@ -215,6 +216,7 @@
   <ItemGroup>
     <ClInclude Include="include\D3D11App.h" />
     <ClInclude Include="include\DecodeProbe.h" />
+    <ClInclude Include="include\DialogService.h" />
     <ClInclude Include="include\FramePacer.h" />
     <ClInclude Include="include\InfoScreen.h" />
     <ClInclude Include="include\UiHost.h" />

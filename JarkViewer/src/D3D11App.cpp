@@ -14,71 +14,6 @@ namespace {
 
 constexpr UINT kModalFrameMessage = WM_APP + 0x31;
 
-enum class PreferredAppMode {
-    Default = 0,
-    AllowDark = 1,
-    ForceDark = 2,
-    ForceLight = 3,
-    Max = 4
-};
-
-using SetPreferredAppModeFn = PreferredAppMode(WINAPI*)(PreferredAppMode appMode);
-using FlushMenuThemesFn = void (WINAPI*)();
-
-struct MenuThemeApi {
-    SetPreferredAppModeFn setPreferredAppMode = nullptr;
-    FlushMenuThemesFn flushMenuThemes = nullptr;
-};
-
-const MenuThemeApi& GetMenuThemeApi() {
-    static const MenuThemeApi api = []() {
-        MenuThemeApi result;
-        HMODULE module = GetModuleHandleW(L"uxtheme.dll");
-        if (!module) {
-            module = LoadLibraryW(L"uxtheme.dll");
-        }
-        if (!module) {
-            return result;
-        }
-
-        result.setPreferredAppMode = reinterpret_cast<SetPreferredAppModeFn>(GetProcAddress(module, MAKEINTRESOURCEA(135)));
-        result.flushMenuThemes = reinterpret_cast<FlushMenuThemesFn>(GetProcAddress(module, MAKEINTRESOURCEA(136)));
-        return result;
-    }();
-    return api;
-}
-
-class PopupMenuThemeScope {
-public:
-    explicit PopupMenuThemeScope(bool useDarkTheme) {
-        const auto& api = GetMenuThemeApi();
-        if (!api.setPreferredAppMode || !api.flushMenuThemes) {
-            return;
-        }
-
-        setPreferredAppMode_ = api.setPreferredAppMode;
-        flushMenuThemes_ = api.flushMenuThemes;
-        previousMode_ = setPreferredAppMode_(useDarkTheme ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
-        flushMenuThemes_();
-        isActive_ = true;
-    }
-
-    ~PopupMenuThemeScope() {
-        if (!isActive_) {
-            return;
-        }
-
-        setPreferredAppMode_(previousMode_);
-        flushMenuThemes_();
-    }
-
-private:
-    bool isActive_ = false;
-    PreferredAppMode previousMode_ = PreferredAppMode::Default;
-    SetPreferredAppModeFn setPreferredAppMode_ = nullptr;
-    FlushMenuThemesFn flushMenuThemes_ = nullptr;
-};
-
 }
 
 D3D11App::D3D11App() {
@@ -1031,10 +966,12 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             GetClientRect(hwnd, &rc);
             int x = (rc.right - rc.left) / 2;
             int y = (rc.bottom - rc.top) / 2;
-            ShowContextMenu(hwnd, x, y);
+            inputApp->openContextMenu(x, y);
         }
         else {
-            ShowContextMenu(hwnd, LOWORD(lParam), HIWORD(lParam));
+            POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            ScreenToClient(hwnd, &point);
+            inputApp->openContextMenu(point.x, point.y);
         }
         return S_OK;
     }
@@ -1205,71 +1142,70 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 }
 
 
-HMENU D3D11App::CreateContextMenu(HWND hwnd) {
-    HMENU hMenu = CreatePopupMenu();
-    MENUINFO mi = { sizeof(MENUINFO) };
-    mi.fMask = MIM_STYLE | MIM_APPLYTOSUBMENUS;
-    mi.dwStyle = MNS_NOCHECK;
-    SetMenuInfo(hMenu, &mi);
-
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openNewImage, getUIStringW(UIStringWideId::OpenNewImage));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageInfo, getUIStringW(UIStringWideId::CopyEXIFInfo));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImagePath, getUIStringW(UIStringWideId::CopyFilePath));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageData, getUIStringW(UIStringWideId::CopyImageData));
-
-    // 导出视频：实况照片/视频文件才有内嵌视频，其余情况置灰（不弹"没有视频"的框）。
-    // 菜单文案走**宽表**的 60（两张表的 ID 各自独立，别拿窄表的编号来查）。
-    const auto* app = reinterpret_cast<const D3D11App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    const UINT exportFlags = MF_STRING | ((app && app->hasExportableVideo()) ? 0u : MF_GRAYED);
-    AppendMenuW(hMenu, exportFlags, (UINT_PTR)ContextMenu::exportVideo, getUIStringW(UIStringWideId::ExportVideo));
-    constexpr UIStringWideId kStrBackgroundMenuW = UIStringWideId::SetAsBackground, kStrDesktopBackgroundW = UIStringWideId::DesktopWallpaper, kStrLockBackgroundW = UIStringWideId::LockScreenBackground;
-    HMENU backgroundMenu = CreatePopupMenu();
-    const UINT backgroundFlags = MF_STRING | ((app && app->canSetBackground()) ? 0u : MF_GRAYED);
-    AppendMenuW(backgroundMenu, backgroundFlags, (UINT_PTR)ContextMenu::setDesktopBackground, getUIStringW(kStrDesktopBackgroundW));
-    AppendMenuW(backgroundMenu, backgroundFlags, (UINT_PTR)ContextMenu::setLockScreenBackground, getUIStringW(kStrLockBackgroundW));
-    AppendMenuW(hMenu, MF_POPUP | backgroundFlags, reinterpret_cast<UINT_PTR>(backgroundMenu), getUIStringW(kStrBackgroundMenuW));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleExifDisplay, getUIStringW(UIStringWideId::ShowEXIFInfo));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openContainerFloder, getUIStringW(UIStringWideId::OpenFileLocation));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::renameImage, getUIStringW(UIStringWideId::Rename));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::copyToTarget, getUIStringW(UIStringWideId::CopyToTargetFolder));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::moveToTarget, getUIStringW(UIStringWideId::MoveToTargetFolder));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::chooseTargetDir, getUIStringW(UIStringWideId::ChooseTargetFolder));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openWithEditor, getUIStringW(UIStringWideId::OpenWithExternalEditor));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::chooseEditor, getUIStringW(UIStringWideId::ChooseExternalEditor));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::deleteImage, getUIStringW(UIStringWideId::MoveToRecycleBin));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openFileProperties, getUIStringW(UIStringWideId::FileProperties));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, getUIStringW(UIStringWideId::Print1));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::editImage, getUIStringW(UIStringWideId::EditAndAnnotate));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::slideshow, getUIStringW(UIStringWideId::Slideshow));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::batchProcess, getUIStringW(UIStringWideId::BatchProcess));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleFullScreen, getUIStringW(UIStringWideId::Fullscreen));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openSetting, getUIStringW(UIStringWideId::Settings1));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openHelp, getUIStringW(UIStringWideId::Help));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::aboutSoftware, getUIStringW(UIStringWideId::About));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(UIStringWideId::Exit));
-
-    return hMenu;
+void D3D11App::openContextMenu(int x, int y) {
+    m_contextMenuPosition = { x, y };
+    ClientToScreen(m_hWnd, &m_contextMenuPosition);
+    m_contextMenuPending = true;
+    m_contextMenuOpen = true;
+    markPresentRequested();
 }
 
-void D3D11App::ShowContextMenu(HWND hwnd, int x, int y) {
-    HMENU hMenu = CreateContextMenu(hwnd);
-    POINT pt = { x, y };
-    ClientToScreen(hwnd, &pt);
-
-    PopupMenuThemeScope popupMenuThemeScope(GlobalVar::isCurrentUIDarkMode);
-    UINT flags = TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY;
-    DWORD cmd = TrackPopupMenuEx(hMenu, flags, pt.x, pt.y, hwnd, NULL);
-
-    if (cmd)
-        PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
-
-    DestroyMenu(hMenu);
+void D3D11App::drawContextMenu() {
+    if (m_contextMenuPending) {
+        ImGui::SetNextWindowPos({ static_cast<float>(m_contextMenuPosition.x), static_cast<float>(m_contextMenuPosition.y) },
+            ImGuiCond_Always);
+        ImGui::OpenPopup("###jarkContextMenu");
+        m_contextMenuPending = false;
+    }
+    if (!m_contextMenuOpen)
+        return;
+    auto item = [this](UIStringWideId label, ContextMenu command, bool enabled = true) {
+        std::string text = jarkUtils::wstringToUtf8(getUIStringW(label).str());
+        const size_t accelerator = text.rfind("(&");
+        if (accelerator != std::string::npos && accelerator + 4 == text.size() && accelerator > 0 && text[accelerator - 1] == ' ')
+            text.erase(accelerator - 1);
+        if (ImGui::MenuItem(text.c_str(), nullptr, false, enabled)) {
+            m_contextMenuOpen = false;
+            PostMessageW(m_hWnd, WM_COMMAND, MAKEWPARAM(static_cast<int>(command), 0), 0);
+        }
+    };
+    if (!ImGui::BeginPopup("###jarkContextMenu")) {
+        if (!ImGui::IsPopupOpen("###jarkContextMenu"))
+            m_contextMenuOpen = false;
+        return;
+    }
+    item(UIStringWideId::OpenNewImage, ContextMenu::openNewImage);
+    ImGui::Separator();
+    item(UIStringWideId::CopyEXIFInfo, ContextMenu::copyImageInfo);
+    item(UIStringWideId::CopyFilePath, ContextMenu::copyImagePath);
+    item(UIStringWideId::CopyImageData, ContextMenu::copyImageData);
+    item(UIStringWideId::ExportVideo, ContextMenu::exportVideo, hasExportableVideo());
+    if (ImGui::BeginMenu(jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::SetAsBackground).str()).c_str(), canSetBackground())) {
+        item(UIStringWideId::DesktopWallpaper, ContextMenu::setDesktopBackground, canSetBackground());
+        item(UIStringWideId::LockScreenBackground, ContextMenu::setLockScreenBackground, canSetBackground());
+        ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    item(UIStringWideId::ShowEXIFInfo, ContextMenu::toggleExifDisplay);
+    item(UIStringWideId::OpenFileLocation, ContextMenu::openContainerFloder);
+    item(UIStringWideId::Rename, ContextMenu::renameImage);
+    item(UIStringWideId::CopyToTargetFolder, ContextMenu::copyToTarget);
+    item(UIStringWideId::MoveToTargetFolder, ContextMenu::moveToTarget);
+    item(UIStringWideId::ChooseTargetFolder, ContextMenu::chooseTargetDir);
+    item(UIStringWideId::OpenWithExternalEditor, ContextMenu::openWithEditor);
+    item(UIStringWideId::ChooseExternalEditor, ContextMenu::chooseEditor);
+    item(UIStringWideId::MoveToRecycleBin, ContextMenu::deleteImage);
+    item(UIStringWideId::FileProperties, ContextMenu::openFileProperties);
+    item(UIStringWideId::Print1, ContextMenu::printImage);
+    item(UIStringWideId::EditAndAnnotate, ContextMenu::editImage);
+    item(UIStringWideId::Slideshow, ContextMenu::slideshow);
+    item(UIStringWideId::BatchProcess, ContextMenu::batchProcess);
+    ImGui::Separator();
+    item(UIStringWideId::Fullscreen, ContextMenu::toggleFullScreen);
+    item(UIStringWideId::Settings1, ContextMenu::openSetting);
+    item(UIStringWideId::Help, ContextMenu::openHelp);
+    item(UIStringWideId::About, ContextMenu::aboutSoftware);
+    ImGui::Separator();
+    item(UIStringWideId::Exit, ContextMenu::exitSoftware);
+    ImGui::EndPopup();
 }

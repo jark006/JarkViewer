@@ -366,11 +366,11 @@ private:
         const auto result = manager.ManageFileAssociations(checkedExtW, unCheckedExtW);
 
         if (!result.associationSucceeded)
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::AssociationFailed), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
+            jark::ui::DialogService::instance().notice(UIStringWideId::AssociationFailed, jark::ui::DialogSeverity::Error);
         else if (result.thumbnailOperationFailed)
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::AssociationCompletedButThumbnail), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONWARNING);
+            jark::ui::DialogService::instance().notice(UIStringWideId::AssociationCompletedButThumbnail, jark::ui::DialogSeverity::Warning);
         else
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::AssociationSuccessful), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONINFORMATION);
+            jark::ui::DialogService::instance().notice(UIStringWideId::AssociationSuccessful);
     }
 
     void finishAssociateTab() {

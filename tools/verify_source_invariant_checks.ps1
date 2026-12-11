@@ -98,15 +98,11 @@ Test-Break "宽表枚举 ID 重复" @{
 }
 
 Test-Break "窄表目录重复引用具名 ID" @{
-    "JarkViewer/src/stringRes.cpp" = @(
-        '{UIStringId::Settings, {"设置", "設定", "Settings", "設定", "설정", "Настройки"}},',
-        '{UIStringId::General, {"设置", "設定", "Settings", "設定", "설정", "Настройки"}},')
+    "JarkViewer/src/stringRes.cpp" = @('{UIStringId::Settings,', '{UIStringId::General,')
 }
 
 Test-Break "宽表目录重复引用具名 ID" @{
-    "JarkViewer/src/stringRes.cpp" = @(
-        '{UIStringWideId::AssociationSuccessful, {"文件关联设置成功！", "檔案關聯設定成功！", "Association successful!", "関連付けを設定しました", "파일 연결을 설정했습니다!", "Ассоциации файлов настроены!"}},',
-        '{UIStringWideId::Null, {"文件关联设置成功！", "檔案關聯設定成功！", "Association successful!", "関連付けを設定しました", "파일 연결을 설정했습니다!", "Ассоциации файлов настроены!"}},')
+    "JarkViewer/src/stringRes.cpp" = @('{UIStringWideId::AssociationSuccessful,', '{UIStringWideId::Null,')
 }
 
 Test-Break "默认关联列表混入不支持的扩展名" @{
@@ -151,8 +147,14 @@ Test-Break "ImageDatabase 析构删除 stopPreloadWorker" @{
     "JarkViewer/include/ImageDatabase.h" = @("        stopPreloadWorker();`r`n", "")
 }
 
-Test-Break "菜单加速键新增重复" @{
-    "JarkViewer/src/stringRes.cpp" = @("移动到目标文件夹 (&M)", "移动到目标文件夹 (&T)")
+Test-Break "ImGui 右键菜单绘制函数被删除" @{
+    "JarkViewer/src/D3D11App.cpp" = @("void D3D11App::drawContextMenu()", "void D3D11App::drawContextMenuBroken()")
+}
+
+Test-Break "应用层重新调用旧式系统弹窗" @{
+    "JarkViewer/src/main.cpp" = @(
+        "jark::ui::DialogService::instance().notice(UIStringWideId::NoImagesToBatch);",
+        'MessageBoxW(nullptr, L"legacy", L"legacy", MB_OK);')
 }
 
 $resourceSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../JarkViewer/JarkViewer.rc') -Raw -Encoding UTF8

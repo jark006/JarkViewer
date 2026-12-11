@@ -62,17 +62,61 @@ def wait_title(hwnd, filename, index, count=2):
              f"{filename} [{index}/{count}], actual title={title(hwnd)}")
 
 
+def click_dialog_button(dialog, index, count):
+    require_foreground(dialog)
+    rect, point = wt.RECT(), wt.POINT()
+    if not user.GetClientRect(dialog, ct.byref(rect)):
+        raise RuntimeError("cannot read dialog client area")
+    user.ClientToScreen(dialog, ct.byref(point))
+    scale = user.GetDpiForWindow(dialog) / 96
+    width = 100 * scale
+    gap = 10 * scale
+    padding = 14 * scale
+    row_width = count * width + max(0, count - 1) * gap
+    x = point.x + round(rect.right - padding - row_width + index * (width + gap) + width / 2)
+    y = point.y + rect.bottom - round(26 * scale)
+    user.SetCursorPos(x, y)
+    time.sleep(0.1)
+    user.mouse_event(2, 0, 0, 0, 0)
+    time.sleep(0.06)
+    user.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.3)
+
+
+def process_windows(pid):
+    found = []
+    callback_type = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    @callback_type
+    def visit(hwnd, _):
+        process = wt.DWORD()
+        user.GetWindowThreadProcessId(hwnd, ct.byref(process))
+        if process.value == pid:
+            text = ct.create_unicode_buffer(512)
+            user.GetWindowTextW(hwnd, text, len(text))
+            found.append(dict(hwnd=int(hwnd), owner=int(user.GetWindow(hwnd, 4) or 0),
+                              visible=bool(user.IsWindowVisible(hwnd)), enabled=bool(user.IsWindowEnabled(hwnd)),
+                              title=text.value))
+        return True
+
+    user.EnumWindows(visit, 0)
+    return found
+
+
 def answer_prompt(process, owner, button):
     dialog = wait_modal_window(process.pid, owner)
-    user.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
-    user.SendMessageW.restype = ct.c_ssize_t
-    user.SendMessageW(dialog, WM_COMMAND, button, 0)
+    client = wt.RECT()
+    if not user.GetClientRect(dialog, ct.byref(client)):
+        raise RuntimeError("cannot measure themed prompt")
+    if client.right >= 700 or client.bottom >= 300:
+        raise AssertionError(f"themed prompt is not compact: {client.right}x{client.bottom}")
+    click_dialog_button(dialog, {IDYES: 0, IDNO: 1, IDCANCEL: 2}[button], 3)
     if button == IDCANCEL:
         wait_for(lambda: user.IsWindowEnabled(owner) and process.poll() is None,
                  "cancel restores viewer")
         require_foreground(owner)
     else:
-        wait_for(lambda: not user.IsWindow(dialog), "rotation prompt closes")
+        wait_for(lambda: not user.IsWindowVisible(dialog), "rotation prompt closes")
     return dialog
 
 
@@ -80,6 +124,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--external-only", action="store_true", help="only run the external-change error case")
+    parser.add_argument("--ui-mode", type=int, choices=(1, 2), default=2, help="1=light, 2=dark")
     args = parser.parse_args()
     root = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix="JarkViewer-rotation-save-"))
     if not root.is_relative_to(Path(tempfile.gettempdir()).resolve()):
@@ -97,15 +143,15 @@ def main():
             raise AssertionError(name)
 
     try:
-        for driver in ("hardware", "warp"):
+        for driver in (() if args.external_only else ("hardware", "warp")):
             corpus = root / f"inputs-{driver}"
             make_corpus(corpus)
             one, two = corpus / "01.jpg", corpus / "02.jpg"
             original_hash = image_hash(one)
             environment = {"JARKVIEWER_D3D_DRIVER": "warp"} if driver == "warp" else {}
             with Session(args.exe.resolve(), one, root, f"{driver}-navigation", smooth=False,
-                         one_to_one=True, no_ui=True, rotate_animation=False,
-                         env_overrides=environment) as session:
+                         one_to_one=True, no_ui=False, rotate_animation=False,
+                         env_overrides=environment, ui_mode=args.ui_mode) as session:
                 owner = session.hwnd
                 wait_title(owner, "01.jpg", 1)
 
@@ -146,15 +192,16 @@ def main():
                 check(exif_orientation(one) == 3,
                       f"{driver}: 已应用方向基础上再次旋转可继续累计")
 
-        for answer, expected_orientation, should_remain in (
+        for answer, expected_orientation, should_remain in (() if args.external_only else (
             (IDYES, 6, False), (IDNO, 1, False), (IDCANCEL, 1, True),
-        ):
+        )):
             corpus = root / f"exit-{answer}"
             make_corpus(corpus)
             one = corpus / "01.jpg"
             before = image_hash(one)
             with Session(args.exe.resolve(), one, root, f"exit-case-{answer}", smooth=False,
-                         one_to_one=True, no_ui=True, rotate_animation=False) as session:
+                         one_to_one=True, no_ui=False, rotate_animation=False,
+                         ui_mode=args.ui_mode) as session:
                 owner = session.hwnd
                 wait_title(owner, "01.jpg", 1)
                 press(owner, ord("E"))
@@ -181,7 +228,8 @@ def main():
         make_corpus(corpus)
         one = corpus / "01.jpg"
         with Session(args.exe.resolve(), one, root, "external-change-case", smooth=False,
-                     one_to_one=True, no_ui=True, rotate_animation=False) as session:
+                     one_to_one=True, no_ui=False, rotate_animation=False,
+                     ui_mode=args.ui_mode) as session:
             owner = session.hwnd
             wait_title(owner, "01.jpg", 1)
             press(owner, ord("E"))
@@ -189,9 +237,12 @@ def main():
             externally_updated = image_hash(one)
             user.PostMessageW(owner, WM_CLOSE, 0, 0)
             dialog = wait_modal_window(session.proc.pid, owner)
-            user.SendMessageW(dialog, WM_COMMAND, IDYES, 0)
-            error_dialog = wait_modal_window(session.proc.pid, owner)
-            user.SendMessageW(error_dialog, WM_CLOSE, 0, 0)
+            click_dialog_button(dialog, 0, 3)
+            try:
+                error_dialog = wait_modal_window(session.proc.pid, owner)
+            except Exception as error:
+                raise RuntimeError(f"{error}; windows={process_windows(session.proc.pid)}") from error
+            click_dialog_button(error_dialog, 0, 1)
             wait_for(lambda: user.IsWindowEnabled(owner), "external-change error closes")
             check(session.proc.poll() is None and image_hash(one) == externally_updated,
                   "文件被外部修改后拒绝以旧视图覆盖")

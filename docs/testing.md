@@ -37,6 +37,7 @@
 | 批处理、文件写入、任务生命周期 | `--batch-test`、`test_batch_lifecycle.py`；质量控件跑 `test_jpeg_quality.py`；实况视频导出跑 `test_batch_video_export.py --gui`；涉及颜色/深度另跑 `--color-test` |
 | 打印、抖动、预览滑块 | `--print-test`、`test_print_preview.py` |
 | 主题、帮助页 | 分别跑 `test_theme_controls.py`、`test_help_page.py` |
+| 应用内弹窗、右键菜单、文件/目录选择 | `test_rotation_save.py --ui-mode 1` / `--ui-mode 2` 覆盖两套主题下的确认与错误弹窗；配合 `test_theme_controls.py`、`test_native_modal_windows.py`，并人工检查 ImGui Popup 的焦点/ESC 与 `IFileDialog` 的长路径、覆盖确认和目录选择 |
 | 子窗口、原生标题栏与模态输入 | `test_native_modal_windows.py`，再跑受影响窗口的专项回归 |
 | 子窗口缩放黑帧与拉伸 | `test_native_modal_windows.py --geometry-only`，在硬件与 WARP 下连续采样实际桌面像素。用测试节拍拉长重绘间隔，检查设置页固定控件像素和松手前的布局 |
 | 子窗口缩小时的内边缘色块 | `test_native_modal_windows.py --resize-edges`，在硬件与 WARP 下分别用深浅主题拖动设置窗口的左、右、下边框，采样右侧与底部内边缘 |

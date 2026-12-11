@@ -446,6 +446,7 @@ void VideoPlayerApp::DrawUi() {
     drawAudioCover();
 
     drawPlaylist(); // 失败文件也保留选片入口
+    drawPlaylistContextMenu();
 
     auto* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
     const ImVec2 origin = ImGui::GetMainViewport()->Pos;
@@ -952,24 +953,36 @@ int64_t VideoPlayerApp::trackValueToMs(int x) const {
     return static_cast<int64_t>(std::llround(ratio * static_cast<double>(duration)));
 }
 
+void VideoPlayerApp::drawPlaylistContextMenu() {
+    if (playlistContextMenuPending_) {
+        ImGui::SetNextWindowPos({ static_cast<float>(playlistContextMenuPosition_.x),
+            static_cast<float>(playlistContextMenuPosition_.y) }, ImGuiCond_Always);
+        ImGui::OpenPopup("###playlistContextMenu");
+        playlistContextMenuPending_ = false;
+    }
+    if (!playlistContextMenuOpen_)
+        return;
+    if (!ImGui::BeginPopup("###playlistContextMenu")) {
+        if (!ImGui::IsPopupOpen("###playlistContextMenu"))
+            playlistContextMenuOpen_ = false;
+        return;
+    }
+    if (ImGui::MenuItem(getUIString(kPlaylistRefresh))) {
+        playlistContextMenuOpen_ = false;
+        rebuildPlaylist(playback_.filePath(), true);
+    }
+    ImGui::EndPopup();
+}
+
 // —— 输入 ——
 
 void VideoPlayerApp::OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) {
     if (btnState == WM_RBUTTONDOWN && playlistHit(x, y)) {
         playlistFocused_ = true;
-        const HMENU menu = CreatePopupMenu();
-        if (menu) {
-            // 窄表的 ID 与宽表独立：菜单直接转换该窄表文案。
-            const auto label = jarkUtils::utf8ToWstring(getUIString(kPlaylistRefresh));
-            AppendMenuW(menu, MF_STRING, 1, label.c_str());
-            POINT point{ x, y };
-            ClientToScreen(m_hWnd, &point);
-            const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                point.x, point.y, 0, m_hWnd, nullptr);
-            DestroyMenu(menu);
-            if (command == 1)
-                rebuildPlaylist(playback_.filePath(), true);
-        }
+        playlistContextMenuPosition_ = { x, y };
+        ClientToScreen(m_hWnd, &playlistContextMenuPosition_);
+        playlistContextMenuPending_ = true;
+        playlistContextMenuOpen_ = true;
         markPresentRequested();
         return;
     }

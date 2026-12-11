@@ -42,7 +42,7 @@ public:
             return;
 
         if (!jarkUtils::limitSizeTo16K(sourceImage_)) {
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::ResizeImageFailed), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
+            jark::ui::DialogService::instance().notice(UIStringWideId::ResizeImageFailed, jark::ui::DialogSeverity::Error, UIStringWideId::Error);
             return;
         }
 
@@ -459,7 +459,7 @@ private:
         if (!PrintDlgW(&dialog))
             return;
         if (!dialog.hDC) {
-            MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::PrinterParametersUnavailable), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
+            jark::ui::DialogService::instance().notice(UIStringWideId::PrinterParametersUnavailable, jark::ui::DialogSeverity::Error, UIStringWideId::Error);
             return;
         }
 

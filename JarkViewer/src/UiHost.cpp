@@ -128,6 +128,7 @@ bool UiHost::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* context,
 }
 
 void UiHost::shutdown() {
+    DialogService::instance().reset();
     if (!initialized_)
         return;
 
@@ -614,6 +615,14 @@ void UiHost::updateModalWindows() {
             continue;
         const BOOL dark = dark_;
         ::DwmSetWindowAttribute(window.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+        if (active && !::IsWindowVisible(window.hwnd)) {
+            // DialogService may immediately replace one queued prompt with another
+            // on the same ImGui viewport; a viewport hidden while the prior prompt
+            // closed is not necessarily shown again by the backend on reuse.
+            ::ShowWindow(window.hwnd, SW_SHOWNOACTIVATE);
+            if (foreground == hwnd_ || foreground == window.hwnd)
+                ::SetForegroundWindow(window.hwnd);
+        }
         if (!active && ::IsWindowVisible(window.hwnd)) {
             restoreFocus |= foreground == window.hwnd;
             // ImGui 销毁平台窗口可能晚一帧，先隐藏，避免 owner 恢复时仍留下可点击的旧窗口。

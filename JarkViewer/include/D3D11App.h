@@ -15,9 +15,6 @@ public:
 
     void Run();
     static LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
-    static HMENU CreateContextMenu(HWND hwnd);
-    static void ShowContextMenu(HWND hwnd, int x, int y);
-
     virtual void OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) = 0;
     virtual void OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) = 0;
     // 不受 ImGui 捕获状态影响的手势收尾，仅消费自己拥有的抬起。
@@ -83,6 +80,9 @@ protected:
     void PresentFrame();
     // 画布内容没有变化时只重画界面
     void PresentUiOnly();
+    void openContextMenu(int x, int y);
+    void drawContextMenu();
+    bool contextMenuVisible() const noexcept { return m_contextMenuOpen || m_contextMenuPending; }
 
     // 交换链重建/收到 WM_PAINT 后需要重新呈现一次（否则空闲时会停在空白后缓冲上）。
     // const：绘制路径里的"这一帧先不画，下一帧再补一次"也需要它（如延迟重采样）
@@ -173,4 +173,7 @@ protected:
     float m_uiScale = 1.0f;
     bool hasInitWinSize = false;
     cv::Mat mainCanvas;
+    bool m_contextMenuPending = false;
+    bool m_contextMenuOpen = false;
+    POINT m_contextMenuPosition{};
 };

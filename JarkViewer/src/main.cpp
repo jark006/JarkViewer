@@ -422,25 +422,37 @@ public:
         return true;
     }
 
-    bool confirmPendingExifRotation() {
-        if (!hasPendingExifRotation())
-            return true;
-
-        const int answer = MessageBoxW(m_hWnd,
-            getUIStringW(UIStringWideId::ApplyRotationBeforeLeaving),
-            getUIStringW(UIStringWideId::Tips),
-            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON3);
-        if (answer == IDNO)
-            return true; // 放弃本次旋转并继续。
-        if (answer != IDYES)
-            return false; // 取消：留在当前图片。
-        if (applyPendingExifRotation())
-            return true;
-
-        MessageBoxW(m_hWnd,
-            getUIStringW(UIStringWideId::RotationApplyFailed),
-            getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
-        return false;
+    void requestPendingExifRotation(std::function<void(bool)> continuation) {
+        if (!hasPendingExifRotation()) {
+            continuation(true);
+            return;
+        }
+        if (rotationPromptActive_)
+            return;
+        rotationPromptActive_ = true;
+        jark::ui::DialogService::instance().question(
+            jark::ui::dialogText(UIStringWideId::Tips),
+            jark::ui::dialogText(UIStringWideId::ApplyRotationBeforeLeaving),
+            { jark::ui::DialogButton::Yes, jark::ui::DialogButton::No, jark::ui::DialogButton::Cancel },
+            jark::ui::DialogButton::Cancel,
+            [this, continuation = std::move(continuation)](jark::ui::DialogResult result) mutable {
+                rotationPromptActive_ = false;
+                if (result == jark::ui::DialogResult::No) {
+                    continuation(true); // 放弃本次旋转并继续。
+                    return;
+                }
+                if (result != jark::ui::DialogResult::Yes) {
+                    continuation(false);
+                    return;
+                }
+                if (applyPendingExifRotation()) {
+                    continuation(true);
+                    return;
+                }
+                jark::ui::DialogService::instance().notice(UIStringWideId::RotationApplyFailed,
+                    jark::ui::DialogSeverity::Error, UIStringWideId::Error);
+                continuation(false);
+            });
     }
 
     // 窗口句柄刚创建、D3D 设备还没建：先把首图解码派发出去（只派发不等待），
@@ -639,11 +651,16 @@ public:
         updateNavigationDirectory();
     }
 
-    void initOpenFile(wstring filePath) {
+    void initOpenFile(wstring filePath, bool rotationChecked = false) {
         // 打开另一张普通图片会替换当前视图；先处理当前图尚未应用的旋转。
         // 媒体交接本身会请求关闭窗口，由 OnRequestClose 统一询问，避免弹两次。
-        if (!jark::isPlayerFile(filePath) && !confirmPendingExifRotation())
+        if (!jark::isPlayerFile(filePath) && !rotationChecked) {
+            requestPendingExifRotation([this, filePath = std::move(filePath)](bool proceed) mutable {
+                if (proceed)
+                    initOpenFile(std::move(filePath), true);
+            });
             return;
+        }
 
         // 视频与音频归独立播放器：看图窗口不播媒体（拖放 / Ctrl+O / 主页按钮都可能拿到），
         // 记下路径、关掉本窗口，由 wWinMain 换成播放器窗口——规则只有一个：
@@ -877,9 +894,10 @@ public:
         }
 
         case WM_RBUTTONUP: {//右键：只弹右键菜单（退出走 Ctrl+W / ESC / 菜单项）
-            // 这里的 x,y 是**客户区坐标**，不要再 ClientToScreen：ShowContextMenu()
-            // 自己会换算（它同时被键盘菜单那条路按客户区坐标调用）。
-            PostMessageW(m_hWnd, WM_CONTEXTMENU, 0, MAKELPARAM(x, y));
+            // WM_CONTEXTMENU 的 lParam 约定为屏幕坐标；WndProc 再转回客户区定位 Popup。
+            POINT point{ x, y };
+            ClientToScreen(m_hWnd, &point);
+            PostMessageW(m_hWnd, WM_CONTEXTMENU, 0, MAKELPARAM(point.x, point.y));
             return;
         }
 
@@ -1130,12 +1148,9 @@ public:
                 if (frames.empty())
                     break;
 
-                if (IDYES == MessageBoxW(
-                    m_hWnd,
-                    std::format(L"{}{}", getUIStringW(UIStringWideId::BatchSaveEachFrames).c_str(), frames.size()).c_str(),
-                    getUIStringW(UIStringWideId::SaveEachFrameTo),
-                    MB_YESNO | MB_ICONQUESTION
-                )) {
+                const auto imageAsset = curPar.imageAssetPtr;
+                const auto sourcePath = imgFileList[curFileIdx];
+                const auto saveFrames = [sourcePath, imageAsset] {
                     std::thread saveThread([](std::wstring filePath, std::shared_ptr<ImageAsset> imageAssetPtr) {
                         auto& frames = imageAssetPtr->frames;
                         auto dotIdx = filePath.find_last_of(L".");
@@ -1152,10 +1167,15 @@ public:
                                 }
                             }
                         }
-                        }, imgFileList[curFileIdx], curPar.imageAssetPtr);
+                        }, sourcePath, imageAsset);
 
                     saveThread.detach();
-                }
+                };
+                jark::ui::DialogService::instance().question(
+                    jark::ui::dialogText(UIStringWideId::SaveEachFrameTo),
+                    jarkUtils::wstringToUtf8(std::format(L"{}{}", getUIStringW(UIStringWideId::BatchSaveEachFrames).c_str(), frames.size())),
+                    { jark::ui::DialogButton::Yes, jark::ui::DialogButton::No }, jark::ui::DialogButton::Yes,
+                    [saveFrames](jark::ui::DialogResult result) { if (result == jark::ui::DialogResult::Yes) saveFrames(); });
                 ctrlIsPressing = false; // 上面弹出窗口导致收不到CTRL键释放的消息
             }break;
 
@@ -2201,15 +2221,18 @@ public:
     }
 
     // 切换当前图片到指定索引，并把画面按方向滑动切过去（direction: +1 下一张 / -1 上一张 / 0 直接切）
-    void switchToFile(int newIndex, int direction) {
+    void switchToFile(int newIndex, int direction, bool rotationChecked = false) {
         if (imgFileList.size() <= 1 || newIndex < 0 || newIndex >= (int)imgFileList.size() ||
             newIndex == curFileIdx)
             return;
 
-        if (!confirmPendingExifRotation()) {
-            // 不要在幻灯片里每隔一段时间重复弹相同确认框。
+        if (!rotationChecked && hasPendingExifRotation()) {
             if (slideshowActive)
                 stopSlideshow();
+            requestPendingExifRotation([this, newIndex, direction](bool proceed) {
+                if (proceed)
+                    switchToFile(newIndex, direction, true);
+            });
             return;
         }
 
@@ -2483,7 +2506,8 @@ public:
         if (errorCode) {
             auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(UIStringWideId::RenameFailedErrorCode).c_str(),
                 static_cast<unsigned>(errorCode.value()));
-            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
+            jark::ui::DialogService::instance().error(getUIString(UIStringId::Jarkviewer),
+                jarkUtils::wstringToUtf8(errMsg));
             return;
         }
 
@@ -2550,7 +2574,8 @@ public:
                     backgroundStatus_.clear();
                     const auto text = std::format(L"{}\n0x{:08X}\n\n{}", getUIStringW(kStrBackgroundFailedW).c_str(),
                         static_cast<unsigned long>(result->error), getUIStringW(kStrBackgroundFailureHintW).c_str());
-                    MessageBoxW(m_hWnd, text.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
+                    jark::ui::DialogService::instance().error(getUIString(UIStringId::Jarkviewer),
+                        jarkUtils::wstringToUtf8(text));
                 }
                 markPresentRequested();
             }
@@ -2598,14 +2623,15 @@ public:
         if (!ok) {
             auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(UIStringWideId::FailedToExportVideo).c_str(),
                 static_cast<unsigned>(GetLastError()));
-            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
+            jark::ui::DialogService::instance().error(getUIString(UIStringId::Jarkviewer),
+                jarkUtils::wstringToUtf8(errMsg));
             return;
         }
 
         JARK_LOG("export video: {} ({} bytes)", jarkUtils::wstringToUtf8(target), source->data.size());
     }
 
-    void copyOrMoveCurrentImage(bool move) {
+    void copyOrMoveCurrentImage(bool move, bool rotationChecked = false) {
         if (curFileIdx < 0 || curFileIdx >= (int)imgFileList.size() ||
             imgFileList[curFileIdx] == m_wndCaption)
             return;
@@ -2624,7 +2650,8 @@ public:
         const auto showError = [&]() {
             auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(move ? UIStringWideId::MoveFailedErrorCode : UIStringWideId::CopyFailedErrorCode).c_str(),
                 static_cast<unsigned>(errorCode.value()));
-            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
+            jark::ui::DialogService::instance().error(getUIString(UIStringId::Jarkviewer),
+                jarkUtils::wstringToUtf8(errMsg));
         };
 
         std::filesystem::create_directories(target, errorCode); // 目标不存在自动创建（含多层）
@@ -2633,8 +2660,13 @@ public:
             return;
         }
 
-        if (move && !confirmPendingExifRotation())
+        if (move && !rotationChecked && hasPendingExifRotation()) {
+            requestPendingExifRotation([this](bool proceed) {
+                if (proceed)
+                    copyOrMoveCurrentImage(true, true);
+            });
             return;
+        }
 
         // 重名让路：a.png -> "a (2).png"
         std::filesystem::path destination = std::filesystem::path(target) / source.filename();
@@ -2710,7 +2742,8 @@ public:
             editor.c_str(), (L"\"" + file + L"\"").c_str(), nullptr, SW_SHOWNORMAL));
         if (result <= 32) {
             auto errMsg = std::format(L"{} {}", getUIStringW(UIStringWideId::FailedToLaunchExternal).c_str(), result);
-            MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
+            jark::ui::DialogService::instance().error(getUIString(UIStringId::Jarkviewer),
+                jarkUtils::wstringToUtf8(errMsg));
         }
     }
 
@@ -3169,10 +3202,10 @@ public:
     static bool anyWindowVisible() {
         return SettingWindow::instance().visible() || BatchWindow::instance().visible() ||
             PrintWindow::instance().visible() || EditorWindow::instance().visible() ||
-            RenameWindow::instance().visible();
+            RenameWindow::instance().visible() || jark::ui::DialogService::instance().blocksInput();
     }
 
-    bool hasVisibleWindows() const override { return anyWindowVisible(); }
+    bool hasVisibleWindows() const override { return anyWindowVisible() || contextMenuVisible(); }
 
     // ESC 关掉最前面的一个界面窗口（窗口失焦时 ImGui 收不到 Esc，这里兜底）；返回是否关掉了
     static bool closeTopWindow() {
@@ -3214,16 +3247,19 @@ public:
         PrintWindow::instance().draw();
         EditorWindow::instance().draw();
         RenameWindow::instance().draw();
+        jark::ui::DialogService::instance().draw();
+        drawContextMenu();
 
         // 重命名弹窗确认后由主窗口统一执行（改名 + 列表/缓存同步）
         if (auto renamed = RenameWindow::instance().takeConfirmedPath())
             applyRename(*renamed);
 
         // 在窗口绘制之后取可见性：本帧被关掉的窗口立刻把输入还给画布
-        const bool windowVisible = anyWindowVisible();
+        const bool windowVisible = anyWindowVisible() || contextMenuVisible();
 
         auto& uiHost = jark::ui::UiHost::instance();
-        uiHost.setUiVisible(hasOverlayUi() || (showExif && !hidesOverlayUi()) || windowVisible || !backgroundStatus_.empty());
+        uiHost.setUiVisible(hasOverlayUi() || (showExif && !hidesOverlayUi()) || windowVisible ||
+            !backgroundStatus_.empty() || jark::ui::DialogService::instance().visible());
 
         // 本帧刚被关掉的窗口还画在这一帧的画面里，要再补一帧把它擦掉；
         // 否则主循环直接进空闲分支，屏幕停在旧画面上，看起来就是“点了关闭按钮卡住”。
@@ -3344,7 +3380,7 @@ public:
 
             if (batchFiles.empty())
                 // 49：当前目录下没有可批量处理的图片（原来写的是 33，那是“关于”菜单项）
-                MessageBoxW(m_hWnd, getUIStringW(UIStringWideId::NoImagesToBatch), getUIStringW(UIStringWideId::Tips), MB_OK | MB_ICONINFORMATION);
+                jark::ui::DialogService::instance().notice(UIStringWideId::NoImagesToBatch);
             else
                 BatchWindow::instance().open(std::move(batchFiles));
         }
@@ -3565,18 +3601,33 @@ public:
                 break;
             }
 
-            bool shouldDelete = true;
-            if (GlobalVar::settingParameter.isNoteBeforeDelete) {
-                auto tips = std::format(L"{}\n\n{}", getUIStringW(UIStringWideId::MoveTheFollowingFiles).c_str(), target);
-                shouldDelete = MessageBoxW(m_hWnd, tips.c_str(), getUIStringW(UIStringWideId::Jarkviewer),
-                    MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES;
+            if (GlobalVar::settingParameter.isNoteBeforeDelete && !deletePromptActive_ && !deletePromptChecked_) {
+                deletePromptActive_ = true;
+                const std::wstring targetCopy(target);
+                jark::ui::DialogService::instance().question(
+                    jark::ui::dialogText(UIStringWideId::Jarkviewer),
+                    jarkUtils::wstringToUtf8(std::format(L"{}\n\n{}", getUIStringW(UIStringWideId::MoveTheFollowingFiles).c_str(), targetCopy)),
+                    { jark::ui::DialogButton::Yes, jark::ui::DialogButton::No }, jark::ui::DialogButton::No,
+                    [this](jark::ui::DialogResult result) {
+                        deletePromptActive_ = false;
+                        if (result == jark::ui::DialogResult::Yes) {
+                            deletePromptChecked_ = true;
+                            operateQueue.push({ ActionENUM::deleteImg });
+                        }
+                    });
+                break;
             }
-
-            if (!shouldDelete)
+            if (hasPendingExifRotation() && !deleteRotationChecked_) {
+                requestPendingExifRotation([this](bool proceed) {
+                    if (proceed) {
+                        deleteRotationChecked_ = true;
+                        operateQueue.push({ ActionENUM::deleteImg });
+                    }
+                });
                 break;
-
-            if (!confirmPendingExifRotation())
-                break;
+            }
+            deleteRotationChecked_ = false;
+            deletePromptChecked_ = false;
 
             std::wstring pathBuffer(target);
             pathBuffer.push_back(L'\0'); // SHFileOperation 需要双零终止
@@ -3591,7 +3642,8 @@ public:
             if (opResult != 0 || fileOp.fAnyOperationsAborted) {
                 DWORD lastError = opResult != 0 ? (DWORD)opResult : GetLastError();
                 auto errMsg = std::format(L"{} 0x{:08X}", getUIStringW(UIStringWideId::DeletionFailedErrorCode).c_str(), lastError);
-                MessageBoxW(m_hWnd, errMsg.c_str(), getUIStringW(UIStringWideId::Jarkviewer), MB_OK | MB_ICONERROR);
+                jark::ui::DialogService::instance().error(getUIString(UIStringId::Jarkviewer),
+                    jarkUtils::wstringToUtf8(errMsg));
                 break;
             }
 
@@ -3732,13 +3784,31 @@ public:
     }
 
     bool OnRequestClose() override {
-        if (confirmPendingExifRotation())
+        if (closeAfterRotationDecision_) {
+            closeAfterRotationDecision_ = false;
             return true;
-
-        // 拖入媒体时已经暂存了交接路径；用户取消关闭，就取消这次窗口交接。
-        handoffPath_.clear();
+        }
+        if (!hasPendingExifRotation())
+            return true;
+        if (!rotationPromptActive_) {
+            requestPendingExifRotation([this](bool proceed) {
+                if (proceed) {
+                    closeAfterRotationDecision_ = true;
+                    PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+                }
+                else {
+                    handoffPath_.clear();
+                }
+            });
+        }
         return false;
     }
+
+    bool rotationPromptActive_ = false;
+    bool deletePromptActive_ = false;
+    bool deletePromptChecked_ = false;
+    bool deleteRotationChecked_ = false;
+    bool closeAfterRotationDecision_ = false;
 };
 
 int WINAPI wWinMain(
@@ -3844,7 +3914,8 @@ int WINAPI wWinMain(
             VideoPlayerApp player;
             player.setStartupFile(pendingPath);
             if (FAILED(player.Initialize(hInstance))) {
-                MessageBoxW(NULL, getUIStringW(UIStringWideId::WindowCreationFailed), getUIStringW(UIStringWideId::Error), MB_ICONERROR);
+                jark::ui::DialogService::instance().notice(UIStringWideId::WindowCreationFailed,
+                    jark::ui::DialogSeverity::Error, UIStringWideId::Error);
                 break;
             }
             player.Run();
@@ -3858,7 +3929,8 @@ int WINAPI wWinMain(
             JarkViewerApp app;
             app.setStartupFile(pendingPath);
             if (FAILED(app.InitWindow(hInstance))) {
-                MessageBoxW(NULL, getUIStringW(UIStringWideId::WindowCreationFailed), getUIStringW(UIStringWideId::Error), MB_ICONERROR);
+                jark::ui::DialogService::instance().notice(UIStringWideId::WindowCreationFailed,
+                    jark::ui::DialogSeverity::Error, UIStringWideId::Error);
                 break;
             }
             app.initOpenFile(pendingPath);

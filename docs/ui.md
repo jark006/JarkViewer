@@ -4,9 +4,9 @@
 
 ## ImGui 宿主、主题与布局
 
-`UiHost` 统一管理 Dear ImGui 的 Win32/DX11 后端、主题、字体、DPI、IME 与纹理池。业务实现 `D3D11App::DrawUi()`；设置、打印、批处理、编辑、重命名使用独立的原生 Win32 模态窗口，与主窗口共用界面线程，窗口内容由 ImGui 绘制。
+`UiHost` 统一管理 Dear ImGui 的 Win32/DX11 后端、主题、字体、DPI、IME 与纹理池。业务实现 `D3D11App::DrawUi()`；设置、打印、批处理、编辑、重命名使用独立的原生 Win32 模态窗口，与主窗口共用界面线程，窗口内容由 ImGui 绘制。应用内提示、警告、错误和确认统一由 `DialogService` 绘制，主题、DPI、焦点、复制详情和异步回调都走同一套生命周期。
 
-- 尺寸经 `uiScale()` / `dp()` 或 UiHost 缩放。工具窗统一使用 `UiHost::beginModalWindow()` / `endModalWindow(visible)`：强制独立视口、原生 Win32 标题栏与边框，内容继续使用 ImGui 控件。下拉框和提示框保留现有行为。
+- 尺寸经 `uiScale()` / `dp()` 或 UiHost 缩放。工具窗和应用内对话框统一使用 `UiHost::beginModalWindow()` / `endModalWindow(visible)`：强制独立视口、原生 Win32 标题栏与边框，内容继续使用 ImGui 控件。右键菜单和播放器列表菜单也是 ImGui Popup，跟随应用主题。
 - 工具窗口默认尺寸经 `fitWindowSizeToMonitorWorkArea()` 限制到显示器工作区，独立于主客户区大小。Win32 `WM_GETMINMAXINFO` 守住最小尺寸，系统边框负责缩放；重命名窗口按内容自动调整大小。新增控件要检查最小窗口下的可达性，底部固定按钮/说明按真实高度预留。
 - 设置窗口默认客户区为 680 × 680 个逻辑像素，为文件关联页的扩展名列表和底部说明留出空间。工作区高度不足或手动缩小时，列表仍可滚动。
 - 浅色控件使用白填充与灰边框；每次应用主题都重设 `FrameBorderSize`，防止切回深色后残留。回归 `test_theme_controls.py`。
@@ -24,10 +24,10 @@ vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和
 - 不调用不可逆的线程级 `ImmDisableIME()`。UiHost 平时摘下 IME 上下文，`io.WantTextInput` 时挂回；候选窗位置由后端按文本光标设置。
 - 工具窗口显示期间用 `EnableWindow(FALSE)` 禁用主 HWND，并阻止主窗口的鼠标、键盘、菜单和拖放输入。`endModalWindow()` 传入关闭后的真实可见状态，平台窗口先隐藏再恢复主 HWND；主窗口原本已被禁用时不能擅自启用，用户切到其它程序时不能抢回前台。新工具窗登记 `anyWindowVisible()` / `closeTopWindow()`，Esc 关闭已聚焦工具窗。
 - 禁用主 HWND 前，如果主窗口仍持有鼠标捕获，向 ImGui 的事件队列补上鼠标按键释放。通过主窗口边缘按钮打开设置时，即使松手位置在设置窗外，设置控件也能响应首次点击。
-- 工具窗打开保存、打印、目录选择和消息框时指定 `UiHost::dialogOwner()`，保持嵌套对话框的 Win32 模态与焦点归属。原生工具窗的移窗/缩放循环复用主窗口的高精度出帧泵；上下文销毁前回收所有平台 HWND 与窗口过程状态。回归 `test_native_modal_windows.py`。
+- 工具窗打开保存、打印和目录选择时指定 `UiHost::dialogOwner()`，保持嵌套对话框的 Win32 模态与焦点归属。文件和目录选择使用 `IFileDialog` / `IFileSaveDialog`，支持长路径、DPI 和位置记忆；打印仍保留系统打印驱动界面。旋转应用、覆盖、删除等需要确认的操作使用异步 `DialogService`，不会阻塞渲染线程。原生工具窗的移窗/缩放循环复用主窗口的高精度出帧泵；上下文销毁前回收所有平台 HWND 与窗口过程状态。回归 `test_native_modal_windows.py`。
 - Ctrl 快捷键打开工具窗时清理自己的 Ctrl 状态，避免释放消息被工具窗接走后卡住。
 - `OnMouseRelease` 在 UI 捕获判断之前收尾已有手势，`OnPointerCancel` 处理失焦/取消/异常失捕获。正常抬起时后端 `ReleaseCapture()` 会同步重入，`m_processingMouseRelease` 区分这种情况。
-- 客户区负坐标使用有符号 `GET_X_LPARAM` / `GET_Y_LPARAM`；滚轮 lParam 是屏幕坐标，先 `ScreenToClient`。`ShowContextMenu()` 接收客户区坐标并自行转换，不重复 `ClientToScreen`。
+- 客户区负坐标使用有符号 `GET_X_LPARAM` / `GET_Y_LPARAM`；滚轮 lParam 是屏幕坐标，先 `ScreenToClient`。`openContextMenu()` 接收客户区坐标并转换为主题化 ImGui Popup 的屏幕位置。
 - 空闲分支也为显示中的工具窗出帧；关闭工具窗后补一次 Present 擦除旧画面。切图排入 refresh，切换幻灯片显隐也主动请求出帧。
 - 边缘按钮/动图控制条的悬停显隐直接 `markPresentRequested()`，不只排入画布 refresh。静态图与暂停动图的源纹理不变时，GPU 会跳过画布更新；首次显示不能依赖上一帧的 `uiVisible()`，移开也须呈现一帧擦除浮层。
 - 主窗口消费操作指令时统一请求呈现，包含只改变EXIF等界面状态的动作。不能仅以图像纹理是否变化判断要不要绘制；TAB/I/滚轮中键显隐、面板滚动和画布缩放无需其它事件补刷，实际呈现仍等待当前显示器期限。
@@ -63,7 +63,7 @@ WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋
 
 `getUIStringW()` 返回自带缓冲的 `UIStringWide`。需要跨语句保留文本时用 `.str()` 存 `std::wstring`；传给 `std::format` / `wstring_view` 等场合按接口显式 `.c_str()`。不能重新改成共用 thread_local 转换缓冲，否则同语句多次调用互相覆盖。
 
-面板说明、批处理结果、原生对话框和 Shell 关联类型名都使用具名资源；带参数的文案通过 `formatUIString()` / `formatUIStringW()` 格式化。文件筛选器须保留 Win32 的内嵌 NUL 与双 NUL 结尾，所用缓冲活到对话框返回。`UiHost` 在上下文创建和语言变化时重新注册 ImGui 默认菜单与停靠提示；交互项的 `###ID` 各语言保持一致。设置中切换语言会刷新已缓存的 EXIF 文本。
+面板说明、批处理结果、应用内对话框和 Shell 关联类型名都使用具名资源；带参数的文案通过 `formatUIString()` / `formatUIStringW()` 格式化。`IFileDialog` 的筛选器使用 `COMDLG_FILTERSPEC`，不再自行维护旧式 NUL 缓冲。`UiHost` 在上下文创建和语言变化时重新注册 ImGui 默认菜单与停靠提示；交互项的 `###ID` 各语言保持一致。设置中切换语言会刷新已缓存的 EXIF 文本。
 
 十一种语言的枚举、系统识别、显示名、设置选项和两张表的每列必须一致。已有编号 0–5 保持不变，6–10 依次为法语、德语、西班牙语、葡萄牙语、印地语；系统识别按 Windows 主语言 ID，涵盖相应地区变体。设置页的单选项按实际文字宽度换行，避免末尾语言被裁掉。ImGui 与主页/错误页的 `TextRenderer` 均补充 Nirmala UI / Mangal 天城文字体回退。
 

@@ -31,7 +31,7 @@ FILTERS = os.path.join(PROJECT_DIR, "JarkViewer.vcxproj.filters")
 # 自有代码的模块划分：文件名（不含扩展名）-> 筛选器
 OWN_GROUPS = {
     # App 是程序宿主与顶层窗口（视频播放器窗口整轮接管，和看图窗口互不构造）
-    "App": {"main", "D3D11App", "FramePacer", "UiHost", "InfoScreen", "DecodeProbe", "VideoPlayerApp"},
+    "App": {"main", "D3D11App", "FramePacer", "UiHost", "DialogService", "InfoScreen", "DecodeProbe", "VideoPlayerApp"},
     "Ui": {"NavigationOverlay", "SettingWindow", "PrintWindow", "BatchWindow",
            "EditorWindow", "RenameWindow"},
     "Image": {"ImageDatabase", "FormatSniffer", "VectorImage", "SVGPreprocessor",

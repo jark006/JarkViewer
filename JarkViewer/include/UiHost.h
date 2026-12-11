@@ -18,6 +18,7 @@
 #include <imm.h>        // HIMC（输入法上下文）
 #include <opencv2/opencv.hpp>
 
+#include "DialogService.h"
 #include "imgui.h"
 
 struct ID3D11Device;

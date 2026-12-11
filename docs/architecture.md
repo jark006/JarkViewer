@@ -13,7 +13,7 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 | 看图 | 目录列表 → 异步 `ImageAssetCache` → `ImageDatabase` → `ImageAsset` → GPU 源纹理 / 缩放合成 → D3D11 | [图像链路](image-pipeline.md) |
 | 独立音视频 | `MappedFileReader` → `VideoPlayback` → `MediaPlayer` → 两路解码 / XAudio2 → 适应窗口绘制 | [媒体播放](media-playback.md) |
 | 实况照片 | 图片解码得到静态图和 `VideoSource` → 查看器播放一次 → 回到静态图 | [图像链路](image-pipeline.md#实况照片) |
-| 原生模态工具窗口 | `DrawUi()` → `UiHost::beginModalWindow()` → Win32 独立 HWND / DX11 后端，与主窗口共用界面线程 | [界面与交互](ui.md) |
+| 应用内弹窗 / 模态工具窗口 | `DrawUi()` → `DialogService` 或 `UiHost::beginModalWindow()` → ImGui Popup / Win32 独立 HWND，与主窗口共用界面线程 | [界面与交互](ui.md) |
 | 无界面验证 | `--probe` → `DecodeProbe.cpp` 中的对应自检 | [验证指南](testing.md) |
 
 查看器输入转换为 `ActionENUM` 放入 `OperateQueue`，`DrawScene()` 消费操作并更新视图。`CanvasRenderer` 提供共享几何及 CPU 兼容路径，`GpuCanvasRenderer` 在源内容变化时上传位图，由 GPU 完成采样、旋转和棋盘背景合成；`PresentFrame()` 叠加 ImGui 后呈现。硬解视频通过持有帧引用的 `VideoFrame` 交付同设备纹理，不在正常显示路径回读 CPU。

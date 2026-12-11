@@ -1,12 +1,14 @@
 #pragma once
 
 #include "jarkUtils.h"
+#include "DialogService.h"
 
 #include "MediaPlayer.h"  // VideoSource（实况照片/视频源）定义
 #include "VectorImage.h"  // VectorImage 定义
 #include "HdrImage.h"     // HdrImageData 定义
 
 #include <shlwapi.h>
+#include <shobjidl.h>
 #pragma comment(lib, "shlwapi.lib")
 
 #include <cstdint>
@@ -407,7 +409,9 @@ bool jarkUtils::limitSizeTo16K(cv::Mat& image) {
             JARK_LOG("limitSizeTo16K failed: {}", e.what());
             return false;
         }
-        MessageBoxW(nullptr, std::format(L"{} {}x{}", getUIStringW(UIStringWideId::ResolutionIsTooHigh).c_str(), image.cols, image.rows).c_str(), getUIStringW(UIStringWideId::Tips), MB_OK | MB_ICONWARNING);
+        jark::ui::DialogService::instance().warning(
+            getUIString(UIStringId::Jarkviewer),
+            wstringToUtf8(std::format(L"{} {}x{}", getUIStringW(UIStringWideId::ResolutionIsTooHigh).c_str(), image.cols, image.rows)));
     }
     return true;
 }
@@ -447,7 +451,8 @@ void jarkUtils::flattenRGBAonWhite(cv::Mat& image) {
 
 void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath) {
     if (image.empty()) {
-        MessageBoxW(nullptr, getUIStringW(UIStringWideId::TheImageIsEmpty), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
+        jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
+            wstringToUtf8(getUIStringW(UIStringWideId::TheImageIsEmpty).str()));
         return;
     }
 
@@ -465,12 +470,14 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
             processedImage = image.clone();
         }
         else {
-            MessageBoxW(nullptr, std::format(L"{} {}", getUIStringW(UIStringWideId::Channel).c_str(), processedImage.channels()).c_str(), getUIStringW(UIStringWideId::UnsupportedImageFormats), MB_OK | MB_ICONERROR);
+            jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
+                wstringToUtf8(std::format(L"{} {}", getUIStringW(UIStringWideId::Channel).c_str(), image.channels())));
             return;
         }
     }
     catch (const cv::Exception& e) {
-        MessageBoxW(nullptr, jarkUtils::utf8ToWstring(e.what()).c_str(), getUIStringW(UIStringWideId::ImageFormatConversionFailed), MB_OK | MB_ICONERROR);
+        jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
+            jarkUtils::wstringToUtf8(jarkUtils::utf8ToWstring(e.what())));
         return;
     }
 
@@ -484,14 +491,16 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
 
     // 打开剪贴板
     if (!OpenClipboard(nullptr)) {
-        MessageBoxW(nullptr, getUIStringW(UIStringWideId::UnableToOpenClipboard), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
+        jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
+            wstringToUtf8(getUIStringW(UIStringWideId::UnableToOpenClipboard).str()));
         return;
     }
 
     // 清空剪贴板
     if (!EmptyClipboard()) {
         CloseClipboard();
-        MessageBoxW(nullptr, getUIStringW(UIStringWideId::ClearingClipboardFailed), getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
+        jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
+            wstringToUtf8(getUIStringW(UIStringWideId::ClearingClipboardFailed).str()));
         return;
     }
 
@@ -698,33 +707,6 @@ void jarkUtils::ToggleFullScreen(HWND hwnd) {
     SetFullScreen(hwnd, !isFullScreen);
 }
 
-std::wstring jarkUtils::SelectFile(HWND hWnd) {
-    OPENFILENAMEW ofn;
-    wchar_t szFile[1024] = { 0 };
-
-    memset(&ofn, 0, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFile = szFile;
-    ofn.hwndOwner = hWnd;
-    ofn.nMaxFile = sizeof(szFile) / sizeof(wchar_t);
-    // 筛选器由本地名称和模式组成，内嵌 NUL 与末尾双 NUL 都必须保留。
-    std::wstring filter = getUIStringW(UIStringWideId::AllFiles).str();
-    filter.append(L"\0*.*\0", 5);
-    ofn.lpstrFilter = filter.c_str();
-    ofn.nFilterIndex = 1;
-    ofn.lpstrFileTitle = nullptr;
-    ofn.nMaxFileTitle = 0;
-    ofn.lpstrInitialDir = nullptr;
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
-
-    if (GetOpenFileNameW(&ofn) == TRUE) {
-        return std::wstring(szFile);
-    }
-    else {
-        return L"";
-    }
-}
-
 namespace {
     struct StartupTraceState {
         bool initialized = false;
@@ -732,6 +714,54 @@ namespace {
         std::wstring path;
         std::chrono::steady_clock::time_point start;
     };
+
+std::wstring fileDialogResult(IFileDialog* dialog) {
+    IShellItem* item = nullptr;
+    if (FAILED(dialog->GetResult(&item)) || !item)
+        return {};
+    PWSTR path = nullptr;
+    const HRESULT result = item->GetDisplayName(SIGDN_FILESYSPATH, &path);
+    std::wstring value = SUCCEEDED(result) && path ? path : L"";
+    if (path)
+        CoTaskMemFree(path);
+    item->Release();
+    return value;
+}
+
+std::wstring jarkUtilsSelectFile(HWND owner) {
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog))) || !dialog)
+        return {};
+    const std::wstring title = getUIStringW(UIStringWideId::OpenNewImage).str();
+    dialog->SetTitle(title.c_str());
+
+    const HRESULT result = dialog->Show(owner);
+    std::wstring path = SUCCEEDED(result) ? fileDialogResult(dialog) : std::wstring();
+    dialog->Release();
+    return path;
+}
+
+std::wstring jarkUtilsSelectFolder(HWND owner) {
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog))) || !dialog)
+        return {};
+    const std::wstring title = getUIStringW(UIStringWideId::ChooseTargetFolder).str();
+    dialog->SetTitle(title.c_str());
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    const HRESULT result = dialog->Show(owner);
+    std::wstring path = SUCCEEDED(result) ? fileDialogResult(dialog) : std::wstring();
+    dialog->Release();
+    return path;
+}
+
+} // namespace
+
+std::wstring jarkUtils::SelectFile(HWND hWnd) {
+    return jarkUtilsSelectFile(hWnd);
 }
 
 void jarkUtils::startupTraceMark(const char* stage) {
@@ -760,22 +790,7 @@ void jarkUtils::startupTraceMark(const char* stage) {
 }
 
 std::wstring jarkUtils::SelectFolder(HWND hWnd) {
-    // lpszTitle 要活到 SHBrowseForFolder 返回：getUIStringW 按值返回，先存一份 wstring
-    const std::wstring title = getUIStringW(UIStringWideId::ChooseTargetFolder).str();
-
-    BROWSEINFOW browseInfo{};
-    browseInfo.hwndOwner = hWnd;
-    browseInfo.lpszTitle = title.c_str();
-    browseInfo.ulFlags = BIF_RETURNONLYFSDIRS | BIF_USENEWUI;
-
-    LPITEMIDLIST itemList = SHBrowseForFolderW(&browseInfo);
-    if (!itemList)
-        return {};
-
-    wchar_t path[MAX_PATH] = {};
-    const bool ok = SHGetPathFromIDListW(itemList, path) == TRUE;
-    CoTaskMemFree(itemList);
-    return ok ? std::wstring(path) : std::wstring();
+    return jarkUtilsSelectFolder(hWnd);
 }
 
 // ext需要带点 ".png"
@@ -794,98 +809,87 @@ static bool isExt(const std::wstring& path, const std::wstring& ext) {
         });
 }
 
-// 图像另存为 选取文件路径 bool: isJPG
+// 现代 COM 文件对话框：支持长路径、DPI、系统位置记忆和覆盖确认。
 std::pair<std::wstring, bool> jarkUtils::saveImageDialogW(wstring_view title, HWND owner) {
-    OPENFILENAMEW ofn{};
-    wchar_t szFile[520] = { 0 };
-
-    // 配置对话框参数
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = owner;
-    ofn.lpstrFile = szFile;
-    ofn.nMaxFile = ARRAYSIZE(szFile);  // 使用字符数而非字节数
-    static constexpr wchar_t imageFilter[] = L"JPG\0*.jpg\0PNG\0*.png\0";
-    std::wstring filter(imageFilter, std::size(imageFilter) - 1);
-    filter += getUIStringW(UIStringWideId::AllFiles).str();
-    filter.append(L"\0*.*\0", 5);
-    ofn.lpstrFilter = filter.c_str();
-    ofn.nFilterIndex = 1;
-    ofn.lpstrTitle = title.data();
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT;
-
-    // 显示保存对话框
-    if (!GetSaveFileNameW(&ofn)) {
-        return { L"", false};  // 用户取消操作
+    IFileSaveDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog))) || !dialog)
+        return {};
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_STRICTFILETYPES | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM);
+    const COMDLG_FILTERSPEC filters[] = {
+        { L"JPG", L"*.jpg;*.jpeg" }, { L"PNG", L"*.png" } };
+    dialog->SetFileTypes(ARRAYSIZE(filters), filters);
+    dialog->SetFileTypeIndex(1);
+    dialog->SetDefaultExtension(L"jpg");
+    const std::wstring ownedTitle(title);
+    dialog->SetTitle(ownedTitle.c_str());
+    if (FAILED(dialog->Show(owner))) {
+        dialog->Release();
+        return {};
     }
-
-    // 确保文件扩展名正确
-    std::wstring filePath = szFile;
-    bool isJPG = true;
-
-    if (ofn.nFilterIndex == 1) {
-        if (!isExt(filePath, L".jpg") and !isExt(filePath, L".jpeg"))
-            filePath += L".jpg";
+    UINT index = 1;
+    dialog->GetFileTypeIndex(&index);
+    std::wstring path = fileDialogResult(dialog);
+    dialog->Release();
+    const bool jpg = index == 1;
+    if (!path.empty()) {
+        const std::wstring current = std::filesystem::path(path).extension().wstring();
+        const bool matches = jpg ? (isExt(path, L".jpg") || isExt(path, L".jpeg")) : isExt(path, L".png");
+        if (!matches) {
+            std::filesystem::path normalized(path);
+            if (current.empty())
+                normalized += jpg ? L".jpg" : L".png";
+            else
+                normalized.replace_extension(jpg ? L".jpg" : L".png");
+            path = normalized.wstring();
+        }
     }
-    else if (ofn.nFilterIndex == 2) {
-        isJPG = false;
-        if(!isExt(filePath, L".png"))
-            filePath += L".png";
-    }
-    else {
-        filePath += L".jpg";  // 默认添加 .jpg 扩展名
-    }
-
-    return { filePath, isJPG };
+    return { std::move(path), jpg };
 }
 
-// 视频另存为 选取文件路径
 std::wstring jarkUtils::saveVideoDialogW(wstring_view title, wstring_view defaultFileName,
     wstring_view defaultExtension, HWND owner) {
-    OPENFILENAMEW ofn{};
-    wchar_t szFile[520] = {};
-
-    if (!defaultFileName.empty()) {
-        const size_t length = (std::min)(defaultFileName.size(), static_cast<size_t>(ARRAYSIZE(szFile) - 1));
-        wcsncpy_s(szFile, defaultFileName.data(), length);
-    }
-
-    // 过滤器按扩展名给出（默认项与 defaultExtension 一致），用户改选另一项时按所选补扩展名
-    static constexpr wchar_t mp4Filter[] = L"MP4\0*.mp4\0QuickTime\0*.mov\0";
-    static constexpr wchar_t movFilter[] = L"QuickTime\0*.mov\0MP4\0*.mp4\0";
-    const bool preferMov = (defaultExtension == L"mov");
-    std::wstring filter = preferMov ? std::wstring(movFilter, std::size(movFilter) - 1) :
-        std::wstring(mp4Filter, std::size(mp4Filter) - 1);
-    filter += getUIStringW(UIStringWideId::AllFiles).str();
-    filter.append(L"\0*.*\0", 5);
-    const std::wstring extension = defaultExtension.empty() ? L"mp4" : std::wstring(defaultExtension);
-
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = owner;
-    ofn.lpstrFile = szFile;
-    ofn.nMaxFile = ARRAYSIZE(szFile);
-    ofn.lpstrFilter = filter.c_str();
-    ofn.nFilterIndex = 1;
-    ofn.lpstrDefExt = extension.c_str();
-    ofn.lpstrTitle = title.data();
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT;
-
-    if (!GetSaveFileNameW(&ofn))
+    IFileSaveDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog))) || !dialog)
         return {};
-
-    std::wstring filePath = szFile;
-    // 用户手动输入的名字没带扩展名时，按所选过滤器补一个
-    const auto extensionOf = [](const std::wstring& path) {
-        const size_t dot = path.find_last_of(L'.');
-        const size_t slash = path.find_last_of(L"\\/");
-        if (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash))
-            return std::wstring();
-        return path.substr(dot + 1);
-        };
-
-    if (extensionOf(filePath).empty())
-        filePath += L"." + (ofn.nFilterIndex == 1 ? extension : (preferMov ? L"mp4" : L"mov"));
-
-    return filePath;
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_STRICTFILETYPES | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM);
+    const bool mov = defaultExtension == L"mov";
+    const COMDLG_FILTERSPEC mp4Filters[] = { { L"MP4", L"*.mp4" }, { L"QuickTime", L"*.mov" } };
+    const COMDLG_FILTERSPEC movFilters[] = { { L"QuickTime", L"*.mov" }, { L"MP4", L"*.mp4" } };
+    dialog->SetFileTypes(ARRAYSIZE(mp4Filters), mov ? movFilters : mp4Filters);
+    dialog->SetFileTypeIndex(1);
+    const std::wstring extension = defaultExtension.empty() ? L"mp4" : std::wstring(defaultExtension);
+    dialog->SetDefaultExtension(extension.c_str());
+    const std::wstring ownedTitle(title), ownedName(defaultFileName);
+    dialog->SetTitle(ownedTitle.c_str());
+    dialog->SetFileName(ownedName.c_str());
+    if (FAILED(dialog->Show(owner))) {
+        dialog->Release();
+        return {};
+    }
+    UINT index = 1;
+    dialog->GetFileTypeIndex(&index);
+    std::wstring path = fileDialogResult(dialog);
+    dialog->Release();
+    if (!path.empty()) {
+        const std::wstring expected = index == 1 ? extension : (mov ? L"mp4" : L"mov");
+        const std::wstring current = std::filesystem::path(path).extension().wstring();
+        const std::wstring alternate = expected == L"mov" ? L".mp4" : L".mov";
+        if (current.empty() || isExt(path, alternate)) {
+            std::filesystem::path normalized(path);
+            if (current.empty())
+                normalized += L"." + expected;
+            else
+                normalized.replace_extension(L"." + expected);
+            path = normalized.wstring();
+        }
+    }
+    return path;
 }
 
 bool jarkUtils::openUrl(const wchar_t* url) {

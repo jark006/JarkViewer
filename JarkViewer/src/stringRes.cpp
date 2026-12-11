@@ -1457,6 +1457,14 @@ constexpr LocalizedEntry<UIStringId> UIStringEntries[] = {
         "Faites glisser pour déplacer ou détacher tout le groupe.", "Ziehen, um die gesamte Gruppe zu verschieben oder abzudocken.", "Haga clic y arrastre para mover o desacoplar todo el grupo.", "Clique e arraste para mover ou desencaixar todo o grupo.", "पूरा समूह खिसकाने या अनडॉक करने के लिए क्लिक करके खींचें।"}},
     {UIStringId::HDRDisplay, {"HDR 显示", "HDR 顯示", "HDR display", "HDR 表示", "HDR 표시", "HDR-отображение",
         "Affichage HDR", "HDR-Anzeige", "Pantalla HDR", "Ecrã HDR", "HDR प्रदर्शन"}},
+    {UIStringId::DialogYes, {"是", "是", "Yes", "はい", "예", "Да",
+        "Oui", "Ja", "Sí", "Sim", "हाँ"}},
+    {UIStringId::DialogNo, {"否", "否", "No", "いいえ", "아니요", "Нет",
+        "Non", "Nein", "No", "Não", "नहीं"}},
+    {UIStringId::DialogDetails, {"详细信息", "詳細資訊", "Details", "詳細", "세부 정보", "Подробности",
+        "Détails", "Details", "Detalles", "Detalhes", "विवरण"}},
+    {UIStringId::DialogCopy, {"复制", "複製", "Copy", "コピー", "복사", "Копировать",
+        "Copier", "Kopieren", "Copiar", "Copiar", "कॉपी करें"}},
 };
 static_assert(hasEveryIdOnce(UIStringEntries, static_cast<size_t>(UIStringId::Count)),
               "UIStringId IDs must be unique and complete");

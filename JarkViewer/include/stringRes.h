@@ -659,7 +659,11 @@ enum class UIStringId : std::uint32_t {
     ImGuiHoldShiftToDock = 649,
     ImGuiDragToUndock = 650,
     HDRDisplay = 651,
-    Count = 652,
+    DialogYes = 652,
+    DialogNo = 653,
+    DialogDetails = 654,
+    DialogCopy = 655,
+    Count = 656,
 };
 
 enum class UIStringWideId : std::uint32_t {

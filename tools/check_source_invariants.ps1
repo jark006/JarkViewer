@@ -244,36 +244,33 @@ else {
     Report $false "找不到 ~ImageDatabase"
 }
 
-# 9. 右键菜单加速键唯一（文案在宽表里：先取 CreateContextMenu 引用的具名 ID，再看这些文案的 (&X)）
+# 9. ImGui 右键菜单的命令项唯一且完整（系统 HMENU 已统一迁移到主题化 ImGui Popup）
 $d3dCpp = Read-Source "JarkViewer/src/D3D11App.cpp"
-$menuStart = $d3dCpp.IndexOf("HMENU hMenu = CreatePopupMenu();")
-$menuEnd = $d3dCpp.IndexOf("return hMenu;", $menuStart)
-$menuBlock = $d3dCpp.Substring($menuStart, $menuEnd - $menuStart)
-$menuIds = @([regex]::Matches($menuBlock, 'getUIStringW\(UIStringWideId::(\w+)\)') | ForEach-Object { $_.Groups[1].Value })
-
-$wideStart = $stringRes.IndexOf("constexpr LocalizedEntry<UIStringWideId> UIStringWideEntries[] = {")
-$wideEnd = $stringRes.IndexOf("`n};", $wideStart)
-$wideBlock = $stringRes.Substring($wideStart, $wideEnd - $wideStart)
-$wideRows = @{}
-foreach ($entry in [regex]::Matches($wideBlock, '(?ms)^\s*\{\s*UIStringWideId::(?<name>\w+)\s*,\s*\{(?<body>.*?)\}\},?\s*(?://[^\r\n]*)?$')) {
-    $wideRows[$entry.Groups["name"].Value] = $entry.Groups["body"].Value
+$menuStart = $d3dCpp.IndexOf("void D3D11App::drawContextMenu()")
+$menuEnd = $d3dCpp.Length
+if ($menuStart -ge 0 -and $menuEnd -gt $menuStart) {
+    $menuBlock = $d3dCpp.Substring($menuStart, $menuEnd - $menuStart)
+    $commands = @([regex]::Matches($menuBlock, 'ContextMenu::(\w+)') | ForEach-Object { $_.Groups[1].Value })
+    $duplicates = @($commands | Group-Object | Where-Object { $_.Count -gt 1 })
+    Report ($commands.Count -ge 25 -and $duplicates.Count -eq 0) `
+        "ImGui 右键菜单命令唯一且完整（$($commands.Count) 项）"
+    $duplicates | ForEach-Object { Write-Host "    重复命令: $($_.Name) x $($_.Count)" }
+}
+else {
+    Report $false "找不到 ImGui 右键菜单绘制函数"
 }
 
-$keys = @()
-foreach ($id in $menuIds) {
-    if ($wideRows.ContainsKey($id) -and $wideRows[$id] -match '\(&([A-Za-z])\)') {
-        $keys += $Matches[1].ToUpperInvariant()
-    }
+# 9b. 应用层禁止重新引入旧式系统弹窗/菜单/文件选择器；DialogService 的启动失败兜底
+#      是唯一允许保留 MessageBoxW 的位置，打印驱动对话框属于独立的系统能力。
+$legacyApiPattern = 'MessageBoxW|CreatePopupMenu|TrackPopupMenu|AppendMenuW|GetOpenFileNameW|GetSaveFileNameW|SHBrowseForFolderW'
+$legacyCalls = @()
+foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root "JarkViewer/src") -File -Filter *.cpp) +
+    @(Get-ChildItem -LiteralPath (Join-Path $Root "JarkViewer/include") -File -Filter *.h)) {
+    if ($file.Name -in @("DialogService.cpp", "stringRes.h")) { continue }
+    $legacyCalls += @(Select-String -LiteralPath $file.FullName -Pattern $legacyApiPattern)
 }
-# 老菜单自带的重复（A/E/P/S 各两项，按键时先出现的那项优先），属历史遗留；
-# 这里只负责"不许新增"：白名单之外的重复、或白名单项的计数变大，都算失败。
-$knownDuplicates = @{ 'A' = 2; 'E' = 2; 'P' = 2; 'S' = 2 }
-$duplicates = @($keys | Group-Object | Where-Object { $_.Count -gt 1 })
-$unexpected = @($duplicates | Where-Object {
-        -not $knownDuplicates.ContainsKey($_.Name) -or $_.Count -gt $knownDuplicates[$_.Name] })
-Report ($keys.Count -ge 10 -and $unexpected.Count -eq 0) `
-    "右键菜单加速键无新增重复（文案取自宽表，共 $($keys.Count) 个，历史重复 $($duplicates.Count) 个）"
-$unexpected | ForEach-Object { Write-Host "    新增重复: $($_.Name) x $($_.Count)" }
+Report ($legacyCalls.Count -eq 0) "应用层不再直接调用旧式系统弹窗、菜单和文件选择 API"
+$legacyCalls | Select-Object -First 6 | ForEach-Object { Write-Host "    $($_.Path):$($_.LineNumber)" }
 
 # 10. 版本号一致
 $mainCpp = Read-Source "JarkViewer/src/main.cpp"

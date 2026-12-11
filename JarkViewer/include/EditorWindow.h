@@ -752,11 +752,16 @@ private:
             return;
         }
 
-        if (MessageBoxW(jark::ui::UiHost::instance().dialogOwner(), getUIStringW(UIStringWideId::OverwriteTheOriginalFile), getUIStringW(UIStringWideId::ImageEditor), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
-            return;
-
-        if (saveTo(sourcePath_, extension))
-            GlobalVar::isNeedReloadImageCache = true;
+        const std::wstring target = sourcePath_;
+        jark::ui::DialogService::instance().question(
+            jark::ui::dialogText(UIStringWideId::ImageEditor),
+            jark::ui::dialogText(UIStringWideId::OverwriteTheOriginalFile),
+            { jark::ui::DialogButton::Yes, jark::ui::DialogButton::No },
+            jark::ui::DialogButton::No,
+            [this, target, extension](jark::ui::DialogResult result) {
+                if (result == jark::ui::DialogResult::Yes && saveTo(target, extension))
+                    GlobalVar::isNeedReloadImageCache = true;
+            });
     }
 
     void copyToClipboard() {

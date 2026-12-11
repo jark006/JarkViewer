@@ -22,8 +22,6 @@
 #include <thread>
 #include <vector>
 
-#include <shlobj.h>
-#include <shlwapi.h>
 
 class BatchWindow {
 public:
@@ -492,20 +490,9 @@ private:
     }
 
     void chooseOutputDirectory() {
-        // 用 owning 的局部变量：指针要活到对话框结束，不能指向临时对象
-        const std::wstring browseTitle = getUIStringW(UIStringWideId::ChooseTargetFolder).str();
-
-        BROWSEINFOW browse{};
-        browse.hwndOwner = jark::ui::UiHost::instance().dialogOwner();
-        browse.lpszTitle = browseTitle.c_str();
-        browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-
-        if (LPITEMIDLIST item = SHBrowseForFolderW(&browse)) {
-            wchar_t path[MAX_PATH] = {};
-            if (SHGetPathFromIDListW(item, path))
-                outputDirectory_ = path;
-            CoTaskMemFree(item);
-        }
+        const std::wstring chosen = jarkUtils::SelectFolder(jark::ui::UiHost::instance().dialogOwner());
+        if (!chosen.empty())
+            outputDirectory_ = chosen;
     }
 
     void startBatch() {

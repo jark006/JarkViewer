@@ -378,6 +378,9 @@
     <ClCompile Include="src\DecodeProbe.cpp">
       <Filter>App</Filter>
     </ClCompile>
+    <ClCompile Include="src\DialogService.cpp">
+      <Filter>App</Filter>
+    </ClCompile>
     <ClCompile Include="src\InfoScreen.cpp">
       <Filter>App</Filter>
     </ClCompile>
@@ -522,6 +525,9 @@
       <Filter>App</Filter>
     </ClInclude>
     <ClInclude Include="include\DecodeProbe.h">
+      <Filter>App</Filter>
+    </ClInclude>
+    <ClInclude Include="include\DialogService.h">
       <Filter>App</Filter>
     </ClInclude>
     <ClInclude Include="include\FramePacer.h">
