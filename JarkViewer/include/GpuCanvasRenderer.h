@@ -27,7 +27,7 @@ public:
     bool initialize(ID3D11Device* device, ID3D11DeviceContext* context);
     void setHdrDisplay(const HdrDisplayParams& params);
     bool setImage(const cv::Mat& source, const ViewState& view, uint64_t sourceToken);
-    bool setHdrImage(const HdrImageData& hdr, const ViewState& view, uint64_t sourceToken);
+    bool setHdrImage(const HdrImageData& hdr, const cv::Mat& source, const ViewState& view, uint64_t sourceToken);
     bool setVideoFrame(const GpuVideoFrame& frame, const ViewState& view);
     bool draw(ID3D11RenderTargetView* target, cv::Size canvasSize);
     bool compositeSdrOverlay(ID3D11RenderTargetView* target, ID3D11ShaderResourceView* overlay,

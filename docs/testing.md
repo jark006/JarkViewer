@@ -17,7 +17,8 @@
 | 图像缓存、预读、内存 | `--cache-test`、`test_cache_budget.ps1` |
 | 重命名与浏览顺序 | `--cache-test`、`test_rename_order.py`；改动导航时再跑 `--navigation-test`、`test_navigation.ps1` |
 | 超大不透明位图、JXL 显示层级 | `--resample-test`、`--cache-test`、`--thumbnail-test`、`test_large_image.py`、`test_jxl_decode.py`；对照原图接管、缩放耗时、平移像素和工作集，核验 RGB/灰度/alpha |
-| ICC、HDR、SVG、文件排序 | 分别跑 `--color-test`、`--hdr-test`（可附真实 Ultra HDR 样本）、`--svg-test`、`--sort-test` |
+| ICC、HDR、SVG、文件排序 | 分别跑 `--color-test`、`--hdr-test`（可附真实增益图 JPEG、PQ、线性 HDR 样本）、`--svg-test`、`--sort-test` |
+| HDR 浮层对比度 | `python -I tools/test_hdr_ui_overlay.py --exe x64/Release/JarkViewer.exe`，覆盖边缘按钮、EXIF、鸟瞰图和预览带 |
 | 缩略图服务、Shell 链路 | `--thumbnail-test`、`--shell-thumbnail`、导航 GUI 回归 |
 | MediaPlayer / MediaDecoder / VideoPlayback / AudioOutput | `--video-test`（含纯音频）、`--playback-test`、`--audio-test`、`--hw-test` |
 | 非零时间轴、共同前导空段 | `--timeline-test`、`test_player_timeline.py`（零/正起点、单流、音画先后、跳转和 EOF，Matroska/WebM 用包时间戳核对终点，并在硬件/WARP 下实测 MKV 连播。`--real-media` 只读验证真实文件） |
@@ -104,6 +105,7 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `<文件...> --full` | 解码、EXIF、全部动图帧；支持多路径，通配符先由 shell 展开 |
 | `--annotate --annotate-out <目录>` | 合成底图和标注像素断言，无需图片 |
 | `--color-test` | ICC 恒等跳过、alpha 保留、串并行一致、P3 已知落点 |
+| `--hdr-test [HDR 样本...]` | 增益图解析、PQ 编码值的绝对亮度、SDR 压缩与 alpha、线性 HDR 识别。传入的每张图必须交付同尺寸 HDR 源和 8 位 SDR 位图 |
 | `--resample-test` | 四种旋转、两种通道、平滑块复用、超宽位图边界 |
 | `--cache-test` | 字节预算、LRU、外部持有、至少两条、预取边界；改名迁移及取消/重请求的在途竞态 |
 | `--spectrum-test` | 频段、电平、直流过滤、衰减、按播放位置取帧 |
@@ -124,6 +126,8 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `--hw-test <视频...>` | 硬解优先与强制软解逐帧对照：帧数/PTS/尺寸和像素容差 |
 
 ### 生成与使用语料
+
+HDR 实机测试用开着 Windows HDR 的显示器和 TEMP 程序副本，分别加载 PQ PNG / AVIF / HEIC / JPEG XL / TIFF、Radiance、OpenEXR、Ultra HDR JPEG 以及相邻 SDR 图。标题须进入原图尺寸。开启应用 HDR 开关后，核对日志中的 FP16 scRGB 交换链和 HDR 画布上传。切到 SDR 图、关闭开关或强制 CPU 画布时，核对 SDR 呈现。长边超过纹理限制的样本追加 100% 缩放、平移和旋转，检查上传可视块仍启用 HDR。亮度定量对照采用能读取 FP16 scRGB 的窗口捕获，以已知 100 / 1000 nit 的灰阶为基准。
 
 ```powershell
 $corpus = Join-Path $env:TEMP ('jv-corpus-' + [Guid]::NewGuid().ToString('N'))

@@ -5,16 +5,20 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace jark {
 
 enum class HdrKind {
+    // 与 GPU 画布的 hdrMode 对应。
     None = 0,
-    GainMap,
-    LinearFloat,
+    GainMap = 1,
+    LinearFloat = 2,
+    Pq = 3,
 };
 
 // Adobe HDR Gain Map 1.0 / ISO 21496-1 增益图元数据（log2 域）。
@@ -40,8 +44,9 @@ struct GainMapMetadata {
 struct HdrImageData {
     HdrKind kind = HdrKind::None;
     // GainMap：保留源色域（如 Display P3）的 8 位基础图（已应用 EXIF 方向，未经过显示器 ICC 裁切）。
-    // LinearFloat：CV_32FC3 / CV_32FC4 线性浮点图（BGR/BGRA，1.0 = SDR 白点）。
+    // LinearFloat / Pq：BGR(A) 线性浮点，带 alpha 时预乘。1.0 分别对应 SDR 白点或 80 nit。
     cv::Mat baseImage;
+    std::vector<cv::Mat> displayPyramid;
     // GainMap：已应用 EXIF 方向的增益图（CV_8UC1 或 CV_8UC3 BGR）。
     cv::Mat gainMap;
     GainMapMetadata gainMapMetadata;
@@ -52,12 +57,10 @@ struct HdrImageData {
     bool isValid() const noexcept {
         if (kind == HdrKind::GainMap)
             return !baseImage.empty() && !gainMap.empty();
-        if (kind == HdrKind::LinearFloat)
+        if (kind == HdrKind::LinearFloat || kind == HdrKind::Pq)
             return !baseImage.empty() && baseImage.depth() == CV_32F;
         return false;
     }
-
-    size_t memoryBytes() const noexcept;
 };
 
 // 解析 Adobe hdrgm XMP（支持属性形式与 <rdf:Seq><rdf:li> 三通道形式）。
@@ -78,6 +81,18 @@ std::shared_ptr<HdrImageData> tryExtractJpegUltraHdr(
 
 // 若浮点图包含超过 SDR 白点（> 1.05）的有效高动态范围像素，则保留 LinearFloat HDR 源。
 std::shared_ptr<HdrImageData> tryBuildLinearHdr(const cv::Mat& floatImg);
+
+// NCLX、PNG cICP 和 ICC cICP 共用 H.273 原色与传递函数编号。
+std::optional<std::array<float, 9>> pqColorMatrix(int primaries, int transfer,
+    std::span<const uint8_t> icc = {});
+std::shared_ptr<HdrImageData> tryBuildPqHdr(const cv::Mat& encoded,
+    const std::array<float, 9>& toRec709, unsigned maxCode);
+cv::Mat makeSdrImage(const HdrImageData& hdr);
+cv::Mat encodeLinearSdr(const cv::Mat& linear, const std::array<float, 9>& toRec709);
+const std::vector<uint8_t>& hdrFallbackSrgbProfile();
+
+// FFmpeg 的静态 OpenEXR 解码器直接交付线性像素。
+cv::Mat decodeOpenExr(std::span<const uint8_t> bytes, std::array<float, 9>& toRec709);
 
 // CPU 参考求值：与 GPU 着色器使用同一公式，供 --probe --hdr-test 验证。
 std::array<float, 3> evaluateGainMapScRgb(

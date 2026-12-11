@@ -465,11 +465,11 @@ public:
     cv::Mat loadQOI(wstring_view path, std::span<const uint8_t> buf);
     cv::Mat loadPCX(wstring_view path, std::span<const uint8_t> buf);
     cv::Mat loadBLP(wstring_view path, std::span<const uint8_t> buf);
-    cv::Mat loadHeic(wstring_view path, std::span<const uint8_t> buf);
+    ImageAsset loadHeic(wstring_view path, std::span<const uint8_t> buf);
     cv::Mat loadRaw(wstring_view path, std::span<const uint8_t> buf);
 
     cv::Mat loadImageWinCOM(wstring_view path, std::span<const uint8_t> buf);
-    cv::Mat loadImageOpenCV(wstring_view path, std::span<const uint8_t> buf);
+    cv::Mat loadImageOpenCV(wstring_view path, std::span<const uint8_t> buf, bool keepDepth = false);
 
     ImageAsset loadAvif(wstring_view path, std::span<const uint8_t> buf);
     ImageAsset loadJXL(wstring_view path, std::span<const uint8_t> buf);

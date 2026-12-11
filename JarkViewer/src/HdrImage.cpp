@@ -4,6 +4,10 @@
 #include "lcms2.h"
 #include "tinyxml2.h"
 
+extern "C" {
+#include <libavcodec/avcodec.h>
+}
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -20,6 +24,7 @@ namespace tinyxml2 = cv::tinyxml2;
 constexpr std::string_view kXmpHeader = "http://ns.adobe.com/xap/1.0/";
 constexpr std::string_view kIso21496Header = "urn:iso:std:iso:ts:21496:-1";
 constexpr std::string_view kMpfHeader = "MPF";
+constexpr std::array<float, 9> kIdentity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 
 float srgbToLinearChannel(float c) noexcept {
     c = (std::max)(c, 0.0f);
@@ -303,6 +308,59 @@ std::array<float, 9> mul3x3(const std::array<float, 9>& a, const std::array<floa
     return r;
 }
 
+std::optional<std::array<float, 9>> primariesToRec709(int primaries) {
+    switch (primaries) {
+    case 1: return kIdentity; // BT.709
+    case 9: return std::array{ // BT.2020
+         1.660491f, -0.587641f, -0.072850f,
+        -0.124550f,  1.132900f, -0.008349f,
+        -0.018151f, -0.100579f,  1.118730f,
+    };
+    case 12: return std::array{ // Display P3 (D65)
+         1.224940f, -0.224940f,  0.0f,
+        -0.042057f,  1.042057f,  0.0f,
+        -0.019638f, -0.078636f,  1.098274f,
+    };
+    default: return std::nullopt;
+    }
+}
+
+float pqToScRgb(float code) {
+    // SMPTE ST 2084 is absolute (10000 nit at code 1). scRGB uses 80 nit per unit.
+    constexpr float m1 = 2610.0f / 16384.0f;
+    constexpr float m2 = 2523.0f / 32.0f;
+    constexpr float c1 = 3424.0f / 4096.0f;
+    constexpr float c2 = 2413.0f / 128.0f;
+    constexpr float c3 = 2392.0f / 128.0f;
+    const float power = std::pow(code, 1.0f / m2);
+    return 125.0f * std::pow((std::max)(0.0f, power - c1) / (c2 - c3 * power), 1.0f / m1);
+}
+
+float finiteAlpha(float value) {
+    return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+}
+
+template<typename T>
+cv::Mat linearizePq(const cv::Mat& encoded, const std::vector<float>& lut, unsigned maxCode) {
+    cv::Mat linear(encoded.size(), CV_MAKETYPE(CV_32F, encoded.channels()));
+    const int channels = encoded.channels();
+    cv::parallel_for_(cv::Range(0, encoded.rows), [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end; ++y) {
+            const T* source = encoded.ptr<T>(y);
+            float* dest = linear.ptr<float>(y);
+            for (int x = 0; x < encoded.cols; ++x, source += channels, dest += channels) {
+                const float alpha = channels == 4
+                    ? static_cast<float>((std::min)(unsigned(source[3]), maxCode)) / maxCode : 1.0f;
+                for (int c = 0; c < 3; ++c)
+                    dest[c] = lut[source[c]] * alpha;
+                if (channels == 4)
+                    dest[3] = alpha;
+            }
+        }
+    });
+    return linear;
+}
+
 } // namespace
 
 float GainMapMetadata::computeWeight(float displayHeadroom) const noexcept {
@@ -320,15 +378,6 @@ float GainMapMetadata::computeWeight(float displayHeadroom) const noexcept {
 float GainMapMetadata::maxBoostLinear() const noexcept {
     const float maxLog2 = (std::max)({ gainMapMax[0], gainMapMax[1], gainMapMax[2] });
     return std::exp2((std::max)(0.0f, maxLog2));
-}
-
-size_t HdrImageData::memoryBytes() const noexcept {
-    size_t total = sizeof(HdrImageData) + description.capacity();
-    if (!baseImage.empty())
-        total += baseImage.total() * baseImage.elemSize();
-    if (!gainMap.empty())
-        total += gainMap.total() * gainMap.elemSize();
-    return total;
 }
 
 bool parseAdobeGainMapXmp(std::string_view xmpXml, GainMapMetadata& out) {
@@ -451,7 +500,6 @@ bool parseIso21496GainMap(std::span<const uint8_t> payload, GainMapMetadata& out
 }
 
 std::array<float, 9> computeIccToRec709Matrix(std::span<const uint8_t> iccProfile) {
-    constexpr std::array<float, 9> kIdentity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     if (iccProfile.empty())
         return kIdentity;
 
@@ -620,6 +668,8 @@ std::shared_ptr<HdrImageData> tryBuildLinearHdr(const cv::Mat& floatImg) {
         const float* row = floatImg.ptr<float>(y);
         for (int x = 0; x < floatImg.cols; ++x) {
             const int base = x * channels;
+            if (channels == 4 && finiteAlpha(row[base + 3]) == 0.0f)
+                continue;
             for (int c = 0; c < 3; ++c) {
                 const float v = row[base + c];
                 if (std::isfinite(v) && v > maxVal)
@@ -633,8 +683,178 @@ std::shared_ptr<HdrImageData> tryBuildLinearHdr(const cv::Mat& floatImg) {
     auto hdr = std::make_shared<HdrImageData>();
     hdr->kind = HdrKind::LinearFloat;
     hdr->baseImage = floatImg;
+    if (channels == 4) {
+        hdr->baseImage = floatImg.clone();
+        cv::parallel_for_(cv::Range(0, floatImg.rows), [&](const cv::Range& rows) {
+            for (int y = rows.start; y < rows.end; ++y) {
+                auto* pixels = hdr->baseImage.ptr<cv::Vec4f>(y);
+                for (int x = 0; x < floatImg.cols; ++x) {
+                    auto& p = pixels[x];
+                    p[3] = finiteAlpha(p[3]);
+                    for (int c = 0; c < 3; ++c)
+                        p[c] = std::isfinite(p[c]) ? p[c] * p[3] : 0.0f;
+                }
+            }
+        });
+    }
     hdr->description = std::format("HDR (Linear Float, max {:.2f}x)", maxVal);
     return hdr;
+}
+
+std::optional<std::array<float, 9>> pqColorMatrix(int primaries, int transfer,
+    std::span<const uint8_t> icc) {
+    if (!icc.empty() && icc.size() <= UINT32_MAX) {
+        const std::unique_ptr<void, decltype(&cmsCloseProfile)> profile(
+            cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())), cmsCloseProfile);
+        if (profile) {
+            if (const auto* cicp = static_cast<const cmsVideoSignalType*>(cmsReadTag(profile.get(), cmsSigcicpTag))) {
+                if (cicp->TransferCharacteristics != 2) // 2 is unspecified.
+                    transfer = cicp->TransferCharacteristics;
+                if (cicp->ColourPrimaries != 2)
+                    primaries = cicp->ColourPrimaries;
+            }
+        }
+    }
+    if (transfer != 16)
+        return std::nullopt;
+    if (auto matrix = primariesToRec709(primaries))
+        return matrix;
+    if (!icc.empty())
+        return computeIccToRec709Matrix(icc);
+    return std::nullopt;
+}
+
+std::shared_ptr<HdrImageData> tryBuildPqHdr(const cv::Mat& encoded,
+    const std::array<float, 9>& toRec709, unsigned maxCode) {
+    if (encoded.empty() || (encoded.channels() != 3 && encoded.channels() != 4) ||
+        (encoded.depth() != CV_8U && encoded.depth() != CV_16U))
+        return nullptr;
+    const unsigned maxValue = encoded.depth() == CV_8U ? 255 : 65535;
+    if (maxCode == 0 || maxCode > maxValue)
+        return nullptr;
+    std::vector<float> lut(maxValue + 1);
+    for (unsigned i = 0; i <= maxCode; ++i)
+        lut[i] = pqToScRgb(static_cast<float>(i) / maxCode);
+    std::fill(lut.begin() + maxCode + 1, lut.end(), lut[maxCode]);
+
+    auto hdr = std::make_shared<HdrImageData>();
+    hdr->kind = HdrKind::Pq;
+    hdr->baseToRec709 = toRec709;
+    hdr->description = "HDR (PQ / ST 2084)";
+    hdr->baseImage = encoded.depth() == CV_8U
+        ? linearizePq<uint8_t>(encoded, lut, maxCode)
+        : linearizePq<uint16_t>(encoded, lut, maxCode);
+    return hdr;
+}
+
+static cv::Mat toSrgbImage(const cv::Mat& linear, const std::array<float, 9>& m, float shoulder) {
+    constexpr int lutMax = 16384;
+    static const auto sRgb = [] {
+        std::array<uint8_t, lutMax + 1> lut{};
+        for (int i = 0; i <= lutMax; ++i) {
+            const float linear = static_cast<float>(i) / lutMax;
+            const float encoded = linear <= 0.0031308f
+                ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+            lut[i] = cv::saturate_cast<uint8_t>(encoded * 255.0f);
+        }
+        return lut;
+    }();
+    const int channels = linear.channels();
+    cv::Mat sdr(linear.size(), CV_MAKETYPE(CV_8U, channels));
+    cv::parallel_for_(cv::Range(0, linear.rows), [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end; ++y) {
+            const float* source = linear.ptr<float>(y);
+            uint8_t* dest = sdr.ptr<uint8_t>(y);
+            for (int x = 0; x < linear.cols; ++x, source += channels, dest += channels) {
+                const float alpha = channels == 4 ? finiteAlpha(source[3]) : 1.0f;
+                const auto value = [](float c) { return std::isfinite(c) ? std::clamp(c, -65504.0f, 65504.0f) : 0.0f; };
+                const float r = value(source[2]), g = value(source[1]), b = value(source[0]);
+                const float outR = m[0] * r + m[1] * g + m[2] * b;
+                const float outG = m[3] * r + m[4] * g + m[5] * b;
+                const float outB = m[6] * r + m[7] * g + m[8] * b;
+                float scale = 1.0f;
+                if (shoulder > 0.0f) {
+                    const float luminance = (std::max)(0.0f, 0.2126f * outR + 0.7152f * outG + 0.0722f * outB);
+                    scale = alpha > 1e-6f ? 1.0f / (alpha * shoulder + luminance) : 0.0f;
+                }
+                const auto toSrgb = [&](float c) { return sRgb[cvRound(std::clamp(c * scale, 0.0f, 1.0f) * lutMax)]; };
+                dest[0] = toSrgb(outB);
+                dest[1] = toSrgb(outG);
+                dest[2] = toSrgb(outR);
+                if (channels == 4)
+                    dest[3] = cv::saturate_cast<uint8_t>(255.0f * alpha);
+            }
+        }
+    });
+    return sdr;
+}
+
+cv::Mat makeSdrImage(const HdrImageData& hdr) {
+    // PQ uses the BT.2408 HDR reference white (203 nit). Relative sources use their linear white.
+    const float shoulder = hdr.kind == HdrKind::Pq ? 0.5f * 203.0f / 80.0f : 0.5f;
+    return toSrgbImage(hdr.baseImage, hdr.baseToRec709, shoulder);
+}
+
+cv::Mat encodeLinearSdr(const cv::Mat& linear, const std::array<float, 9>& toRec709) {
+    return toSrgbImage(linear, toRec709, 0.0f);
+}
+
+const std::vector<uint8_t>& hdrFallbackSrgbProfile() {
+    static const auto bytes = [] {
+        const std::unique_ptr<void, decltype(&cmsCloseProfile)> profile(cmsCreate_sRGBProfile(), cmsCloseProfile);
+        cmsUInt32Number size = 0;
+        if (!profile || !cmsSaveProfileToMem(profile.get(), nullptr, &size))
+            return std::vector<uint8_t>{};
+        std::vector<uint8_t> result(size);
+        if (!cmsSaveProfileToMem(profile.get(), result.data(), &size))
+            return std::vector<uint8_t>{};
+        return result;
+    }();
+    return bytes;
+}
+
+cv::Mat decodeOpenExr(std::span<const uint8_t> bytes, std::array<float, 9>& toRec709) {
+    const AVCodec* decoder = avcodec_find_decoder(AV_CODEC_ID_EXR);
+    if (!decoder || bytes.empty() || bytes.size() >= INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE)
+        return {};
+    const auto freeContext = [](AVCodecContext* context) { avcodec_free_context(&context); };
+    const auto freePacket = [](AVPacket* packet) { av_packet_free(&packet); };
+    const auto freeFrame = [](AVFrame* frame) { av_frame_free(&frame); };
+    const std::unique_ptr<AVCodecContext, decltype(freeContext)> context(avcodec_alloc_context3(decoder), freeContext);
+    const std::unique_ptr<AVPacket, decltype(freePacket)> packet(av_packet_alloc(), freePacket);
+    const std::unique_ptr<AVFrame, decltype(freeFrame)> frame(av_frame_alloc(), freeFrame);
+    if (!context || !packet || !frame)
+        return {};
+    context->max_pixels = 512LL << 20;
+    if (avcodec_open2(context.get(), decoder, nullptr) < 0 ||
+        av_new_packet(packet.get(), static_cast<int>(bytes.size())) < 0)
+        return {};
+    std::memcpy(packet->data, bytes.data(), bytes.size());
+    if (avcodec_send_packet(context.get(), packet.get()) < 0 ||
+        avcodec_receive_frame(context.get(), frame.get()) < 0)
+        return {};
+
+    const bool gray = frame->format == AV_PIX_FMT_GRAYF32;
+    const bool alpha = frame->format == AV_PIX_FMT_GBRAPF32;
+    if (!gray && !alpha && frame->format != AV_PIX_FMT_GBRPF32)
+        return {};
+    const int planeCount = gray ? 1 : alpha ? 4 : 3;
+    if (frame->width <= 0 || frame->height <= 0)
+        return {};
+    for (int i = 0; i < planeCount; ++i) {
+        if (!frame->data[i] || frame->linesize[i] < int64_t(frame->width) * int(sizeof(float)))
+            return {};
+    }
+    const auto plane = [&](int index) {
+        return cv::Mat(frame->height, frame->width, CV_32FC1, frame->data[index], frame->linesize[index]);
+    };
+    const std::array<cv::Mat, 4> planes = gray
+        ? std::array{ plane(0), plane(0), plane(0), cv::Mat{} }
+        : std::array{ plane(1), plane(0), plane(2), alpha ? plane(3) : cv::Mat{} };
+    cv::Mat image;
+    cv::merge(planes.data(), static_cast<size_t>(alpha ? 4 : 3), image);
+    toRec709 = primariesToRec709(frame->color_primaries).value_or(kIdentity);
+    return image;
 }
 
 std::array<float, 3> evaluateGainMapScRgb(

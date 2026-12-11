@@ -92,6 +92,7 @@ def main():
 
     run_app(exe)
     check("fresh defaults stored as XML in JarkViewer.db", switches(values()) == ("true", "true", "true"))
+    check("HDR display enabled by default", values()["enableHdrDisplay"] == "true")
 
     for flags in ((0, 1, 0), (1, 0, 1)):
         legacy_bytes = legacy_fixture(flags)
@@ -99,6 +100,7 @@ def main():
         run_app(exe, "--lang", "2")
         loaded = values()
         check(f"2.0 switch choices {flags}", switches(loaded) == tuple("false" if flag else "true" for flag in flags))
+        check("2.0 migration applies the HDR default", loaded["enableHdrDisplay"] == "true")
         check("2.0 file replaced in place by XML",
               config.read_bytes().startswith(b"<?xml") and not (root / "JarkViewer.xml").exists())
         check("2.0 paths round-trip Unicode and ampersands", loaded["copyTargetDir"] == COPY_DIR and
@@ -118,11 +120,16 @@ def main():
     run_app(exe)
     loaded = values()
     check("XML uses positive flags and defaults missing fields", switches(loaded) == ("false", "true", "true"))
+    check("XML without HDR preference uses the enabled default", loaded["enableHdrDisplay"] == "true")
     check("invalid values fall back", loaded["printerBrightness"] == "100" and
           loaded["printerContrast"] == "100" and loaded["reverseWasdPan"] == "0")
     check("unknown fields, empty selections and long paths round-trip",
           loaded["futurePreference"] == "kept" and loaded["extCheckedListStr"] == "" and
           loaded["copyTargetDir"] == long_path)
+
+    write_settings(config, enableHdrDisplay=False)
+    run_app(exe)
+    check("explicit HDR opt-out persists", values()["enableHdrDisplay"] == "false")
 
     write_settings(config, UI_LANG="10")
     run_app(exe)

@@ -105,9 +105,15 @@
 
 ## HDR 显示
 
-`HdrImage`（`HdrImage.h/.cpp`）解析并保留两类 HDR 源：`GainMap`（Ultra HDR JPEG 的 MPF / GContainer 增益图，优先解析 ISO 21496-1 二进制 APP2，回退 Adobe `hdrgm` XMP）与 `LinearFloat`（`.hdr` / `.exr` 等包含超过 SDR 白点像素的 `CV_32F` 线性图）。`ColorManager` 在做显示器 SDR ICC 变换前会分离 `primaryFrame` 副本，确保 `hdrImage->baseImage` 保留原始广色域（如 Display P3）并通过 lcms2 原色标签与 Bradford D50→D65 矩阵转入线性 Rec.709。
+`HdrImage` 保留三类图像数据：
 
-`D3D11App` 通过 `IDXGIOutput6::GetDesc1` 与 `DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL` 检测当前显示器 HDR 状态、峰值亮度与 SDR 白点亮度。仅在设置项 `enableHdrDisplay`（默认关闭）开启、当前显示器启用 Windows HDR 且当前图为有效 HDR 图像时，主交换链先 `ResizeBuffers` 切至 `DXGI_FORMAT_R16G16B16A16_FLOAT` 再设置 `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709`（scRGB 线性），由 `GpuCanvasRenderer` 在像素着色器中按显示器 HDR 裕量实时合成；ImGui 浮层先绘制到离屏 `B8G8R8A8_UNORM` 纹理再按 SDR 白点亮度线性叠加。切回 SDR 图像、关闭开关、CPU 画布或拖到 SDR 显示器时自动恢复 `B8G8R8A8_UNORM`。回归命令为 `--probe --hdr-test [样本文件...]`。
+- Ultra HDR JPEG 保留 MPF / GContainer 增益图和原色域基础图。元数据优先读 ISO 21496-1 二进制 APP2，回退 Adobe `hdrgm` XMP。着色器根据显示器白点以上的亮度余量兑现增益，再经 ICC 原色矩阵转入线性 Rec.709。显示器 ICC 在独立的 SDR 位图上应用。
+- 静态 PNG、AVIF、HEIC、JPEG XL、TIFF 在降位深前解析 PQ 标记，来源包括 PNG cICP、容器色彩属性、JPEG XL 像素输出的色彩描述和 ICC `cicp` 标签。解码器输出保留原始精度，再按 ST 2084 转成线性值，scRGB 的 1.0 对应 80 nit。PQ 绝对亮度独立于 Windows 的 SDR 白点。PNG / AVIF / JPEG XL 动画沿用普通帧链路。
+- Radiance 使用 OpenCV 的原深度结果，OpenEXR 使用静态 FFmpeg 解码器的浮点平面。相对线性源中超过 SDR 白点的像素保留到 GPU，线性 1.0 按系统 SDR 白点缩放。带透明度的线性 HDR 像素预乘 alpha，线性分层和 GPU mip 采样均使用预乘值。
+
+PQ 和相对线性 HDR 的 SDR 位图按亮度压缩高光并编码为 sRGB。PQ 使用 BT.2408 的 203 nit 参考白，SDR 位图带独立 sRGB 标签，供关闭 HDR 时的显示、编辑、打印和批量输出使用。长边超过 8192 的线性 HDR 图在后台生成面积平均层级并计入缓存预算，GPU 只上传所需层级的可见块，100% 及以上裁取原图像素。原图的尺寸、方向和视图几何保持一致。
+
+`D3D11App` 通过 `IDXGIOutput6::GetDesc1` 与 `DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL` 检测当前显示器 HDR 状态、峰值亮度与 SDR 白点亮度。仅在设置项 `enableHdrDisplay`（默认启用）开启、当前显示器启用 Windows HDR 且当前图为有效 HDR 图像时，主交换链先 `ResizeBuffers` 切至 `DXGI_FORMAT_R16G16B16A16_FLOAT` 再设置 `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709`（scRGB 线性）。`GpuCanvasRenderer` 按图像类型合成 scRGB。ImGui 浮层先绘制到离屏 `B8G8R8A8_UNORM` 纹理，再按 SDR 白点亮度线性叠加。HDR 下查看器控件使用不透明底色，避免明亮图像穿透边缘按钮、鸟瞰、预览带和信息面板。切回 SDR 图像、关闭开关、CPU 画布或拖到 SDR 显示器时自动恢复 `B8G8R8A8_UNORM`。回归命令为 `--probe --hdr-test [样本文件...]`。
 
 ## 实况照片
 

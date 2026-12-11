@@ -3872,21 +3872,51 @@ namespace {
             check(hdr && hdr->kind == jark::HdrKind::LinearFloat && hdr->isValid(), "linear_float_hdr_detected");
             cv::Mat sdrFloat(8, 8, CV_32FC3, cv::Scalar(0.2f, 0.5f, 1.0f));
             check(!jark::tryBuildLinearHdr(sdrFloat), "linear_float_sdr_ignored");
+            constexpr std::array<float, 9> identity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+            const auto sdr = jark::encodeLinearSdr(sdrFloat, identity);
+            check(sdr.at<cv::Vec3b>(0, 0) == cv::Vec3b(124, 188, 255), "linear_sdr_uses_srgb_transfer");
         }
 
-        // 4) 可选真实 Ultra HDR 样本验证
+        // ST 2084 的 100 / 1000 nit 编码值，与 Windows scRGB 的 80 nit 单位对照。
+        {
+            const auto matrix = jark::pqColorMatrix(9, 16);
+            check(matrix && std::abs((*matrix)[0] - 1.66049f) < 1e-4f &&
+                !jark::pqColorMatrix(9, 13), "pq_cicp_rec2020_vs_sdr");
+            if (matrix) {
+                cv::Mat encoded(1, 3, CV_16UC4);
+                encoded.at<cv::Vec4w>(0, 0) = { 33297, 33297, 33297, 65535 };
+                encoded.at<cv::Vec4w>(0, 1) = { 49271, 49271, 49271, 65535 };
+                encoded.at<cv::Vec4w>(0, 2) = { 49271, 49271, 49271, 32768 };
+                auto hdr = jark::tryBuildPqHdr(encoded, *matrix, 65535);
+                check(hdr && hdr->isValid() && hdr->kind == jark::HdrKind::Pq &&
+                    std::abs(hdr->baseImage.at<cv::Vec4f>(0, 0)[0] - 1.25f) < 0.005f &&
+                    std::abs(hdr->baseImage.at<cv::Vec4f>(0, 1)[0] - 12.5f) < 0.015f,
+                    "pq_absolute_sc_rgb_100_and_1000_nits");
+                if (hdr) {
+                    const auto sdr = jark::makeSdrImage(*hdr);
+                    const auto full = sdr.at<cv::Vec4b>(0, 1);
+                    const auto half = sdr.at<cv::Vec4b>(0, 2);
+                    check(std::abs(hdr->baseImage.at<cv::Vec4f>(0, 2)[0] - 6.25f) < 0.01f &&
+                        full[0] > sdr.at<cv::Vec4b>(0, 0)[0] && full[0] < 255 &&
+                        half[0] == full[0] && half[3] == 128,
+                        "pq_sdr_tone_mapping_and_alpha");
+                }
+            }
+        }
+
+        // 可选文件必须解码出 HDR 源，同时交付同方向、同尺寸的 SDR 位图。
         if (!targets.empty()) {
             ImageDatabase db(false);
             for (const auto& target : targets) {
                 auto asset = db.loader(target);
                 const bool ok = asset.hdrImage && asset.hdrImage->isValid() &&
-                    asset.hdrImage->kind == jark::HdrKind::GainMap &&
-                    !asset.primaryFrame.empty();
+                    !asset.primaryFrame.empty() && asset.primaryFrame.depth() == CV_8U &&
+                    asset.hdrImage->baseImage.size() == asset.primaryFrame.size();
                 if (ok) {
-                    out << std::format("[FILE] {} primary={}x{} hdr={} gainMap={}x{} mat00={:.5f}\n",
+                    out << std::format("[FILE] {} primary={}x{} hdr={} gainMap={}x{} levels={} mat00={:.5f}\n",
                         utf8(target), asset.primaryFrame.cols, asset.primaryFrame.rows,
                         asset.hdrImage->description, asset.hdrImage->gainMap.cols, asset.hdrImage->gainMap.rows,
-                        asset.hdrImage->baseToRec709[0]);
+                        asset.hdrImage->displayPyramid.size(), asset.hdrImage->baseToRec709[0]);
                 }
                 else {
                     out << std::format("[FILE] {} NO_HDR primary={}x{}\n",

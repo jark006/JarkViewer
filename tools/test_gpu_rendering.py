@@ -178,17 +178,19 @@ def key(hwnd, vk):
 
 
 def settings(path, smooth=True, hardware=True, one_to_one=False, switch_animation=0, rotate_animation=False,
-             ui_mode=2):
-    write_settings(path, isOneToOnePreferred=one_to_one, showNavigator=False,
+             ui_mode=2, hdr_display=False, navigator=False):
+    write_settings(path, isOneToOnePreferred=one_to_one, showNavigator=navigator,
                    isAllowRotateAnimation=rotate_animation, isAllowZoomAnimation=False,
                    enableColorManagement=False, switchImageAnimationMode=switch_animation,
                    UI_Mode=ui_mode, UI_LANG=2, enableZoomSmoothing=smooth,
-                   allowVideoHardwareDecode=hardware, extCheckedListStr="png,bmp,gif,svg")
+                   allowVideoHardwareDecode=hardware, enableHdrDisplay=hdr_display,
+                   extCheckedListStr="png,bmp,gif,svg")
 
 
 class Session:
     def __init__(self, exe, media, root, name, smooth=True, hardware=True, one_to_one=False,
-                 no_ui=True, switch_animation=0, rotate_animation=False, env_overrides=None, ui_mode=2, language=None):
+                 no_ui=True, switch_animation=0, rotate_animation=False, env_overrides=None, ui_mode=2, language=None,
+                 hdr_display=False, navigator=False):
         # Helpers may be imported by a separate regression runner; keep Win32/GDI
         # coordinates physical even when that runner did not call main().
         user.SetThreadDpiAwarenessContext.argtypes = [C.c_void_p]
@@ -202,7 +204,7 @@ class Session:
         self.exe = self.directory / "JarkViewer.exe"
         shutil.copy2(exe, self.exe)
         settings(self.directory / SETTINGS_NAME, smooth, hardware, one_to_one, switch_animation, rotate_animation,
-                 ui_mode)
+                 ui_mode, hdr_display, navigator)
         env = dict(os.environ, TEMP=str(self.directory), TMP=str(self.directory), JARKVIEWER_LOG="1")
         env.pop("JARKVIEWER_NO_UI", None)
         if no_ui:

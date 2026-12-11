@@ -6,6 +6,7 @@
 
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
+#include <DirectXPackedVector.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
@@ -31,7 +32,7 @@ cbuffer Canvas : register(b0) {
     float4 options; // mip level, border, inverse rotation cos/sin
 };
 cbuffer HdrParams : register(b1) {
-    float4 gainMapMin;     // xyz = gainMapMin (log2), w = hdrMode (0=SDR, 1=GainMap, 2=LinearFloat)
+    float4 gainMapMin;     // xyz = gainMapMin (log2), w = hdrMode (0=SDR, 1=GainMap, 2=LinearFloat, 3=PQ)
     float4 gainMapMax;     // xyz = gainMapMax (log2), w = weight (W)
     float4 gainMapGamma;   // xyz = 1/gamma, w = sdrWhiteScale (sdrWhiteNits / 80)
     float4 offsetSdr;      // xyz = offsetSdr, w = outputScRgb (0/1)
@@ -81,7 +82,8 @@ float4 filtered(float2 uv) {
         value = saturate(value);
         value.rgb = min(value.rgb, value.a);
     } else {
-        value.rgb = max(value.rgb, 0.0);
+        if (gainMapMin.w > 2.5)
+            value.rgb = max(value.rgb, 0.0);
         value.a = saturate(value.a);
     }
     return value;
@@ -121,8 +123,11 @@ float4 ps(float4 position : SV_Position) : SV_Target {
         return float4(color.rgb + grid.rgb * (1 - color.a), 1);
     float3 gridLin = srgbToLinear(grid.rgb) * gainMapGamma.w;
     if (gainMapMin.w > 1.5) {
-        float3 linRgb = max(color.rgb, 0.0);
-        return float4(linRgb * gainMapGamma.w + gridLin * (1 - color.a), 1);
+        float3 linRgb = float3(dot(colorMatrix0.xyz, color.rgb), dot(colorMatrix1.xyz, color.rgb),
+            dot(colorMatrix2.xyz, color.rgb));
+        // PQ 已按绝对亮度产生 scRGB，只有相对线性源需要乘 SDR 白点。
+        float scale = gainMapMin.w > 2.5 ? 1.0 : gainMapGamma.w;
+        return float4(linRgb * scale + gridLin * (1 - color.a), 1);
     }
     if (gainMapMin.w > 0.5) {
         float3 baseSrgb = color.a > 0.0001 ? saturate(color.rgb / color.a) : float3(0, 0, 0);
@@ -218,19 +223,8 @@ struct OverlayConstants {
 };
 
 uint16_t floatToHalf(float value) noexcept {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    const uint32_t sign = (bits >> 16) & 0x8000u;
-    int32_t exp = static_cast<int32_t>((bits >> 23) & 0xFFu) - 127 + 15;
-    uint32_t mant = bits & 0x007FFFFFu;
-    if (exp <= 0) {
-        if (exp < -10) return static_cast<uint16_t>(sign);
-        mant = (mant | 0x00800000u) >> (1 - exp);
-        return static_cast<uint16_t>(sign | ((mant + 0x00001000u) >> 13));
-    }
-    if (exp >= 31)
-        return static_cast<uint16_t>(sign | 0x7BFFu); // clamp finite max
-    return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10) | ((mant + 0x00001000u) >> 13));
+    return DirectX::PackedVector::XMConvertFloatToHalf(
+        std::isfinite(value) ? std::clamp(value, -65504.0f, 65504.0f) : 0.0f);
 }
 
 std::array<float, 4> colorVector(uint32_t color) {
@@ -264,7 +258,7 @@ struct GpuCanvasRenderer::Impl {
     DXGI_FORMAT gainMapFormat = DXGI_FORMAT_UNKNOWN;
     int gainMapWidth = 0, gainMapHeight = 0;
     HdrDisplayParams hdrDisplay;
-    int hdrMode = 0; // 0=SDR, 1=GainMap, 2=LinearFloat
+    int hdrMode = 0; // 对应 HdrKind
     GainMapMetadata hdrMeta;
     std::array<float, 9> baseToRec709{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     bool gainMapSingleChannel = true;
@@ -503,14 +497,15 @@ bool GpuCanvasRenderer::setImage(const cv::Mat& source, const ViewState& view, u
     return true;
 }
 
-bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const ViewState& view, uint64_t sourceToken) {
+bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& source,
+    const ViewState& view, uint64_t sourceToken) {
     auto& state = *impl_;
     if (!state.pixelShader || !hdr.isValid())
         return false;
-    const int targetMode = hdr.kind == HdrKind::GainMap ? 1 : 2;
+    const int targetMode = static_cast<int>(hdr.kind);
     if (!state.video && state.hdrMode == targetMode && state.imageView &&
-        hdr.baseImage.data == state.retainedSource.data && hdr.baseImage.size() == state.retainedSource.size() &&
-        hdr.baseImage.type() == state.retainedSource.type() && sourceToken == state.sourceToken &&
+        source.data == state.retainedSource.data && source.size() == state.retainedSource.size() &&
+        source.type() == state.retainedSource.type() && sourceToken == state.sourceToken &&
         (targetMode != 1 || hdr.gainMap.data == state.retainedGainMap.data)) {
         state.dirty = state.dirty || !(state.view == view);
         state.view = view;
@@ -557,42 +552,39 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const ViewState& vi
             state.gainMapSingleChannel = false;
         }
         state.hdrMeta = hdr.gainMapMetadata;
-        state.baseToRec709 = hdr.baseToRec709;
         state.retainedGainMap = gm;
         JARK_LOG("GPU HDR 画布：上传 Ultra HDR 基础图 {}x{} + 增益图 {}x{} ({}ch)",
             base.cols, base.rows, gm.cols, gm.rows, gm.channels());
     }
     else {
-        const cv::Mat& src = hdr.baseImage;
+        const cv::Mat& src = source;
         if (src.depth() != CV_32F || (src.channels() != 3 && src.channels() != 4))
             return false;
         if (!state.allocateImage(src.cols, src.rows, DXGI_FORMAT_R16G16B16A16_FLOAT))
             return false;
         std::vector<uint16_t> halfRgba(static_cast<size_t>(src.cols) * src.rows * 4);
         const int channels = src.channels();
-        for (int y = 0; y < src.rows; ++y) {
-            const float* row = src.ptr<float>(y);
-            uint16_t* dst = halfRgba.data() + static_cast<size_t>(y) * src.cols * 4;
-            for (int x = 0; x < src.cols; ++x) {
-                const float b = row[x * channels + 0];
-                const float g = row[x * channels + 1];
-                const float r = row[x * channels + 2];
-                const float a = channels == 4 ? std::clamp(row[x * channels + 3], 0.0f, 1.0f) : 1.0f;
-                dst[x * 4 + 0] = floatToHalf(std::isfinite(r) ? (std::max)(0.0f, r) * a : 0.0f);
-                dst[x * 4 + 1] = floatToHalf(std::isfinite(g) ? (std::max)(0.0f, g) * a : 0.0f);
-                dst[x * 4 + 2] = floatToHalf(std::isfinite(b) ? (std::max)(0.0f, b) * a : 0.0f);
-                dst[x * 4 + 3] = floatToHalf(a);
+        cv::parallel_for_(cv::Range(0, src.rows), [&](const cv::Range& rows) {
+            for (int y = rows.start; y < rows.end; ++y) {
+                const float* row = src.ptr<float>(y);
+                uint16_t* dst = halfRgba.data() + static_cast<size_t>(y) * src.cols * 4;
+                for (int x = 0; x < src.cols; ++x, row += channels, dst += 4) {
+                    dst[0] = floatToHalf(row[2]);
+                    dst[1] = floatToHalf(row[1]);
+                    dst[2] = floatToHalf(row[0]);
+                    dst[3] = floatToHalf(channels == 4 ? row[3] : 1.0f);
+                }
             }
-        }
+        });
         state.context->UpdateSubresource(state.texture.Get(), 0, nullptr, halfRgba.data(),
             static_cast<UINT>(src.cols * 4 * sizeof(uint16_t)), 0);
-        state.context->GenerateMips(state.imageView.Get());
         state.retainedGainMap.release();
-        JARK_LOG("GPU HDR 画布：上传线性浮点 HDR {}x{}", src.cols, src.rows);
+        JARK_LOG("GPU HDR 画布：上传 {} {}x{}", hdr.description, src.cols, src.rows);
     }
 
-    state.mipReady = true;
-    state.retainedSource = hdr.baseImage;
+    state.baseToRec709 = hdr.baseToRec709;
+    state.mipReady = hdr.kind == HdrKind::GainMap;
+    state.retainedSource = source;
     state.sourceToken = sourceToken;
     state.retainedVideo = {};
     state.view = view;

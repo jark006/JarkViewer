@@ -24,7 +24,7 @@ public:
     void setDirectory(const std::vector<std::wstring>& files, int current);
     void sync(const ViewState& view, cv::Size clientSize, float scale, bool enabled,
         bool blocked, uint64_t imageVersion, int current);
-    void draw(const cv::Mat& source, ImVec2 screenOrigin);
+    void draw(const cv::Mat& source, ImVec2 screenOrigin, bool opaqueBackdrop = false);
     Event mouseMove(cv::Point point, bool canvasDragging);
     Event mouseDown(cv::Point point, unsigned button);
     Event mouseUp(unsigned button);

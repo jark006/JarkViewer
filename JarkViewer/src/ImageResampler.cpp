@@ -84,11 +84,12 @@ bool shouldResample(const ViewState& view) {
     return view.zoom != view.zoomBase; // 1:1 时最近邻采到的就是原像素，没有重采样的余地
 }
 
-std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source) {
+std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source, int maxEdge) {
     std::vector<cv::Mat> pyramid;
-    if (source.empty() || source.depth() != CV_8U ||
-        (source.channels() != 1 && source.channels() != 3) ||
-        (source.cols <= 16384 && source.rows <= 16384))
+    // 浮点 HDR 的 alpha 已预乘，可以直接按面积平均采样。
+    const int type = source.type();
+    if (source.empty() || (type != CV_8UC1 && type != CV_8UC3 && type != CV_32FC3 && type != CV_32FC4) ||
+        (source.cols <= maxEdge && source.rows <= maxEdge))
         return pyramid;
     try {
         cv::Mat current = source;

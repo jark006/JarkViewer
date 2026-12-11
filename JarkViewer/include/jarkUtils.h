@@ -144,7 +144,7 @@ struct SettingParameter {
     bool isAllowRotateAnimation = true;
     bool isAllowZoomAnimation = true;
     bool enableColorManagement = true;
-    bool enableHdrDisplay = false;
+    bool enableHdrDisplay = true;           // 新安装默认启用；设置文件里的显式关闭选项仍保留
     bool isNoteBeforeDelete = true;
     uint32_t switchImageAnimationMode = 0;  // 0: 无动画，1: 上下，2: 左右
 

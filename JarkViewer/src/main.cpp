@@ -1548,7 +1548,8 @@ public:
         jark::drawImageToCanvas(samplingSource, canvas, view);
     }
 
-    bool presentLargeImage(const cv::Mat& source, const jark::ViewState& view, cv::Size canvasSize) {
+    bool presentLargeImage(const cv::Mat& source, const jark::ViewState& view, cv::Size canvasSize,
+        const jark::HdrImageData* hdr = nullptr) {
         const auto geometry = jark::imageGeometry(view, canvasSize, source.size());
         if (geometry.scale <= 0.0 || geometry.visible.empty())
             return false;
@@ -1593,7 +1594,9 @@ public:
             blockView.sourceWidth = static_cast<double>(right - left) / rotatedWidth;
             blockView.sourceHeight = static_cast<double>(bottom - top) / rotatedHeight;
         }
-        if (!PresentImage(blockImage, blockView, curPar.sourceToken))
+        const bool presented = hdr ? PresentHdrImage(*hdr, blockImage, blockView, curPar.sourceToken)
+            : PresentImage(blockImage, blockView, curPar.sourceToken);
+        if (!presented)
             return false;
         gpuFallbackNative_ = true;
         gpuFallbackSource_ = source;
@@ -1638,11 +1641,18 @@ public:
             view.sourceHeight = detail->detailHeight;
         }
         const cv::Size canvasSize(winWidth, winHeight);
-        const bool wantHdr = GlobalVar::settingParameter.enableHdrDisplay &&
-            curPar.imageAssetPtr && curPar.imageAssetPtr->hdrImage &&
-            curPar.imageAssetPtr->hdrImage->isValid() && !view.sourcePreRotated && isHdrDisplayAvailable();
+        const auto* hdr = curPar.imageAssetPtr && source.data == curPar.imageAssetPtr->primaryFrame.data
+            ? curPar.imageAssetPtr->hdrImage.get() : nullptr;
+        const bool wantHdr = GlobalVar::settingParameter.enableHdrDisplay && hdr &&
+            hdr->isValid() && !view.sourcePreRotated && isHdrDisplayAvailable();
         if (ensureSwapChainHdrMode(wantHdr) && wantHdr) {
-            if (PresentHdrImage(*curPar.imageAssetPtr->hdrImage, view, curPar.sourceToken)) {
+            if (!hdr->displayPyramid.empty()) {
+                const double scale = static_cast<double>(view.zoom) / view.zoomBase;
+                const auto& displaySource = jark::selectDisplaySource(hdr->baseImage, hdr->displayPyramid, scale);
+                if (presentLargeImage(displaySource, view, canvasSize, hdr))
+                    return true;
+            }
+            if (PresentHdrImage(*hdr, hdr->baseImage, view, curPar.sourceToken)) {
                 gpuFallbackSource_.release();
                 gpuFallbackImage_.release();
                 gpuFallbackNative_ = false;
@@ -2473,7 +2483,7 @@ public:
         const ImVec2 top = uiPos((winWidth - size.x) * 0.5f - padding, static_cast<float>(dp(14)));
         auto* draw = ImGui::GetForegroundDrawList();
         draw->AddRectFilled(top, { top.x + size.x + padding * 2, top.y + size.y + padding * 2 },
-            IM_COL32(30, 30, 30, 235), static_cast<float>(dp(5)));
+            IM_COL32(30, 30, 30, m_hdrSwapChainActive ? 255 : 235), static_cast<float>(dp(5)));
         draw->AddText({ top.x + padding, top.y + padding }, IM_COL32_WHITE, backgroundStatus_.c_str());
     }
 
@@ -2760,6 +2770,14 @@ public:
             return;
 
         const float scale = uiScale();
+        if (m_hdrSwapChainActive) {
+            const ImVec2 min = uiPos(x, y);
+            const ImVec2 max = uiPos(x + slice.w * scale, y + slice.h * scale);
+            const float radius = 7.0f * scale;
+            ImDrawList* draw = ImGui::GetForegroundDrawList();
+            draw->AddRectFilled(min, max, IM_COL32(22, 24, 29, 255), radius);
+            draw->AddRect(min, max, IM_COL32(224, 228, 236, 255), radius, 0, scale);
+        }
         ImGui::GetForegroundDrawList()->AddImage(texture, uiPos(x, y),
             uiPos(x + slice.w * scale, y + slice.h * scale),
             OverlayIcons::uv0(slice), OverlayIcons::uv1(slice));
@@ -2834,7 +2852,7 @@ public:
 
         ImDrawList* drawList = ImGui::GetForegroundDrawList();
         drawList->AddRectFilled(uiPos(x, y), uiPos(x + textSize.x + padX * 2.0f, y + textSize.y + padY * 2.0f),
-            imColor(GlobalVar::currentTheme.BG_DEEP, 0.82f), 6.0f * scale);
+            imColor(GlobalVar::currentTheme.BG_DEEP, m_hdrSwapChainActive ? 1.0f : 0.82f), 6.0f * scale);
         drawList->AddText(uiPos(x + padX, y + padY), imColor(GlobalVar::currentTheme.FG), label.c_str());
     }
 
@@ -2872,7 +2890,7 @@ public:
         ImDrawList* drawList = ImGui::GetForegroundDrawList();
         const ImU32 background = liveBadgeHovered_
             ? ImGui::GetColorU32(ImGuiCol_ButtonHovered)
-            : imColor(GlobalVar::currentTheme.BG_DEEP, 0.72f);
+            : imColor(GlobalVar::currentTheme.BG_DEEP, m_hdrSwapChainActive ? 1.0f : 0.72f);
         drawList->AddRectFilled(uiPos(x, y), uiPos(x + badgeW, y + badgeH), background, 6.0f * scale);
         drawList->AddText(uiPos(x + padX, y + padY), imColor(GlobalVar::currentTheme.FG), label.c_str());
     }
@@ -2971,7 +2989,11 @@ public:
         exifPanelRect_ = { padding, padding, panelWidth, panelHeight };
 
         drawList->AddRectFilled(uiPos(padding, padding), uiPos(padding + panelWidth, padding + panelHeight),
-            imColor(GlobalVar::currentTheme.BG_DEEP, 0.82f), 8.0f * scale);
+            imColor(GlobalVar::currentTheme.BG_DEEP, m_hdrSwapChainActive ? 1.0f : 0.82f), 8.0f * scale);
+        if (m_hdrSwapChainActive) {
+            drawList->AddRect(uiPos(padding, padding), uiPos(padding + panelWidth, padding + panelHeight),
+                imColor(GlobalVar::currentTheme.FG_DEEP, 0.35f), 8.0f * scale);
+        }
 
         const float contentLeft = padding + dp(10);
         const float contentRight = padding + panelWidth - dp(10);
@@ -3097,7 +3119,7 @@ public:
         drawBackgroundStatus();
         drawLiveBadge();
         drawLoadingBadge();
-        navigation.draw(currentSourceImage(), uiPos(0.0f, 0.0f));
+        navigation.draw(currentSourceImage(), uiPos(0.0f, 0.0f), m_hdrSwapChainActive);
         SettingWindow::instance().draw();
         BatchWindow::instance().draw();
         PrintWindow::instance().draw();

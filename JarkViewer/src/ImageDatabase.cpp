@@ -151,38 +151,30 @@ using HeifContextPtr = std::unique_ptr<heif_context, HeifContextDeleter>;
 using HeifImageHandlePtr = std::unique_ptr<heif_image_handle, HeifImageHandleDeleter>;
 using HeifImagePtr = std::unique_ptr<heif_image, HeifImageDeleter>;
 
-static std::vector<uint8_t> readHeifIccProfile(std::span<const uint8_t> buf) {
-    if (buf.size() < 12)
-        return {};
-
-    auto filetype_check = heif_check_filetype(buf.data(), 12);
-    if (filetype_check == heif_filetype_no || filetype_check == heif_filetype_yes_unsupported)
-        return {};
-
-    HeifContextPtr ctx(heif_context_alloc());
-    if (!ctx)
-        return {};
-
-    auto err = heif_context_read_from_memory_without_copy(ctx.get(), buf.data(), buf.size(), nullptr);
-    if (err.code)
-        return {};
-
-    heif_image_handle* rawHandle = nullptr;
-    err = heif_context_get_primary_image_handle(ctx.get(), &rawHandle);
-    if (err.code)
-        return {};
-
-    HeifImageHandlePtr handle(rawHandle);
-    const size_t profileSize = heif_image_handle_get_raw_color_profile_size(handle.get());
+static std::vector<uint8_t> readHeifIccProfile(const heif_image_handle* handle) {
+    const size_t profileSize = heif_image_handle_get_raw_color_profile_size(handle);
     if (profileSize == 0)
         return {};
 
     std::vector<uint8_t> profile(profileSize);
-    err = heif_image_handle_get_raw_color_profile(handle.get(), profile.data());
+    const auto err = heif_image_handle_get_raw_color_profile(handle, profile.data());
     if (err.code)
         return {};
 
     return profile;
+}
+
+static void setHdrImage(ImageAsset& asset, std::shared_ptr<jark::HdrImageData> hdr) {
+    if (!hdr)
+        return;
+    asset.primaryFrame = jark::makeSdrImage(*hdr);
+    asset.iccProfile = jark::hdrFallbackSrgbProfile();
+    asset.hdrImage = std::move(hdr);
+}
+
+static void setPqImage(ImageAsset& asset, const std::array<float, 9>& toRec709) {
+    const unsigned maxCode = asset.primaryFrame.depth() == CV_16U ? 65535 : 255;
+    setHdrImage(asset, jark::tryBuildPqHdr(asset.primaryFrame, toRec709, maxCode));
 }
 
 
@@ -231,9 +223,7 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
     auto runner = JxlResizableParallelRunnerMake(nullptr);
 
     auto decoder = JxlDecoderMake(nullptr);
-    int events = JXL_DEC_BASIC_INFO | JXL_DEC_FRAME | JXL_DEC_FULL_IMAGE;
-    if (GlobalVar::settingParameter.enableColorManagement)
-        events |= JXL_DEC_COLOR_ENCODING;
+    const int events = JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING | JXL_DEC_FRAME | JXL_DEC_FULL_IMAGE;
 
     JxlDecoderStatus status = JxlDecoderSubscribeEvents(decoder.get(), events);
     if (JXL_DEC_SUCCESS != status) {
@@ -260,6 +250,7 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
     cv::Mat image;
     int duration_ms = 0;
     bool got_basic_info = false;
+    std::optional<std::array<float, 9>> pqMatrix;
 
     while(true) {
         status = JxlDecoderProcessInput(decoder.get());
@@ -294,8 +285,14 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                 JxlResizableParallelRunnerSuggestThreads(basic_info.xsize, basic_info.ysize));
         }
         else if (status == JXL_DEC_COLOR_ENCODING) {
+            JxlColorEncoding color{};
+            const bool hasEncoding = JxlDecoderGetColorAsEncodedProfile(
+                decoder.get(), JXL_COLOR_PROFILE_TARGET_DATA, &color) == JXL_DEC_SUCCESS;
+            const bool useIcc = GlobalVar::settingParameter.enableColorManagement ||
+                (!basic_info.have_animation && (!hasEncoding || color.transfer_function == JXL_TRANSFER_FUNCTION_PQ));
             size_t iccSize = 0;
-            if (JxlDecoderGetICCProfileSize(decoder.get(), JXL_COLOR_PROFILE_TARGET_DATA, &iccSize) == JXL_DEC_SUCCESS &&
+            if (useIcc &&
+                JxlDecoderGetICCProfileSize(decoder.get(), JXL_COLOR_PROFILE_TARGET_DATA, &iccSize) == JXL_DEC_SUCCESS &&
                 iccSize > 0) {
                 imageAsset.iccProfile.resize(iccSize);
                 if (JxlDecoderGetColorAsICCProfile(
@@ -305,6 +302,14 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                     imageAsset.iccProfile.size()) != JXL_DEC_SUCCESS) {
                     imageAsset.iccProfile.clear();
                 }
+            }
+            if (!basic_info.have_animation) {
+                int primaries = 2;
+                if (hasEncoding && color.white_point == JXL_WHITE_POINT_D65)
+                    primaries = color.primaries == JXL_PRIMARIES_P3 ? 12 : static_cast<int>(color.primaries);
+                pqMatrix = jark::pqColorMatrix(primaries, hasEncoding ? color.transfer_function : 2, imageAsset.iccProfile);
+                if (pqMatrix)
+                    format.data_type = JXL_TYPE_UINT16;
             }
         }
         else if (status == JXL_DEC_FRAME) {
@@ -332,7 +337,8 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                     jxlStatusCode2String(status));
                 break;
             }
-            auto byteSizeRequire = uint64_t(format.num_channels) * basic_info.xsize * basic_info.ysize;
+            const int depth = pqMatrix ? CV_16U : CV_8U;
+            const auto byteSizeRequire = uint64_t(format.num_channels) * basic_info.xsize * basic_info.ysize * CV_ELEM_SIZE1(depth);
             if (buffer_size != byteSizeRequire) {
                 JARK_LOG("Invalid out buffer size {} {}\n{}\n{}",
                     buffer_size, byteSizeRequire,
@@ -340,7 +346,7 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                     jxlStatusCode2String(status));
                 break;
             }
-            image = cv::Mat(basic_info.ysize, basic_info.xsize, CV_MAKETYPE(CV_8U, format.num_channels));
+            image = cv::Mat(basic_info.ysize, basic_info.xsize, CV_MAKETYPE(depth, format.num_channels));
             status = JxlDecoderSetImageOutBuffer(decoder.get(), &format, image.ptr(), byteSizeRequire);
             if (JXL_DEC_SUCCESS != status) {
                 JARK_LOG("JxlDecoderSetImageOutBuffer failed\n{}\n{}",
@@ -356,9 +362,16 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
             const int channels = image.channels();
             cv::parallel_for_(cv::Range(0, image.rows), [&](const cv::Range& rows) {
                 for (int y = rows.start; y < rows.end; ++y) {
-                    auto* row = image.ptr(y);
-                    for (int x = 0; x < image.cols; ++x)
-                        std::swap(row[x * channels], row[x * channels + 2]);
+                    if (pqMatrix) {
+                        auto* row = image.ptr<uint16_t>(y);
+                        for (int x = 0; x < image.cols; ++x)
+                            std::swap(row[x * channels], row[x * channels + 2]);
+                    }
+                    else {
+                        auto* row = image.ptr<uint8_t>(y);
+                        for (int x = 0; x < image.cols; ++x)
+                            std::swap(row[x * channels], row[x * channels + 2]);
+                    }
                 }
             });
 
@@ -388,6 +401,8 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
         imageAsset.primaryFrame = std::move(imageAsset.frames[0]);
         imageAsset.frames.clear();
         imageAsset.frameDurations.clear();
+        if (pqMatrix)
+            setPqImage(imageAsset, *pqMatrix);
     }
     else {
         imageAsset.format = ImageFormat::Animated;
@@ -545,7 +560,7 @@ ImageAsset ImageDatabase::loadWP2(wstring_view path, std::span<const uint8_t> bu
 // https://github.com/strukturag/libheif
 // vcpkg install libheif:x64-windows-static
 // vcpkg install libheif[hevc]:x64-windows-static
-cv::Mat ImageDatabase::loadHeic(wstring_view path, std::span<const uint8_t> buf) {
+ImageAsset ImageDatabase::loadHeic(wstring_view path, std::span<const uint8_t> buf) {
     if (buf.size() < 12)
         return {};
 
@@ -581,30 +596,76 @@ cv::Mat ImageDatabase::loadHeic(wstring_view path, std::span<const uint8_t> buf)
     }
     HeifImageHandlePtr handle(rawHandle);
 
-    // decode the image and convert colorspace to RGB, saved as 24bit interleaved
-    heif_image* rawImg = nullptr;
-    err = heif_decode_image(handle.get(), &rawImg, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, nullptr);
-    if (err.code) {
-        JARK_LOG("Error: {}", jarkUtils::wstringToUtf8(path));
-        JARK_LOG("heif_decode_image error: {}", err.message);
-        return {};
+    auto icc = readHeifIccProfile(handle.get());
+    const auto colorMatrix = [&icc](heif_color_profile_nclx* rawColor) {
+        const std::unique_ptr<heif_color_profile_nclx, decltype(&heif_nclx_color_profile_free)>
+            color(rawColor, heif_nclx_color_profile_free);
+        return jark::pqColorMatrix(color ? color->color_primaries : 2,
+            color ? color->transfer_characteristics : 2, icc);
+    };
+    heif_color_profile_nclx* nclx = nullptr;
+    heif_image_handle_get_nclx_color_profile(handle.get(), &nclx);
+    auto pqMatrix = colorMatrix(nclx);
+    const auto decode = [&](heif_chroma chroma) {
+        heif_image* image = nullptr;
+        const auto result = heif_decode_image(handle.get(), &image, heif_colorspace_RGB, chroma, nullptr);
+        HeifImagePtr decoded(image);
+        if (result.code) {
+            JARK_LOG("heif_decode_image error: {} {}", jarkUtils::wstringToUtf8(path), result.message);
+            return HeifImagePtr{};
+        }
+        return decoded;
+    };
+    const auto copyPlane = [](const heif_image* image, int type) {
+        if (!image)
+            return cv::Mat{};
+        int stride = 0;
+        const auto* pixels = heif_image_get_plane_readonly(image, heif_channel_interleaved, &stride);
+        const int width = heif_image_get_width(image, heif_channel_interleaved);
+        const int height = heif_image_get_height(image, heif_channel_interleaved);
+        if (!pixels || width <= 0 || height <= 0 || stride <= 0 ||
+            static_cast<size_t>(stride) < static_cast<size_t>(width) * CV_ELEM_SIZE(type))
+            return cv::Mat{};
+        cv::Mat bgr;
+        cv::cvtColor(cv::Mat(height, width, type, const_cast<uint8_t*>(pixels), stride),
+            bgr, CV_MAT_CN(type) == 4 ? cv::COLOR_RGBA2BGRA : cv::COLOR_RGB2BGR);
+        return bgr;
+    };
+
+    HeifImagePtr sdr;
+    if (!pqMatrix) {
+        sdr = decode(heif_chroma_interleaved_RGBA);
+        if (!sdr)
+            return {};
+        // 容器没有 nclx 时，解码器仍可能从 HEVC 码流取到色彩标记。
+        nclx = nullptr;
+        heif_image_get_nclx_color_profile(sdr.get(), &nclx);
+        if (nclx)
+            pqMatrix = colorMatrix(nclx);
     }
-    HeifImagePtr img(rawImg);
-
-    int stride = 0;
-    const uint8_t* data = heif_image_get_plane_readonly(img.get(), heif_channel_interleaved, &stride);
-
-    auto width = heif_image_handle_get_width(handle.get());
-    auto height = heif_image_handle_get_height(handle.get());
-    if (!data || width <= 0 || height <= 0 || stride <= 0) {
-        JARK_LOG("Invalid HEIF decoded image plane: {}", jarkUtils::wstringToUtf8(path));
-        return {};
+    if (pqMatrix) {
+        const bool alpha = heif_image_handle_has_alpha_channel(handle.get()) != 0;
+        const auto image = decode(alpha ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RRGGBB_LE);
+        if (image) {
+            const int bits = heif_image_get_bits_per_pixel_range(image.get(), heif_channel_interleaved);
+            if (bits > 0 && bits <= 16) {
+                const auto encoded = copyPlane(image.get(), alpha ? CV_16UC4 : CV_16UC3);
+                if (auto hdr = jark::tryBuildPqHdr(encoded, *pqMatrix, (1u << bits) - 1)) {
+                    ImageAsset asset{ ImageFormat::Still };
+                    setHdrImage(asset, std::move(hdr));
+                    return asset;
+                }
+            }
+        }
     }
-
-    cv::Mat matImg;
-    cv::cvtColor(cv::Mat(height, width, CV_8UC4, (uint8_t*)data, stride), matImg, cv::COLOR_RGBA2BGRA);
-
-    return matImg;
+    if (!sdr)
+        sdr = decode(heif_chroma_interleaved_RGBA);
+    auto bgr = copyPlane(sdr.get(), CV_8UC4);
+    if (bgr.empty())
+        return {};
+    ImageAsset asset{ ImageFormat::Still, std::move(bgr) };
+    asset.iccProfile = std::move(icc);
+    return asset;
 }
 
 
@@ -653,47 +714,36 @@ ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> f
 
     avifRGBImage rgb;
     avifRGBImageSetDefaults(&rgb, decoder->image);
+    std::optional<std::array<float, 9>> pqMatrix;
 
     while (avifDecoderNextImage(decoder) == AVIF_RESULT_OK) {
+        const auto* img = decoder->image;
+        const auto icc = img->icc.data ? std::span<const uint8_t>(img->icc.data, img->icc.size)
+            : std::span<const uint8_t>{};
+        if (decoder->imageCount == 1)
+            pqMatrix = jark::pqColorMatrix(img->colorPrimaries, img->transferCharacteristics, icc);
         if (GlobalVar::settingParameter.enableColorManagement &&
-            imageAsset.iccProfile.empty() &&
-            decoder->image->icc.data &&
-            decoder->image->icc.size > 0) {
-            imageAsset.iccProfile.assign(
-                decoder->image->icc.data,
-                decoder->image->icc.data + decoder->image->icc.size);
+            imageAsset.iccProfile.empty() && !icc.empty()) {
+            imageAsset.iccProfile.assign(icc.begin(), icc.end());
         }
 
         bool hasAlpha = decoder->image->alphaPlane != nullptr &&
             decoder->image->alphaRowBytes > 0;
 
         // 配置RGB输出格式
-        rgb.depth = 8;  // 强制8位输出
+        rgb.depth = pqMatrix ? 16 : 8;
         rgb.format = hasAlpha ? AVIF_RGB_FORMAT_BGRA : AVIF_RGB_FORMAT_BGR;
         rgb.chromaUpsampling = AVIF_CHROMA_UPSAMPLING_BEST_QUALITY;
         rgb.avoidLibYUV = AVIF_FALSE;  // 使用libyuv加速（如果可用）
 
-        result = avifRGBImageAllocatePixels(&rgb);
-        if (result != AVIF_RESULT_OK) {
-            JARK_LOG("Failed to AllocatePixels: {}", avifResultToString(result));
-            break;
-        }
+        cv::Mat frame(img->height, img->width, CV_MAKETYPE(pqMatrix ? CV_16U : CV_8U, hasAlpha ? 4 : 3));
+        rgb.pixels = frame.data;
+        rgb.rowBytes = static_cast<uint32_t>(frame.step);
 
-        result = avifImageYUVToRGB(decoder->image, &rgb);
+        result = avifImageYUVToRGB(img, &rgb);
         if (result != AVIF_RESULT_OK) {
-            avifRGBImageFreePixels(&rgb);
             JARK_LOG("Failed to convert YUV to RGB: {}", avifResultToString(result));
             break;
-        }
-
-        cv::Mat frame;
-        if (hasAlpha) {
-            frame = cv::Mat(decoder->image->height, decoder->image->width, CV_8UC4,
-                rgb.pixels, rgb.rowBytes).clone();
-        }
-        else {
-            frame = cv::Mat(decoder->image->height, decoder->image->width, CV_8UC3,
-                rgb.pixels, rgb.rowBytes).clone();
         }
 
         imageAsset.frames.emplace_back(std::move(frame));
@@ -706,9 +756,6 @@ ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> f
         else {
             imageAsset.frameDurations.emplace_back(33);  // 静态图像
         }
-
-        // 释放当前帧的RGB缓冲
-        avifRGBImageFreePixels(&rgb);
     }
 
     if (imageAsset.frames.empty()) {
@@ -719,6 +766,8 @@ ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> f
         imageAsset.primaryFrame = std::move(imageAsset.frames[0]);
         imageAsset.frames.clear();
         imageAsset.frameDurations.clear();
+        if (pqMatrix)
+            setPqImage(imageAsset, *pqMatrix);
     }
     else {
         imageAsset.format = ImageFormat::Animated;
@@ -2095,7 +2144,7 @@ void ImageDatabase::convertMatToCV_8U(cv::Mat& mat) {
     case CV_32F: {
         // 浮点型：检测是否在 [0,1] 范围内，若是则直接乘255，否则动态缩放
         double minVal, maxVal;
-        cv::minMaxLoc(mat, &minVal, &maxVal);
+        cv::minMaxLoc(mat.reshape(1), &minVal, &maxVal);
 
         if (minVal >= 0.0 && maxVal <= 1.0) {
             // 假设是标准归一化浮点图（如来自深度学习模型或HDR解码）
@@ -2113,7 +2162,7 @@ void ImageDatabase::convertMatToCV_8U(cv::Mat& mat) {
     default: {
         // 其他罕见情况（如 CV_64F），统一动态缩放（保守兜底）
         double minVal, maxVal;
-        cv::minMaxLoc(mat, &minVal, &maxVal);
+        cv::minMaxLoc(mat.reshape(1), &minVal, &maxVal);
         if (minVal == maxVal) {
             mat.convertTo(mat, CV_8U, 0.0, 127.5);
         }
@@ -2219,8 +2268,6 @@ ImageAsset ImageDatabase::loadTiff(wstring_view path, std::span<const uint8_t> b
             imageAsset.format = ImageFormat::None;
             return imageAsset;
         }
-
-        convertMatToCV_8U(frame);
     }
 
     if (frames.size() == 1) {
@@ -2233,10 +2280,20 @@ ImageAsset ImageDatabase::loadTiff(wstring_view path, std::span<const uint8_t> b
         imageAsset.frameDurations.resize(imageAsset.frames.size(), 1000);
     }
 
+    if (imageAsset.format == ImageFormat::Still) {
+        auto icc = ColorManager::readEmbeddedIccProfile(path, buf);
+        if (auto color = jark::pqColorMatrix(2, 2, icc))
+            setPqImage(imageAsset, *color);
+        else if (GlobalVar::settingParameter.enableColorManagement)
+            imageAsset.iccProfile = std::move(icc);
+    }
+    convertImageAssetToCV_8U(imageAsset);
     return imageAsset;
 }
 
-cv::Mat ImageDatabase::loadImageOpenCV(wstring_view path, std::span<const uint8_t> buf) {
+cv::Mat ImageDatabase::loadImageOpenCV(wstring_view path, std::span<const uint8_t> buf, bool keepDepth) {
+    if (buf.empty() || buf.size() > INT_MAX)
+        return {};
     cv::Mat img;
     try {
         img = cv::imdecode(
@@ -2261,7 +2318,8 @@ cv::Mat ImageDatabase::loadImageOpenCV(wstring_view path, std::span<const uint8_
         return {};
     }
 
-    convertMatToCV_8U(img);
+    if (!keepDepth)
+        convertMatToCV_8U(img);
 
     return img;
 }
@@ -2843,18 +2901,19 @@ ImageAsset ImageDatabase::loadLivp(wstring_view path, std::span<const uint8_t> f
     const auto imageFormat = jark::sniffFileFormat(imageFileData);
     const bool isHeif = imageFormat == jark::FileFormat::Heif ||
         (imageFormat == jark::FileFormat::Unknown && (imageExt == "heic" || imageExt == "heif"));
-    cv::Mat img = isHeif ? loadHeic(path, imageFileData) : loadImageOpenCV(path, imageFileData);
+    ImageAsset imageAsset = isHeif ? loadHeic(path, imageFileData)
+        : ImageAsset{ ImageFormat::Still, loadImageOpenCV(path, imageFileData) };
+    auto& img = imageAsset.primaryFrame;
 
     const auto exifDetail = ExifParse::getExifDetail(path, imageFileData.data(), imageFileData.size());
     if (!isHeif) { // HEIC 已经在解码过程应用了裁剪/旋转/镜像等操作
         handleExifOrientation(exifDetail.orientation, img);
     }
     const int imageOrientation = exifDetail.orientation;
-    auto exifInfo = ExifParse::getSimpleInfo(path, img.cols, img.rows, fileBuf.data(), fileBuf.size()) + exifDetail.text;
+    imageAsset.exifInfo = ExifParse::getSimpleInfo(path, img.cols, img.rows, fileBuf.data(), fileBuf.size()) + exifDetail.text;
 
     // 视频交给实时播放器播放（带声音），静态图作为首帧展示；
     // 不再预解码成帧序列——一段短视频解成上百帧动辄上百 MB 内存。
-    ImageAsset imageAsset{ ImageFormat::Still, img, {}, {}, exifInfo };
     imageAsset.orientation = imageOrientation;
     if (!videoFileData.empty()) {
         auto videoSource = std::make_shared<jark::VideoSource>();
@@ -2863,11 +2922,8 @@ ImageAsset ImageDatabase::loadLivp(wstring_view path, std::span<const uint8_t> f
         imageAsset.videoSource = std::move(videoSource);
     }
 
-    if (GlobalVar::settingParameter.enableColorManagement) {
-        imageAsset.iccProfile = isHeif ?
-            readHeifIccProfile(imageFileData) :
-            ColorManager::readEmbeddedIccProfile(path, imageFileData);
-    }
+    if (GlobalVar::settingParameter.enableColorManagement && !isHeif)
+        imageAsset.iccProfile = ColorManager::readEmbeddedIccProfile(path, imageFileData);
     return imageAsset;
 }
 
@@ -3095,7 +3151,9 @@ static size_t locateMotionPhotoVideoStart(std::span<const uint8_t> fileBuf, size
 
 // Android 实况照片 jpg/jpeg/heic/heif
 ImageAsset ImageDatabase::loadMotionPhoto(wstring_view path, std::span<const uint8_t> fileBuf, bool isJPG = false) {
-    auto img = isJPG ? loadImageOpenCV(path, fileBuf) : loadHeic(path, fileBuf);
+    ImageAsset imageAsset = isJPG ? ImageAsset{ ImageFormat::Still, loadImageOpenCV(path, fileBuf) }
+        : loadHeic(path, fileBuf);
+    auto& img = imageAsset.primaryFrame;
     if (img.empty())
         img = loadImageWinCOM(path, fileBuf);
 
@@ -3105,7 +3163,7 @@ ImageAsset ImageDatabase::loadMotionPhoto(wstring_view path, std::span<const uin
     }
 
     const auto exifDetail = ExifParse::getExifDetail(path, fileBuf.data(), fileBuf.size());
-    auto exifInfo = ExifParse::getSimpleInfo(path, img.cols, img.rows, fileBuf.data(), fileBuf.size()) +
+    imageAsset.exifInfo = ExifParse::getSimpleInfo(path, img.cols, img.rows, fileBuf.data(), fileBuf.size()) +
         exifDetail.text;
 
     if (isJPG) {
@@ -3113,10 +3171,10 @@ ImageAsset ImageDatabase::loadMotionPhoto(wstring_view path, std::span<const uin
     }
 
     // 视频源：Android 动态照片的尾部视频，或同目录下的同名视频文件
-    ImageAsset imageAsset{ ImageFormat::Still, img, {}, {}, exifInfo };
+    imageAsset.format = ImageFormat::Still;
     imageAsset.orientation = exifDetail.orientation;
 
-    const size_t videoSize = getVideoSize(exifInfo);
+    const size_t videoSize = getVideoSize(imageAsset.exifInfo);
     auto videoSource = std::make_shared<jark::VideoSource>();
     if (videoSize >= MIN_VIDEO_BUFF_SIZE && videoSize < fileBuf.size()) {
         // 尾部视频不一定贴着文件末尾（DJI 等导出带尾块），先定位真实起点再切片
@@ -3138,9 +3196,6 @@ ImageAsset ImageDatabase::loadMotionPhoto(wstring_view path, std::span<const uin
 
     if (!videoSource->data.empty())
         imageAsset.videoSource = std::move(videoSource);
-
-    if (GlobalVar::settingParameter.enableColorManagement && !isJPG)
-        imageAsset.iccProfile = readHeifIccProfile(fileBuf);
 
     if (isJPG && (findBytes(fileBuf.data(), fileBuf.data() + fileBuf.size(), "GainMap") != nullptr ||
         findBytes(fileBuf.data(), fileBuf.data() + fileBuf.size(), "MPF") != nullptr)) {
@@ -3213,6 +3268,42 @@ void ImageDatabase::applyExifInfo(ImageAsset& imageAsset, const wstring& path, s
         return;
 
     handleExifOrientation(exifDetail.orientation, imageAsset.primaryFrame);
+    if (imageAsset.hdrImage)
+        handleExifOrientation(exifDetail.orientation, imageAsset.hdrImage->baseImage);
+}
+
+// 仅扫描 IDAT 前的色彩与动画标记，SDR/APNG 仍走原来的解码器。
+static std::optional<std::array<float, 9>> pngPqMatrix(
+    std::wstring_view path, std::span<const uint8_t> bytes, std::vector<uint8_t>& icc) {
+    constexpr std::array<uint8_t, 8> signature{ 137, 'P', 'N', 'G', 13, 10, 26, 10 };
+    if (bytes.size() < signature.size() || !std::equal(signature.begin(), signature.end(), bytes.begin()))
+        return std::nullopt;
+    int primaries = 2, transfer = 2;
+    bool hasIcc = false;
+    for (size_t offset = signature.size(); bytes.size() - offset >= 12;) {
+        const auto* chunk = bytes.data() + offset;
+        const auto length = (uint32_t(chunk[0]) << 24) | (uint32_t(chunk[1]) << 16) |
+            (uint32_t(chunk[2]) << 8) | chunk[3];
+        if (length > bytes.size() - offset - 12)
+            return std::nullopt;
+        const std::string_view type(reinterpret_cast<const char*>(chunk + 4), 4);
+        if (type == "acTL")
+            return std::nullopt;
+        if (type == "IDAT")
+            break;
+        if (type == "cICP" && length == 4 && chunk[10] == 0 && chunk[11] == 1) {
+            primaries = chunk[8];
+            transfer = chunk[9];
+        }
+        if (type == "iCCP")
+            hasIcc = true;
+        offset += size_t(length) + 12;
+    }
+    if (auto color = jark::pqColorMatrix(primaries, transfer))
+        return color;
+    if (hasIcc)
+        icc = ColorManager::readEmbeddedIccProfile(path, bytes);
+    return jark::pqColorMatrix(primaries, transfer, icc);
 }
 
 // 按格式分派到具体解码器。解码失败统一返回 format == ImageFormat::None（不带错误提示图），
@@ -3327,11 +3418,24 @@ ImageAsset ImageDatabase::decodeByFormat(jark::FileFormat format, const wstring&
     case jark::FileFormat::Png:
     case jark::FileFormat::Gif:
     case jark::FileFormat::WebP: {
+        std::vector<uint8_t> icc;
+        if (format == jark::FileFormat::Png) {
+            if (const auto color = pngPqMatrix(path, buf, icc)) {
+                auto img = loadImageOpenCV(path, buf, true);
+                if (!img.empty()) {
+                    ImageAsset asset{ ImageFormat::Still, std::move(img) };
+                    applyExifInfo(asset, path, buf, ExifPolicy::FullWithOrientation);
+                    setPqImage(asset, *color);
+                    return asset;
+                }
+            }
+        }
         // OpenCV 支持 gif/png(apng)/webp 动图
         auto imageAsset = loadAnimation(path, buf);
         if (isDecodeFailed(imageAsset))
             return {};
 
+        imageAsset.iccProfile = std::move(icc);
         applyExifInfo(imageAsset, path, buf,
             format == jark::FileFormat::Gif ? ExifPolicy::SimpleOnly : ExifPolicy::Full);
         return imageAsset;
@@ -3503,9 +3607,35 @@ ImageAsset ImageDatabase::decodeByFormat(jark::FileFormat format, const wstring&
         return imageAsset;
     }
 
-    case jark::FileFormat::Tga:
-    case jark::FileFormat::Pic:
+    case jark::FileFormat::Exr: {
+        std::array<float, 9> toRec709{};
+        auto img = jark::decodeOpenExr(buf, toRec709);
+        if (img.empty())
+            return {};
+        ImageAsset asset{ ImageFormat::Still, std::move(img) };
+        if (auto hdr = jark::tryBuildLinearHdr(asset.primaryFrame)) {
+            hdr->baseToRec709 = toRec709;
+            setHdrImage(asset, std::move(hdr));
+        }
+        else {
+            asset.primaryFrame = jark::encodeLinearSdr(asset.primaryFrame, toRec709);
+            asset.iccProfile = jark::hdrFallbackSrgbProfile();
+        }
+        applyExifInfo(asset, path, buf, ExifPolicy::SimpleOnly);
+        return asset;
+    }
     case jark::FileFormat::Hdr: {
+        auto img = loadImageOpenCV(path, buf, true);
+        if (auto hdr = jark::tryBuildLinearHdr(img)) {
+            ImageAsset asset{ ImageFormat::Still };
+            setHdrImage(asset, std::move(hdr));
+            applyExifInfo(asset, path, buf, ExifPolicy::SimpleOnly);
+            return asset;
+        }
+        [[fallthrough]];
+    }
+    case jark::FileFormat::Tga:
+    case jark::FileFormat::Pic: {
         auto img = loadSTB(path, buf);
         if (img.empty())
             return {};
@@ -3582,7 +3712,6 @@ ImageAsset ImageDatabase::decodeByFormat(jark::FileFormat format, const wstring&
     case jark::FileFormat::Bmp:
     case jark::FileFormat::Jxr:
     case jark::FileFormat::Jp2:
-    case jark::FileFormat::Exr:
     case jark::FileFormat::Pnm:
     case jark::FileFormat::Ras:
     case jark::FileFormat::Unknown:
@@ -3722,13 +3851,13 @@ std::vector<uint8_t> ImageDatabase::readIccProfile(const std::wstring& path) {
 ImageAsset ImageDatabase::loader(const wstring& path) {
     auto imageAsset = myLoader(path);
     JARK_LOG("{}", parseImageAssetInfo(path, imageAsset));
-    if (!imageAsset.hdrImage && imageAsset.primaryFrame.depth() == CV_32F) {
-        if (auto hdr = jark::tryBuildLinearHdr(imageAsset.primaryFrame)) {
-            if (!imageAsset.exifInfo.empty() && imageAsset.exifInfo.back() != '\n')
-                imageAsset.exifInfo += '\n';
-            imageAsset.exifInfo += std::format("HDR: {}\n", hdr->description);
-            imageAsset.hdrImage = std::move(hdr);
-        }
+    if (!imageAsset.hdrImage && imageAsset.primaryFrame.depth() == CV_32F)
+        setHdrImage(imageAsset, jark::tryBuildLinearHdr(imageAsset.primaryFrame));
+    if (imageAsset.hdrImage && imageAsset.hdrImage->kind != jark::HdrKind::GainMap) {
+        if (!imageAsset.exifInfo.empty() && imageAsset.exifInfo.back() != '\n')
+            imageAsset.exifInfo += '\n';
+        imageAsset.exifInfo += std::format("HDR: {}\n", imageAsset.hdrImage->description);
+        imageAsset.hdrImage->displayPyramid = jark::buildDisplayPyramid(imageAsset.hdrImage->baseImage, 8192);
     }
     convertImageAssetToCV_8U(imageAsset);
 

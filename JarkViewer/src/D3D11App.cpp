@@ -600,11 +600,12 @@ bool D3D11App::PresentImage(const cv::Mat& source, const jark::ViewState& view, 
     return true;
 }
 
-bool D3D11App::PresentHdrImage(const jark::HdrImageData& hdr, const jark::ViewState& view, uint64_t sourceToken) {
+bool D3D11App::PresentHdrImage(const jark::HdrImageData& hdr, const cv::Mat& source,
+    const jark::ViewState& view, uint64_t sourceToken) {
     if (!m_gpuCanvas)
         return false;
     try {
-        if (!m_gpuCanvas->setHdrImage(hdr, view, sourceToken))
+        if (!m_gpuCanvas->setHdrImage(hdr, source, view, sourceToken))
             return false;
     }
     catch (const cv::Exception& error) {
@@ -620,6 +621,8 @@ bool D3D11App::PresentHdrImage(const jark::HdrImageData& hdr, const jark::ViewSt
 }
 
 bool D3D11App::PresentGpuVideoFrame(const jark::GpuVideoFrame& frame, const jark::ViewState& view) {
+    if (m_hdrSwapChainActive)
+        ensureSwapChainHdrMode(false);
     if (!m_gpuCanvas || !m_gpuCanvas->setVideoFrame(frame, view))
         return false;
     m_gpuCanvasActive = true;

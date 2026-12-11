@@ -300,16 +300,17 @@ void NavigationOverlay::rebuildOverview(const cv::Mat& source) {
     overviewDirty_ = overview_ == 0;
 }
 
-void NavigationOverlay::draw(const cv::Mat& source, ImVec2 screenOrigin) {
+void NavigationOverlay::draw(const cv::Mat& source, ImVec2 screenOrigin, bool opaqueBackdrop) {
     if (blocked_)
         return;
     auto* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
     const auto pos = [&](float x, float y) { return ImVec2(screenOrigin.x + x, screenOrigin.y + y); };
     const auto topLeft = [&](const cv::Rect2f& rect) { return pos(rect.x, rect.y); };
     const auto bottomRight = [&](const cv::Rect2f& rect) { return pos(rect.x + rect.width, rect.y + rect.height); };
-    // 鸟瞰面板、底部预览带与文件名浮签统一半透明底：悬停时能透出后面的图像，
-    // 与「加载中」「实况」浮标同一档透明度
-    const ImU32 background = ImGui::GetColorU32(ImGuiCol_PopupBg, 0.82f);
+    // HDR 高光可能远亮于 SDR 界面，半透明底会降低缩略图和控件的对比度。
+    const ImU32 background = opaqueBackdrop
+        ? ImGui::GetColorU32(ImGuiCol_WindowBg)
+        : ImGui::GetColorU32(ImGuiCol_PopupBg, 0.82f);
     const ImU32 stripBackground = background;
     const ImU32 border = ImGui::GetColorU32(ImGuiCol_Border);
     const ImU32 accent = ImGui::GetColorU32(ImGuiCol_CheckMark);

@@ -40,9 +40,12 @@ size_t ImageAsset::memoryBytes() const noexcept {
     if (videoSource)
         total += videoSource->data.capacity() + videoSource->extension.capacity() * sizeof(wchar_t);
     if (hdrImage) {
-        total += sizeof(jark::HdrImageData) + hdrImage->description.capacity();
+        total += sizeof(jark::HdrImageData) + hdrImage->description.capacity() +
+            hdrImage->displayPyramid.capacity() * sizeof(cv::Mat);
         addMat(hdrImage->baseImage);
         addMat(hdrImage->gainMap);
+        for (const auto& level : hdrImage->displayPyramid)
+            addMat(level);
     }
     return total;
 }

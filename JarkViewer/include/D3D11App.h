@@ -69,7 +69,7 @@ protected:
     // CPU 画布数据上传到暂存纹理
     void PresentCanvas(const uint8_t* data, int width, int height, int stride);
     bool PresentImage(const cv::Mat& source, const jark::ViewState& view, uint64_t sourceToken = 0);
-    bool PresentHdrImage(const jark::HdrImageData& hdr, const jark::ViewState& view, uint64_t sourceToken = 0);
+    bool PresentHdrImage(const jark::HdrImageData& hdr, const cv::Mat& source, const jark::ViewState& view, uint64_t sourceToken);
     bool PresentGpuVideoFrame(const jark::GpuVideoFrame& frame, const jark::ViewState& view);
     bool isHdrDisplayAvailable() const noexcept { return m_displayHdr.hdrEnabled && m_gpuCanvas != nullptr; }
     bool ensureSwapChainHdrMode(bool enableHdr);
