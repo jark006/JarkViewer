@@ -658,7 +658,8 @@ enum class UIStringId : std::uint32_t {
     ImGuiHideTabBar = 648,
     ImGuiHoldShiftToDock = 649,
     ImGuiDragToUndock = 650,
-    Count = 651,
+    HDRDisplay = 651,
+    Count = 652,
 };
 
 enum class UIStringWideId : std::uint32_t {

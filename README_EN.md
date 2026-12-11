@@ -31,7 +31,7 @@
 - **Portable**: one standalone executable, no installation or additional VC++ runtime needed.
 - **Broad format support**: JPEG / PNG, HEIC / AVIF / JPEG XL, camera RAW, animations and Live Photos.
 - **Large-image browsing**: zoom, rotate and view at 1:1, with folder thumbnails and a navigator to help you move around.
-- **Color and metadata**: ICC color management, EXIF, and AI generation prompts and workflows.
+- **Color and metadata**: ICC color management, HDR display (Ultra HDR gain maps and linear float images, off by default and toggleable in Settings), EXIF, and AI generation prompts and workflows.
 - **Editing and batch processing**: crop, annotate, convert formats, resize, rotate and rename.
 - **Media playback**: same-folder playlists, automatic sequential playback, seek previews and an audio spectrum display.
 

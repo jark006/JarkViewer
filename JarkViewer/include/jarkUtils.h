@@ -144,6 +144,7 @@ struct SettingParameter {
     bool isAllowRotateAnimation = true;
     bool isAllowZoomAnimation = true;
     bool enableColorManagement = true;
+    bool enableHdrDisplay = false;
     bool isNoteBeforeDelete = true;
     uint32_t switchImageAnimationMode = 0;  // 0: 无动画，1: 上下，2: 左右
 
@@ -256,6 +257,7 @@ struct std::formatter<Cood> {
 namespace jark {
     struct VectorImage;  // 矢量图源，定义见 VectorImage.h
     struct VideoSource;  // 内存中的视频源，定义见 MediaPlayer.h
+    struct HdrImageData; // HDR 增益图或线性浮点源，定义见 HdrImage.h
 }
 
 enum class ImageFormat {
@@ -285,6 +287,7 @@ struct ImageAsset {
     std::vector<uint8_t> iccProfile;         // 图像内嵌ICC配置文件
     std::shared_ptr<jark::VectorImage> vectorSource; // 矢量图源（SVG / WMF / EMF），按需重新光栅化
     std::shared_ptr<jark::VideoSource> videoSource;  // 视频源（实况照片/视频文件），用于实时播放
+    std::shared_ptr<jark::HdrImageData> hdrImage;    // HDR 显示数据（Ultra HDR 增益图 / 线性浮点）
     int orientation = 1;                     // EXIF 方向（1~8），解码器已按此旋转像素
     int jpegQuality = 0;                     // JPEG 质量因子（量化表反推的近似值，0=未知/非 JPEG）
 

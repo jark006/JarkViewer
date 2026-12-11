@@ -177,6 +177,7 @@ private:
             { getUIString(kStrSmoothZoom), &parameter.enableZoomSmoothing },
             { getUIString(kStrVideoHardwareDecode), &parameter.allowVideoHardwareDecode }, // 视频硬解（默认开）
             { getUIString(kStrReverseWasdPan), &reverseWasdPan },
+            { getUIString(UIStringId::HDRDisplay), &parameter.enableHdrDisplay },
         };
         float secondColumn = 0.0f;
         for (int index = 0; index < IM_ARRAYSIZE(checkItems); index += 2)

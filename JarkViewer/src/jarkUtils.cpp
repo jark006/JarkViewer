@@ -4,6 +4,7 @@
 
 #include "MediaPlayer.h"  // VideoSource（实况照片/视频源）定义
 #include "VectorImage.h"  // VectorImage 定义
+#include "HdrImage.h"     // HdrImageData 定义
 
 #include <shlwapi.h>
 #pragma comment(lib, "shlwapi.lib")
@@ -38,6 +39,11 @@ size_t ImageAsset::memoryBytes() const noexcept {
     }
     if (videoSource)
         total += videoSource->data.capacity() + videoSource->extension.capacity() * sizeof(wchar_t);
+    if (hdrImage) {
+        total += sizeof(jark::HdrImageData) + hdrImage->description.capacity();
+        addMat(hdrImage->baseImage);
+        addMat(hdrImage->gainMap);
+    }
     return total;
 }
 

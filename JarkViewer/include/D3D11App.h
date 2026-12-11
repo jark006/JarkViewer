@@ -69,7 +69,10 @@ protected:
     // CPU 画布数据上传到暂存纹理
     void PresentCanvas(const uint8_t* data, int width, int height, int stride);
     bool PresentImage(const cv::Mat& source, const jark::ViewState& view, uint64_t sourceToken = 0);
+    bool PresentHdrImage(const jark::HdrImageData& hdr, const jark::ViewState& view, uint64_t sourceToken = 0);
     bool PresentGpuVideoFrame(const jark::GpuVideoFrame& frame, const jark::ViewState& view);
+    bool isHdrDisplayAvailable() const noexcept { return m_displayHdr.hdrEnabled && m_gpuCanvas != nullptr; }
+    bool ensureSwapChainHdrMode(bool enableHdr);
     bool BeginCanvasTransition(int direction, bool vertical);
     bool BeginCanvasRotation(int direction);
     void CancelCanvasTransition();
@@ -95,6 +98,9 @@ protected:
     void loadSettings();
     void saveSettings() const;
     void refreshDisplayTiming();
+    void refreshDisplayHdrInfo(HMONITOR monitor, float sdrWhiteNitsFromConfig);
+    void createUiSdrOverlayTarget(UINT width, UINT height);
+    void releaseUiSdrOverlayTarget();
     void drawFrameIfDue();
     void startModalFramePump();
     void armModalFrameTimer();
@@ -129,9 +135,23 @@ protected:
     // 暂存纹理尺寸
     UINT m_stagingWidth = 0;
     UINT m_stagingHeight = 0;
+    struct DisplayHdrInfo {
+        bool hdrEnabled = false;
+        float maxLuminance = 80.0f;
+        float sdrWhiteLevel = 80.0f;
+        float sdrWhiteScale() const noexcept { return (std::max)(1.0f, sdrWhiteLevel / 80.0f); }
+        float headroom() const noexcept { return (std::max)(1.0f, maxLuminance / (std::max)(80.0f, sdrWhiteLevel)); }
+    };
+
     // 后缓冲渲染目标（ImGui 需要绑定 RTV 才能绘制）
     ID3D11RenderTargetView* m_pBackBufferRTV = nullptr;
+    // HDR 模式下用于承接 ImGui 的离屏 sRGB 浮层纹理，再按 SDR 白点亮度叠加到 scRGB 后缓冲。
+    ID3D11Texture2D* m_pUiSdrTexture = nullptr;
+    ID3D11RenderTargetView* m_pUiSdrRTV = nullptr;
+    ID3D11ShaderResourceView* m_pUiSdrSRV = nullptr;
     std::unique_ptr<jark::GpuCanvasRenderer> m_gpuCanvas;
+    DisplayHdrInfo m_displayHdr;
+    bool m_hdrSwapChainActive = false;
     bool m_gpuCanvasActive = false;
     bool m_framePresented = false;
     jark::FramePacer m_framePacer;

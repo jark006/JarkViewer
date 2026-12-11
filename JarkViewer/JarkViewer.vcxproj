@@ -177,6 +177,7 @@
     <ClCompile Include="src\ColorManager.cpp" />
     <ClCompile Include="src\FormatSniffer.cpp" />
     <ClCompile Include="src\GpuCanvasRenderer.cpp" />
+    <ClCompile Include="src\HdrImage.cpp" />
     <ClCompile Include="src\ImageAdjust.cpp" />
     <ClCompile Include="src\ImageAnnotator.cpp" />
     <ClCompile Include="src\ImageDatabase.cpp" />
@@ -230,6 +231,7 @@
     <ClInclude Include="include\ColorManager.h" />
     <ClInclude Include="include\FormatSniffer.h" />
     <ClInclude Include="include\GpuCanvasRenderer.h" />
+    <ClInclude Include="include\HdrImage.h" />
     <ClInclude Include="include\ImageAdjust.h" />
     <ClInclude Include="include\ImageAnnotator.h" />
     <ClInclude Include="include\ImageBinaryReader.h" />

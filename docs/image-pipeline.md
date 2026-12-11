@@ -103,6 +103,12 @@
 
 恒等变换直接跳过；就地转换保留 alpha（`cmsFLAGS_COPY_ALPHA`），大图并行与串行须逐字节一致。Display P3 的超饱和颜色转 sRGB 可能剪裁为同一个红色；用 `--color-test` 已知值判断，不能因图案消失就绕过色彩管理。
 
+## HDR 显示
+
+`HdrImage`（`HdrImage.h/.cpp`）解析并保留两类 HDR 源：`GainMap`（Ultra HDR JPEG 的 MPF / GContainer 增益图，优先解析 ISO 21496-1 二进制 APP2，回退 Adobe `hdrgm` XMP）与 `LinearFloat`（`.hdr` / `.exr` 等包含超过 SDR 白点像素的 `CV_32F` 线性图）。`ColorManager` 在做显示器 SDR ICC 变换前会分离 `primaryFrame` 副本，确保 `hdrImage->baseImage` 保留原始广色域（如 Display P3）并通过 lcms2 原色标签与 Bradford D50→D65 矩阵转入线性 Rec.709。
+
+`D3D11App` 通过 `IDXGIOutput6::GetDesc1` 与 `DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL` 检测当前显示器 HDR 状态、峰值亮度与 SDR 白点亮度。仅在设置项 `enableHdrDisplay`（默认关闭）开启、当前显示器启用 Windows HDR 且当前图为有效 HDR 图像时，主交换链先 `ResizeBuffers` 切至 `DXGI_FORMAT_R16G16B16A16_FLOAT` 再设置 `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709`（scRGB 线性），由 `GpuCanvasRenderer` 在像素着色器中按显示器 HDR 裕量实时合成；ImGui 浮层先绘制到离屏 `B8G8R8A8_UNORM` 纹理再按 SDR 白点亮度线性叠加。切回 SDR 图像、关闭开关、CPU 画布或拖到 SDR 显示器时自动恢复 `B8G8R8A8_UNORM`。回归命令为 `--probe --hdr-test [样本文件...]`。
+
 ## 实况照片
 
 `loadMotionPhoto` / `loadLivp` 将静态图放在 `primaryFrame`，完整媒体容器放在 `videoSource`，播放时由 `MediaPlayer` 解码一次，不预解成所有视频帧。

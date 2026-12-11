@@ -1,4 +1,5 @@
 #include "ColorManager.h"
+#include "HdrImage.h"
 #include "exifParse.h"
 #include "lcms2.h"
 
@@ -263,6 +264,12 @@ bool ColorManager::applyToMat(cv::Mat& mat, const std::vector<uint8_t>& sourceIc
 void ColorManager::applyToImageAsset(ImageAsset& imageAsset) {
     if (!GlobalVar::settingParameter.enableColorManagement)
         return;
+
+    // 若 HDR 基础图与 primaryFrame 共享像素，先分离副本，避免显示器 SDR ICC 裁切原广色域基础图。
+    if (imageAsset.hdrImage && !imageAsset.hdrImage->baseImage.empty() &&
+        imageAsset.hdrImage->baseImage.data == imageAsset.primaryFrame.data) {
+        imageAsset.primaryFrame = imageAsset.primaryFrame.clone();
+    }
 
     std::vector<uint8_t>& monitorIcc = readMonitorIccProfileCached();
     applyToMat(imageAsset.primaryFrame, imageAsset.iccProfile, monitorIcc);

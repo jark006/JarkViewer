@@ -88,6 +88,7 @@ void visitPreferences(const auto& visit) {
     visit("isAllowRotateAnimation", &SettingParameter::isAllowRotateAnimation);
     visit("isAllowZoomAnimation", &SettingParameter::isAllowZoomAnimation);
     visit("enableColorManagement", &SettingParameter::enableColorManagement);
+    visit("enableHdrDisplay", &SettingParameter::enableHdrDisplay);
     visit("isNoteBeforeDelete", &SettingParameter::isNoteBeforeDelete);
     visit("switchImageAnimationMode", &SettingParameter::switchImageAnimationMode);
     visit("pptOrder", &SettingParameter::pptOrder);

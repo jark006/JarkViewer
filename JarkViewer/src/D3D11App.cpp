@@ -1,11 +1,12 @@
 #include "D3D11App.h"
 
+#include "HdrImage.h"
 #include "SettingsStore.h"
 #include "UiHost.h"
 
 #include <algorithm>
 #include <d3d10.h>
-#include <dxgi1_2.h>
+#include <dxgi1_6.h>
 #include <cmath>
 #include <cstdlib>
 
@@ -383,6 +384,104 @@ HRESULT D3D11App::CreateDeviceResources() {
     return hr;
 }
 
+void D3D11App::createUiSdrOverlayTarget(UINT width, UINT height) {
+    releaseUiSdrOverlayTarget();
+    if (!m_pD3DDevice || width == 0 || height == 0)
+        return;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(m_pD3DDevice->CreateTexture2D(&desc, nullptr, &m_pUiSdrTexture))) {
+        releaseUiSdrOverlayTarget();
+        return;
+    }
+    if (FAILED(m_pD3DDevice->CreateRenderTargetView(m_pUiSdrTexture, nullptr, &m_pUiSdrRTV)) ||
+        FAILED(m_pD3DDevice->CreateShaderResourceView(m_pUiSdrTexture, nullptr, &m_pUiSdrSRV))) {
+        releaseUiSdrOverlayTarget();
+    }
+}
+
+void D3D11App::releaseUiSdrOverlayTarget() {
+    SafeRelease(m_pUiSdrSRV);
+    SafeRelease(m_pUiSdrRTV);
+    SafeRelease(m_pUiSdrTexture);
+}
+
+bool D3D11App::ensureSwapChainHdrMode(bool enableHdr) {
+    const bool wantHdr = enableHdr && isHdrDisplayAvailable();
+    if (!m_pSwapChain || !m_pD3DDevice || !m_pD3DDeviceContext)
+        return false;
+    if (wantHdr == m_hdrSwapChainActive) {
+        if (m_gpuCanvas)
+            m_gpuCanvas->setHdrDisplay({ m_hdrSwapChainActive, m_displayHdr.headroom(), m_displayHdr.sdrWhiteScale() });
+        return m_hdrSwapChainActive;
+    }
+
+    IDXGISwapChain3* swapChain3 = nullptr;
+    if (FAILED(m_pSwapChain->QueryInterface(IID_PPV_ARGS(&swapChain3))) || !swapChain3)
+        return false;
+
+    RECT rect{};
+    GetClientRect(m_hWnd, &rect);
+    const UINT width = static_cast<UINT>((std::max)(1L, rect.right - rect.left));
+    const UINT height = static_cast<UINT>((std::max)(1L, rect.bottom - rect.top));
+
+    SafeRelease(m_pStagingTexture);
+    SafeRelease(m_pBackBufferRTV);
+    releaseUiSdrOverlayTarget();
+    m_pD3DDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
+    m_pD3DDeviceContext->Flush();
+
+    const DXGI_FORMAT targetFormat = wantHdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+    const DXGI_COLOR_SPACE_TYPE targetColorSpace = wantHdr
+        ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+
+    // CheckColorSpaceSupport 依赖当前后缓冲格式；必须先 ResizeBuffers 切到 FP16 再检测并设置 scRGB 色彩空间。
+    HRESULT hr = m_pSwapChain->ResizeBuffers(0, width, height, targetFormat, 0);
+    if (SUCCEEDED(hr) && wantHdr) {
+        UINT support = 0;
+        hr = swapChain3->CheckColorSpaceSupport(targetColorSpace, &support);
+        if (SUCCEEDED(hr) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) == 0)
+            hr = DXGI_ERROR_UNSUPPORTED;
+    }
+    if (SUCCEEDED(hr))
+        hr = swapChain3->SetColorSpace1(targetColorSpace);
+
+    if (SUCCEEDED(hr)) {
+        m_hdrSwapChainActive = wantHdr;
+        JARK_LOG("HDR 交换链切换：{} (max={:.0f} nits, sdrWhite={:.0f} nits, headroom={:.2f}x)",
+            m_hdrSwapChainActive ? "R16G16B16A16_FLOAT scRGB" : "B8G8R8A8_UNORM SDR",
+            m_displayHdr.maxLuminance, m_displayHdr.sdrWhiteLevel, m_displayHdr.headroom());
+    }
+    else {
+        JARK_LOG("HDR 交换链切换失败 hr=0x{:08X}，回退 SDR", static_cast<uint32_t>(hr));
+        m_hdrSwapChainActive = false;
+        m_pSwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+        swapChain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    }
+    swapChain3->Release();
+
+    ID3D11Texture2D* pBackBuffer = nullptr;
+    if (SUCCEEDED(m_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&pBackBuffer))) {
+        m_pD3DDevice->CreateRenderTargetView(pBackBuffer, nullptr, &m_pBackBufferRTV);
+        pBackBuffer->Release();
+    }
+    if (m_hdrSwapChainActive)
+        createUiSdrOverlayTarget(width, height);
+    m_stagingWidth = width;
+    m_stagingHeight = height;
+    if (m_gpuCanvas)
+        m_gpuCanvas->setHdrDisplay({ m_hdrSwapChainActive, m_displayHdr.headroom(), m_displayHdr.sdrWhiteScale() });
+    m_presentRequested = true;
+    return m_hdrSwapChainActive;
+}
+
 void D3D11App::CreateWindowSizeDependentResources() {
     if (!m_pD3DDevice || !m_pSwapChain)
         return;
@@ -390,6 +489,7 @@ void D3D11App::CreateWindowSizeDependentResources() {
     // 释放旧暂存纹理与后缓冲视图
     SafeRelease(m_pStagingTexture);
     SafeRelease(m_pBackBufferRTV);
+    releaseUiSdrOverlayTarget();
     m_pD3DDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
     m_pD3DDeviceContext->Flush();
 
@@ -401,13 +501,27 @@ void D3D11App::CreateWindowSizeDependentResources() {
         return;
 
     // 重设交换链缓冲区
+    const DXGI_FORMAT bufferFormat = m_hdrSwapChainActive ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
     HRESULT hr = m_pSwapChain->ResizeBuffers(
         0, // 保持创建时的缓冲区数量
         width,
         height,
-        DXGI_FORMAT_B8G8R8A8_UNORM,
+        bufferFormat,
         0);
+    if (FAILED(hr) && m_hdrSwapChainActive) {
+        m_hdrSwapChainActive = false;
+        hr = m_pSwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+    }
     assert(hr == S_OK);
+
+    if (m_hdrSwapChainActive) {
+        IDXGISwapChain3* swapChain3 = nullptr;
+        if (SUCCEEDED(m_pSwapChain->QueryInterface(IID_PPV_ARGS(&swapChain3))) && swapChain3) {
+            swapChain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709);
+            swapChain3->Release();
+        }
+        createUiSdrOverlayTarget(width, height);
+    }
 
     // 后缓冲渲染目标：ImGui 的绘制命令需要一个绑定的 RTV
     ID3D11Texture2D* pBackBuffer = nullptr;
@@ -422,6 +536,8 @@ void D3D11App::CreateWindowSizeDependentResources() {
 }
 
 void D3D11App::PresentCanvas(const uint8_t* data, int width, int height, int stride) {
+    if (m_hdrSwapChainActive)
+        ensureSwapChainHdrMode(false);
     m_gpuCanvasActive = false;
     CancelCanvasTransition();
     if (!m_pSwapChain || !m_pD3DDeviceContext)
@@ -484,6 +600,25 @@ bool D3D11App::PresentImage(const cv::Mat& source, const jark::ViewState& view, 
     return true;
 }
 
+bool D3D11App::PresentHdrImage(const jark::HdrImageData& hdr, const jark::ViewState& view, uint64_t sourceToken) {
+    if (!m_gpuCanvas)
+        return false;
+    try {
+        if (!m_gpuCanvas->setHdrImage(hdr, view, sourceToken))
+            return false;
+    }
+    catch (const cv::Exception& error) {
+        JARK_LOG("GPU HDR 源图准备失败：{}", error.what());
+        return false;
+    }
+    catch (const std::bad_alloc&) {
+        JARK_LOG("GPU HDR 源图准备内存不足");
+        return false;
+    }
+    m_gpuCanvasActive = true;
+    return true;
+}
+
 bool D3D11App::PresentGpuVideoFrame(const jark::GpuVideoFrame& frame, const jark::ViewState& view) {
     if (!m_gpuCanvas || !m_gpuCanvas->setVideoFrame(frame, view))
         return false;
@@ -525,8 +660,9 @@ void D3D11App::refreshDisplayTiming() {
             nanoseconds >= 1 && nanoseconds < static_cast<double>(INT64_MAX))
             interval = jark::FramePacer::Interval(static_cast<int64_t>(std::llround(nanoseconds)));
     }
-    if (interval == jark::FramePacer::Interval::zero() && hasMonitor) {
-        // 源GDI设备名与窗口所在显示器对应；使用有理数频率，保留59.94/119.88等精度。
+    float sdrWhiteNitsFromConfig = 0.0f;
+    if (hasMonitor) {
+        // 源GDI设备名与窗口所在显示器对应；使用有理数频率，保留59.94/119.88等精度，并同步读取 SDR 白点亮度。
         for (int attempt = 0; attempt != 3; ++attempt) {
             UINT32 pathCount = 0, modeCount = 0;
             if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS)
@@ -547,17 +683,24 @@ void D3D11App::refreshDisplayTiming() {
                 if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
                     wcscmp(source.viewGdiDeviceName, info.szDevice) != 0)
                     continue;
-                auto rate = path.targetInfo.refreshRate;
-                const UINT32 mode = path.targetInfo.modeInfoIdx;
-                if (mode < modeCount && modes[mode].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
-                    const auto signal = modes[mode].targetMode.targetVideoSignalInfo.vSyncFreq;
-                    if (signal.Numerator && signal.Denominator)
-                        rate = signal;
+                DISPLAYCONFIG_SDR_WHITE_LEVEL sdrWhite{};
+                sdrWhite.header = { DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, sizeof(sdrWhite),
+                    path.targetInfo.adapterId, path.targetInfo.id };
+                if (DisplayConfigGetDeviceInfo(&sdrWhite.header) == ERROR_SUCCESS && sdrWhite.SDRWhiteLevel > 0)
+                    sdrWhiteNitsFromConfig = (static_cast<float>(sdrWhite.SDRWhiteLevel) / 1000.0f) * 80.0f;
+                if (interval == jark::FramePacer::Interval::zero()) {
+                    auto rate = path.targetInfo.refreshRate;
+                    const UINT32 mode = path.targetInfo.modeInfoIdx;
+                    if (mode < modeCount && modes[mode].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
+                        const auto signal = modes[mode].targetMode.targetVideoSignalInfo.vSyncFreq;
+                        if (signal.Numerator && signal.Denominator)
+                            rate = signal;
+                    }
+                    const auto candidate = jark::FramePacer::fromRefreshRate(rate.Numerator, rate.Denominator);
+                    // 镜像输出共享源设备时按最高刷新率尽力，避免拖累其中的高刷屏。
+                    if (candidate.count() && (!interval.count() || candidate < interval))
+                        interval = candidate;
                 }
-                const auto candidate = jark::FramePacer::fromRefreshRate(rate.Numerator, rate.Denominator);
-                // 镜像输出共享源设备时按最高刷新率尽力，避免拖累其中的高刷屏。
-                if (candidate.count() && (!interval.count() || candidate < interval))
-                    interval = candidate;
             }
             break;
         }
@@ -577,10 +720,74 @@ void D3D11App::refreshDisplayTiming() {
     const bool changed = m_framePacer.setInterval(interval, jark::FramePacer::Clock::now());
     if (changed)
         markPresentRequested();
+    refreshDisplayHdrInfo(monitor, sdrWhiteNitsFromConfig);
     JARK_LOG("显示节拍：{} rate={:.4f}Hz interval={:.6f}ms{}",
         hasMonitor ? jarkUtils::wstringToUtf8(info.szDevice) : "unknown",
         interval.count() ? 1e9 / interval.count() : 0.0, interval.count() / 1e6,
         rateOverride && *rateOverride ? "（测试覆盖）" : "");
+}
+
+void D3D11App::refreshDisplayHdrInfo(HMONITOR monitor, float sdrWhiteNitsFromConfig) {
+    DisplayHdrInfo next{};
+    next.sdrWhiteLevel = sdrWhiteNitsFromConfig > 0.0f ? std::clamp(sdrWhiteNitsFromConfig, 80.0f, 480.0f) : 200.0f;
+
+    const char* hdrOverride = ::getenv("JARKVIEWER_TEST_HDR_DISPLAY");
+    if (hdrOverride && *hdrOverride) {
+        int enabled = 0;
+        float maxNits = 400.0f;
+        float sdrNits = next.sdrWhiteLevel;
+        const int parsed = std::sscanf(hdrOverride, "%d,%f,%f", &enabled, &maxNits, &sdrNits);
+        if (parsed >= 1) {
+            next.hdrEnabled = enabled != 0;
+            next.maxLuminance = (std::max)(80.0f, maxNits);
+            next.sdrWhiteLevel = std::clamp(sdrNits, 80.0f, 480.0f);
+        }
+    }
+    else if (monitor && m_pD3DDevice) {
+        IDXGIDevice* dxgiDevice = nullptr;
+        IDXGIAdapter* adapter = nullptr;
+        if (SUCCEEDED(m_pD3DDevice->QueryInterface(IID_PPV_ARGS(&dxgiDevice))) && dxgiDevice) {
+            if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) && adapter) {
+                for (UINT i = 0;; ++i) {
+                    IDXGIOutput* output = nullptr;
+                    if (adapter->EnumOutputs(i, &output) == DXGI_ERROR_NOT_FOUND || !output)
+                        break;
+                    DXGI_OUTPUT_DESC desc{};
+                    if (SUCCEEDED(output->GetDesc(&desc)) && desc.Monitor == monitor) {
+                        IDXGIOutput6* output6 = nullptr;
+                        if (SUCCEEDED(output->QueryInterface(IID_PPV_ARGS(&output6))) && output6) {
+                            DXGI_OUTPUT_DESC1 desc1{};
+                            if (SUCCEEDED(output6->GetDesc1(&desc1))) {
+                                next.hdrEnabled = (desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+                                next.maxLuminance = desc1.MaxLuminance > 80.0f ? desc1.MaxLuminance : 400.0f;
+                            }
+                            output6->Release();
+                        }
+                        output->Release();
+                        break;
+                    }
+                    output->Release();
+                }
+                adapter->Release();
+            }
+            dxgiDevice->Release();
+        }
+    }
+
+    const bool hdrChanged = next.hdrEnabled != m_displayHdr.hdrEnabled ||
+        std::abs(next.maxLuminance - m_displayHdr.maxLuminance) > 1.0f ||
+        std::abs(next.sdrWhiteLevel - m_displayHdr.sdrWhiteLevel) > 1.0f;
+    m_displayHdr = next;
+    if (hdrChanged) {
+        JARK_LOG("显示器 HDR 状态：enabled={} max={:.0f} nits sdrWhite={:.0f} nits headroom={:.2f}x",
+            m_displayHdr.hdrEnabled ? "true" : "false",
+            m_displayHdr.maxLuminance, m_displayHdr.sdrWhiteLevel, m_displayHdr.headroom());
+        if (!m_displayHdr.hdrEnabled && m_hdrSwapChainActive)
+            ensureSwapChainHdrMode(false);
+        else if (m_gpuCanvas)
+            m_gpuCanvas->setHdrDisplay({ m_hdrSwapChainActive, m_displayHdr.headroom(), m_displayHdr.sdrWhiteScale() });
+        markPresentRequested();
+    }
 }
 
 // 后缓冲 = 最近一次上传的画布；所有调用者共享显示节拍，尺寸消息也不能绕过它。
@@ -607,14 +814,27 @@ void D3D11App::PresentFrame() {
 
     auto& ui = jark::ui::UiHost::instance();
     if (ui.ready()) {
-        if (m_pBackBufferRTV)
-            m_pD3DDeviceContext->OMSetRenderTargets(1, &m_pBackBufferRTV, nullptr);
-
         static const bool skipUi = ::getenv("JARKVIEWER_NO_UI") != nullptr;
         if (!skipUi) {
-            ui.newFrame();
-            DrawUi();
-            ui.renderDrawData();
+            if (m_hdrSwapChainActive && m_pUiSdrRTV && m_pUiSdrSRV && m_gpuCanvas) {
+                const float clearTransparent[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
+                m_pD3DDeviceContext->ClearRenderTargetView(m_pUiSdrRTV, clearTransparent);
+                m_pD3DDeviceContext->OMSetRenderTargets(1, &m_pUiSdrRTV, nullptr);
+                ui.newFrame();
+                DrawUi();
+                ui.renderDrawData();
+                if (m_pBackBufferRTV)
+                    m_gpuCanvas->compositeSdrOverlay(m_pBackBufferRTV, m_pUiSdrSRV,
+                        { static_cast<int>(m_stagingWidth), static_cast<int>(m_stagingHeight) },
+                        m_displayHdr.sdrWhiteScale());
+            }
+            else {
+                if (m_pBackBufferRTV)
+                    m_pD3DDeviceContext->OMSetRenderTargets(1, &m_pBackBufferRTV, nullptr);
+                ui.newFrame();
+                DrawUi();
+                ui.renderDrawData();
+            }
         }
     }
 
@@ -632,6 +852,8 @@ void D3D11App::PresentUiOnly() {
 
 void D3D11App::DiscardDeviceResources() {
     m_gpuCanvas.reset();
+    releaseUiSdrOverlayTarget();
+    m_hdrSwapChainActive = false;
     SafeRelease(m_pStagingTexture);
     SafeRelease(m_pBackBufferRTV);
     SafeRelease(m_pSwapChain);

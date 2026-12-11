@@ -3,6 +3,7 @@
 #include "FormatSniffer.h"
 #include "ImageDatabase.h"
 #include "ColorManager.h"
+#include "HdrImage.h"
 #include "AudioOutput.h"
 #include "AudioSpectrumAnalyzer.h"
 #include "lcms2.h"
@@ -3802,6 +3803,103 @@ namespace {
         return report;
     }
 
+    std::string runHdrTest(const std::vector<std::wstring>& targets) {
+        std::ostringstream out;
+        int passed = 0;
+        int failed = 0;
+        auto check = [&](bool cond, std::string_view name) {
+            if (cond) {
+                ++passed;
+                out << "[PASS] " << name << '\n';
+            }
+            else {
+                ++failed;
+                out << "[FAIL] " << name << '\n';
+            }
+        };
+
+        // 1) Adobe hdrgm XMP 解析与权重/求值
+        {
+            constexpr std::string_view kSampleXmp =
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
+                "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+                "<rdf:Description rdf:about=\"\" xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" "
+                "hdrgm:Version=\"1.0\" hdrgm:GainMapMin=\"0.0\" hdrgm:GainMapMax=\"2.0\" "
+                "hdrgm:HDRCapacityMin=\"0.0\" hdrgm:HDRCapacityMax=\"2.0\" "
+                "hdrgm:OffsetSDR=\"0.0\" hdrgm:OffsetHDR=\"0.0\"/>"
+                "</rdf:RDF></x:xmpmeta>";
+            jark::GainMapMetadata meta{};
+            check(jark::parseAdobeGainMapXmp(kSampleXmp, meta), "adobe_hdrgm_xmp_attr");
+            check(std::abs(meta.computeWeight(1.0f) - 0.0f) < 1e-4f, "gainmap_weight_sdr");
+            check(std::abs(meta.computeWeight(2.0f) - 0.5f) < 1e-4f, "gainmap_weight_hdr400");
+            check(std::abs(meta.computeWeight(4.0f) - 1.0f) < 1e-4f, "gainmap_weight_full");
+
+            constexpr std::array<float, 9> kId{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+            const auto sdrWhite = jark::evaluateGainMapScRgb({ 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f }, meta, kId, 1.0f, 2.5f);
+            check(std::abs(sdrWhite[0] - 2.5f) < 1e-3f, "gainmap_eval_sdr_matches_white_scale");
+            const auto hdr400 = jark::evaluateGainMapScRgb({ 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f }, meta, kId, 2.0f, 2.5f);
+            check(std::abs(hdr400[0] - 5.0f) < 1e-3f, "gainmap_eval_hdr400_boosts_to_400nits");
+        }
+
+        // 2) ISO 21496-1 二进制载荷解析
+        {
+            std::vector<uint8_t> bin;
+            auto pushBe16 = [&](uint16_t v) { bin.push_back(uint8_t(v >> 8)); bin.push_back(uint8_t(v)); };
+            auto pushBe32 = [&](uint32_t v) {
+                bin.push_back(uint8_t(v >> 24)); bin.push_back(uint8_t(v >> 16));
+                bin.push_back(uint8_t(v >> 8)); bin.push_back(uint8_t(v));
+            };
+            pushBe16(0); // minVersion
+            pushBe16(0); // writerVersion
+            bin.push_back(0x40); // single channel, useBaseColorSpace
+            pushBe32(0); pushBe32(1);   // baseHeadroom = 0
+            pushBe32(25); pushBe32(10); // altHeadroom = 2.5
+            pushBe32(0); pushBe32(1);   // gainMapMin = 0
+            pushBe32(25); pushBe32(10); // gainMapMax = 2.5
+            pushBe32(1); pushBe32(1);   // gamma = 1.0
+            pushBe32(1); pushBe32(64);  // baseOffset
+            pushBe32(1); pushBe32(64);  // altOffset
+            jark::GainMapMetadata isoMeta{};
+            check(jark::parseIso21496GainMap(bin, isoMeta) &&
+                std::abs(isoMeta.gainMapMax[0] - 2.5f) < 1e-4f &&
+                std::abs(isoMeta.hdrCapacityMax - 2.5f) < 1e-4f, "iso21496_binary_parse");
+        }
+
+        // 3) 线性浮点 HDR 识别与 SDR 浮点过滤
+        {
+            cv::Mat hdrFloat(8, 8, CV_32FC3, cv::Scalar(0.5f, 1.0f, 3.5f));
+            auto hdr = jark::tryBuildLinearHdr(hdrFloat);
+            check(hdr && hdr->kind == jark::HdrKind::LinearFloat && hdr->isValid(), "linear_float_hdr_detected");
+            cv::Mat sdrFloat(8, 8, CV_32FC3, cv::Scalar(0.2f, 0.5f, 1.0f));
+            check(!jark::tryBuildLinearHdr(sdrFloat), "linear_float_sdr_ignored");
+        }
+
+        // 4) 可选真实 Ultra HDR 样本验证
+        if (!targets.empty()) {
+            ImageDatabase db(false);
+            for (const auto& target : targets) {
+                auto asset = db.loader(target);
+                const bool ok = asset.hdrImage && asset.hdrImage->isValid() &&
+                    asset.hdrImage->kind == jark::HdrKind::GainMap &&
+                    !asset.primaryFrame.empty();
+                if (ok) {
+                    out << std::format("[FILE] {} primary={}x{} hdr={} gainMap={}x{} mat00={:.5f}\n",
+                        utf8(target), asset.primaryFrame.cols, asset.primaryFrame.rows,
+                        asset.hdrImage->description, asset.hdrImage->gainMap.cols, asset.hdrImage->gainMap.rows,
+                        asset.hdrImage->baseToRec709[0]);
+                }
+                else {
+                    out << std::format("[FILE] {} NO_HDR primary={}x{}\n",
+                        utf8(target), asset.primaryFrame.cols, asset.primaryFrame.rows);
+                }
+                check(ok, "file_hdr_decoded");
+            }
+        }
+
+        out << std::format("SUMMARY passed={} failed={}\n", passed, failed);
+        return out.str();
+    }
+
 } // namespace
 
 int runDecodeProbe(const std::vector<std::wstring>& argv) {
@@ -3840,6 +3938,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     bool annotateTest = false;
     bool navigationTest = false;
     bool colorTest = false;
+    bool hdrTest = false;
     bool resampleTest = false;
     bool cacheTest = false;
     bool spectrumTest = false;
@@ -3911,6 +4010,10 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         }
         if (argv[i] == L"--color-test") {
             colorTest = true;
+            continue;
+        }
+        if (argv[i] == L"--hdr-test") {
+            hdrTest = true;
             continue;
         }
         if (argv[i] == L"--resample-test") {
@@ -4063,7 +4166,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
 
     // 合成类自检不需要输入文件（用合成底图/纯逻辑断言），用真实图片只是额外输出可视化结果
-    if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !printTest && !cacheTest && thumbnailWriter < 0) {
+    if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !hdrTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !printTest && !cacheTest && thumbnailWriter < 0) {
         std::println("usage: JarkViewer.exe --probe <file> [<file>...] [--out <report>]");
         return 2;
     }
@@ -4102,6 +4205,11 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
     if (colorTest) {
         const auto text = runColorTest();
+        emit(text);
+        return text.find("FAIL") == std::string::npos ? 0 : 1;
+    }
+    if (hdrTest) {
+        const auto text = runHdrTest(targets);
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }

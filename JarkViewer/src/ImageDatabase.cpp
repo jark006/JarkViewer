@@ -17,6 +17,7 @@
 #include "MediaPlayer.h"
 #include "PsdDecoder.h"
 #include "AdditionalImageFormats.h"
+#include "HdrImage.h"
 #include "ImageResampler.h"
 #include "VectorImage.h"
 
@@ -3140,6 +3141,19 @@ ImageAsset ImageDatabase::loadMotionPhoto(wstring_view path, std::span<const uin
 
     if (GlobalVar::settingParameter.enableColorManagement && !isJPG)
         imageAsset.iccProfile = readHeifIccProfile(fileBuf);
+
+    if (isJPG && (findBytes(fileBuf.data(), fileBuf.data() + fileBuf.size(), "GainMap") != nullptr ||
+        findBytes(fileBuf.data(), fileBuf.data() + fileBuf.size(), "MPF") != nullptr)) {
+        auto embeddedIcc = ColorManager::readEmbeddedIccProfile(path, fileBuf);
+        if (auto hdr = jark::tryExtractJpegUltraHdr(fileBuf, imageAsset.primaryFrame, exifDetail.orientation, embeddedIcc)) {
+            if (!imageAsset.exifInfo.empty() && imageAsset.exifInfo.back() != '\n')
+                imageAsset.exifInfo += '\n';
+            imageAsset.exifInfo += std::format("HDR: {}\n", hdr->description);
+            imageAsset.hdrImage = std::move(hdr);
+        }
+        if (GlobalVar::settingParameter.enableColorManagement && imageAsset.iccProfile.empty() && !embeddedIcc.empty())
+            imageAsset.iccProfile = std::move(embeddedIcc);
+    }
     return imageAsset;
 }
 
@@ -3708,6 +3722,14 @@ std::vector<uint8_t> ImageDatabase::readIccProfile(const std::wstring& path) {
 ImageAsset ImageDatabase::loader(const wstring& path) {
     auto imageAsset = myLoader(path);
     JARK_LOG("{}", parseImageAssetInfo(path, imageAsset));
+    if (!imageAsset.hdrImage && imageAsset.primaryFrame.depth() == CV_32F) {
+        if (auto hdr = jark::tryBuildLinearHdr(imageAsset.primaryFrame)) {
+            if (!imageAsset.exifInfo.empty() && imageAsset.exifInfo.back() != '\n')
+                imageAsset.exifInfo += '\n';
+            imageAsset.exifInfo += std::format("HDR: {}\n", hdr->description);
+            imageAsset.hdrImage = std::move(hdr);
+        }
+    }
     convertImageAssetToCV_8U(imageAsset);
 
     if (GlobalVar::settingParameter.enableColorManagement) {

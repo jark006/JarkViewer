@@ -1455,6 +1455,8 @@ constexpr LocalizedEntry<UIStringId> UIStringEntries[] = {
         "Maintenez Shift pour ancrer la fenêtre.", "Zum Andocken Shift gedrückt halten.", "Mantenga Shift para acoplar la ventana.", "Mantenha Shift premido para encaixar a janela.", "विंडो डॉक करने के लिए Shift दबाए रखें।"}},
     {UIStringId::ImGuiDragToUndock, {"单击并拖动以移动或取消停靠整个分组。", "按住並拖曳以移動或取消停駐整個群組。", "Click and drag to move or undock the whole group.", "ドラッグしてグループ全体を移動またはドッキング解除します。", "클릭한 채 끌어 그룹 전체를 이동하거나 도킹 해제하세요.", "Перетащите, чтобы переместить или открепить всю группу.",
         "Faites glisser pour déplacer ou détacher tout le groupe.", "Ziehen, um die gesamte Gruppe zu verschieben oder abzudocken.", "Haga clic y arrastre para mover o desacoplar todo el grupo.", "Clique e arraste para mover ou desencaixar todo o grupo.", "पूरा समूह खिसकाने या अनडॉक करने के लिए क्लिक करके खींचें।"}},
+    {UIStringId::HDRDisplay, {"HDR 显示", "HDR 顯示", "HDR display", "HDR 表示", "HDR 표시", "HDR-отображение",
+        "Affichage HDR", "HDR-Anzeige", "Pantalla HDR", "Ecrã HDR", "HDR प्रदर्शन"}},
 };
 static_assert(hasEveryIdOnce(UIStringEntries, static_cast<size_t>(UIStringId::Count)),
               "UIStringId IDs must be unique and complete");

@@ -5,6 +5,7 @@
 #include "UiHost.h"
 #include "EditorWindow.h"
 #include "CanvasRenderer.h"
+#include "HdrImage.h"
 #include "ImageResampler.h"
 #include "InfoScreen.h"
 #include "NavigationOverlay.h"
@@ -1637,6 +1638,18 @@ public:
             view.sourceHeight = detail->detailHeight;
         }
         const cv::Size canvasSize(winWidth, winHeight);
+        const bool wantHdr = GlobalVar::settingParameter.enableHdrDisplay &&
+            curPar.imageAssetPtr && curPar.imageAssetPtr->hdrImage &&
+            curPar.imageAssetPtr->hdrImage->isValid() && !view.sourcePreRotated && isHdrDisplayAvailable();
+        if (ensureSwapChainHdrMode(wantHdr) && wantHdr) {
+            if (PresentHdrImage(*curPar.imageAssetPtr->hdrImage, view, curPar.sourceToken)) {
+                gpuFallbackSource_.release();
+                gpuFallbackImage_.release();
+                gpuFallbackNative_ = false;
+                return true;
+            }
+            ensureSwapChainHdrMode(false);
+        }
         if (m_gpuCanvas && curPar.imageAssetPtr && !curPar.imageAssetPtr->displayPyramid.empty() &&
             source.data == curPar.imageAssetPtr->primaryFrame.data && !view.sourcePreRotated) {
             const double scale = static_cast<double>(view.zoom) / view.zoomBase;

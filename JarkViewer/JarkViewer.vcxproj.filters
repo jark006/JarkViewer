@@ -414,6 +414,9 @@
     <ClCompile Include="src\GpuCanvasRenderer.cpp">
       <Filter>Image</Filter>
     </ClCompile>
+    <ClCompile Include="src\HdrImage.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
     <ClCompile Include="src\ImageAdjust.cpp">
       <Filter>Image</Filter>
     </ClCompile>
@@ -567,6 +570,9 @@
       <Filter>Image</Filter>
     </ClInclude>
     <ClInclude Include="include\GpuCanvasRenderer.h">
+      <Filter>Image</Filter>
+    </ClInclude>
+    <ClInclude Include="include\HdrImage.h">
       <Filter>Image</Filter>
     </ClInclude>
     <ClInclude Include="include\ImageAdjust.h">

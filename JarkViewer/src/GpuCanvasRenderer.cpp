@@ -1,6 +1,7 @@
 #include "GpuCanvasRenderer.h"
 
 #include "GpuVideoFrame.h"
+#include "HdrImage.h"
 #include "jarkUtils.h"
 
 #include <d3d11_1.h>
@@ -29,9 +30,24 @@ cbuffer Canvas : register(b0) {
     float4 gridLight;
     float4 options; // mip level, border, inverse rotation cos/sin
 };
+cbuffer HdrParams : register(b1) {
+    float4 gainMapMin;     // xyz = gainMapMin (log2), w = hdrMode (0=SDR, 1=GainMap, 2=LinearFloat)
+    float4 gainMapMax;     // xyz = gainMapMax (log2), w = weight (W)
+    float4 gainMapGamma;   // xyz = 1/gamma, w = sdrWhiteScale (sdrWhiteNits / 80)
+    float4 offsetSdr;      // xyz = offsetSdr, w = outputScRgb (0/1)
+    float4 offsetHdr;      // xyz = offsetHdr, w = gainMapSingleChannel (0/1)
+    float4 colorMatrix0;   // xyz = row 0 of baseLinear -> Rec.709 linear, w = displayHeadroom
+    float4 colorMatrix1;   // xyz = row 1
+    float4 colorMatrix2;   // xyz = row 2
+};
 Texture2D image : register(t0);
+Texture2D gainMapTex : register(t1);
 SamplerState pointSampler : register(s0);
 SamplerState linearSampler : register(s1);
+float3 srgbToLinear(float3 c) {
+    c = max(c, 0.0);
+    return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
 float4 vs(uint id : SV_VertexID) : SV_Position {
     float2 uv = float2((id << 1) & 2, id & 2);
     return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
@@ -59,8 +75,15 @@ float4 filtered(float2 uv) {
         }
     }
     // 预乘分量不能大于 alpha，Lanczos 的负瓣须夹取，避免透明边缘出亮/暗光环。
-    value = saturate(value / max(weights, 0.00001));
-    value.rgb = min(value.rgb, value.a);
+    // LinearFloat 模式下高光可超过 1.0，不进行 saturate 上限裁切。
+    value /= max(weights, 0.00001);
+    if (gainMapMin.w < 1.5) {
+        value = saturate(value);
+        value.rgb = min(value.rgb, value.a);
+    } else {
+        value.rgb = max(value.rgb, 0.0);
+        value.a = saturate(value.a);
+    }
     return value;
 }
 float4 ps(float4 position : SV_Position) : SV_Target {
@@ -75,19 +98,69 @@ float4 ps(float4 position : SV_Position) : SV_Target {
     float2 q = (canvasPosition - imageRect.xy) / imageRect.zw;
     if (any(q < 0) || any(q >= 1)) {
         float2 b = canvasPosition - imageRect.xy;
+        float4 bg = background;
         if (options.y > 0.5 && all(b >= -1) && all(b < imageRect.zw + 1))
-            return float4(0.5019608, 0.5019608, 0.5019608, 1);
-        return background;
+            bg = float4(0.5019608, 0.5019608, 0.5019608, 1);
+        if (offsetSdr.w > 0.5)
+            return float4(srgbToLinear(bg.rgb) * gainMapGamma.w, 1);
+        return bg;
     }
     q = (q - sourceRegion.xy) / sourceRegion.zw;
-    if (any(q < 0) || any(q > 1)) return background;
+    if (any(q < 0) || any(q > 1)) {
+        if (offsetSdr.w > 0.5)
+            return float4(srgbToLinear(background.rgb) * gainMapGamma.w, 1);
+        return background;
+    }
     float2 uv = q;
     if (sampling.z > 2.5) uv = float2(q.y, 1 - q.x);
     else if (sampling.z > 1.5) uv = 1 - q;
     else if (sampling.z > 0.5) uv = float2(1 - q.y, q.x);
     float4 color = filtered(uv);
     float4 grid = (((uint(position.x) / 16 + uint(position.y) / 16) & 1) != 0) ? gridDark : gridLight;
-    return float4(color.rgb + grid.rgb * (1 - color.a), 1);
+    if (offsetSdr.w < 0.5)
+        return float4(color.rgb + grid.rgb * (1 - color.a), 1);
+    float3 gridLin = srgbToLinear(grid.rgb) * gainMapGamma.w;
+    if (gainMapMin.w > 1.5) {
+        float3 linRgb = max(color.rgb, 0.0);
+        return float4(linRgb * gainMapGamma.w + gridLin * (1 - color.a), 1);
+    }
+    if (gainMapMin.w > 0.5) {
+        float3 baseSrgb = color.a > 0.0001 ? saturate(color.rgb / color.a) : float3(0, 0, 0);
+        float3 baseLin = srgbToLinear(baseSrgb);
+        float3 gSample = gainMapTex.SampleLevel(linearSampler, uv, 0).rgb;
+        if (offsetHdr.w > 0.5)
+            gSample = gSample.rrr;
+        float3 gPow = pow(saturate(gSample), gainMapGamma.rgb);
+        float3 logBoost = lerp(gainMapMin.rgb, gainMapMax.rgb, gPow);
+        float3 hdrBaseLin = (baseLin + offsetSdr.rgb) * exp2(logBoost * gainMapMax.w) - offsetHdr.rgb;
+        float3 hdrRec709 = float3(
+            dot(colorMatrix0.xyz, hdrBaseLin),
+            dot(colorMatrix1.xyz, hdrBaseLin),
+            dot(colorMatrix2.xyz, hdrBaseLin));
+        return float4(hdrRec709 * gainMapGamma.w * color.a + gridLin * (1 - color.a), 1);
+    }
+    float3 sdrRgb = color.a > 0.0001 ? saturate(color.rgb / color.a) : float3(0, 0, 0);
+    return float4(srgbToLinear(sdrRgb) * gainMapGamma.w * color.a + gridLin * (1 - color.a), 1);
+}
+)hlsl";
+
+// HDR 模式下把离屏 SDR ImGui 浮层转线性 scRGB 并按 SDR 白点亮度叠加到主后缓冲。
+constexpr char kOverlayCompositeShader[] = R"hlsl(
+cbuffer OverlayParams : register(b0) {
+    float4 params; // x = sdrWhiteScale
+};
+Texture2D overlayTex : register(t0);
+float3 srgbToLinear(float3 c) {
+    c = max(c, 0.0);
+    return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
+float4 ps(float4 position : SV_Position) : SV_Target {
+    float4 ui = overlayTex.Load(int3(int2(position.xy), 0));
+    if (ui.a <= 0.0001)
+        discard;
+    float3 srgb = saturate(ui.rgb / ui.a);
+    float3 scrgb = srgbToLinear(srgb) * params.x;
+    return float4(scrgb, ui.a);
 }
 )hlsl";
 
@@ -129,6 +202,37 @@ struct Constants {
     std::array<float, 4> options{};
 };
 
+struct HdrConstants {
+    std::array<float, 4> gainMapMin{};
+    std::array<float, 4> gainMapMax{};
+    std::array<float, 4> gainMapGamma{};
+    std::array<float, 4> offsetSdr{};
+    std::array<float, 4> offsetHdr{};
+    std::array<float, 4> colorMatrix0{};
+    std::array<float, 4> colorMatrix1{};
+    std::array<float, 4> colorMatrix2{};
+};
+
+struct OverlayConstants {
+    std::array<float, 4> params{};
+};
+
+uint16_t floatToHalf(float value) noexcept {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const uint32_t sign = (bits >> 16) & 0x8000u;
+    int32_t exp = static_cast<int32_t>((bits >> 23) & 0xFFu) - 127 + 15;
+    uint32_t mant = bits & 0x007FFFFFu;
+    if (exp <= 0) {
+        if (exp < -10) return static_cast<uint16_t>(sign);
+        mant = (mant | 0x00800000u) >> (1 - exp);
+        return static_cast<uint16_t>(sign | ((mant + 0x00001000u) >> 13));
+    }
+    if (exp >= 31)
+        return static_cast<uint16_t>(sign | 0x7BFFu); // clamp finite max
+    return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10) | ((mant + 0x00001000u) >> 13));
+}
+
 std::array<float, 4> colorVector(uint32_t color) {
     return { ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
         (color & 255) / 255.0f, 1.0f };
@@ -142,14 +246,29 @@ struct GpuCanvasRenderer::Impl {
     ComPtr<ID3D11VertexShader> vertexShader;
     ComPtr<ID3D11PixelShader> pixelShader;
     ComPtr<ID3D11PixelShader> transitionShader;
+    ComPtr<ID3D11PixelShader> overlayShader;
     ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11Buffer> hdrConstants;
+    ComPtr<ID3D11Buffer> overlayConstants;
     ComPtr<ID3D11SamplerState> pointSampler;
     ComPtr<ID3D11SamplerState> linearSampler;
     ComPtr<ID3D11RasterizerState> rasterizer;
     ComPtr<ID3D11BlendState> blend;
+    ComPtr<ID3D11BlendState> overlayBlend;
     ComPtr<ID3D11DepthStencilState> depth;
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11ShaderResourceView> imageView;
+    ComPtr<ID3D11Texture2D> gainMapTexture;
+    ComPtr<ID3D11ShaderResourceView> gainMapView;
+    DXGI_FORMAT textureFormat = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT gainMapFormat = DXGI_FORMAT_UNKNOWN;
+    int gainMapWidth = 0, gainMapHeight = 0;
+    HdrDisplayParams hdrDisplay;
+    int hdrMode = 0; // 0=SDR, 1=GainMap, 2=LinearFloat
+    GainMapMetadata hdrMeta;
+    std::array<float, 9> baseToRec709{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    bool gainMapSingleChannel = true;
+    cv::Mat retainedGainMap;
     ComPtr<ID3D11VideoDevice> videoDevice;
     ComPtr<ID3D11VideoContext> videoContext;
     ComPtr<ID3D11VideoProcessorEnumerator> videoEnumerator;
@@ -190,7 +309,7 @@ struct GpuCanvasRenderer::Impl {
         description.Width = size.width;
         description.Height = size.height;
         description.MipLevels = description.ArraySize = 1;
-        description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        description.Format = hdrDisplay.outputScRgb ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
         description.SampleDesc.Count = 1;
         description.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
         return SUCCEEDED(device->CreateTexture2D(&description, nullptr, &image)) &&
@@ -198,12 +317,12 @@ struct GpuCanvasRenderer::Impl {
             SUCCEEDED(device->CreateRenderTargetView(image.Get(), nullptr, &target));
     }
 
-    bool allocateImage(int newWidth, int newHeight) {
+    bool allocateImage(int newWidth, int newHeight, DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM) {
         // 超出设备纹理限制交给可视块 CPU 兜底，不删减源图或破坏巨大扫描件支持。
         const int limit = device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192;
         if (newWidth <= 0 || newHeight <= 0 || newWidth > limit || newHeight > limit)
             return false;
-        if (texture && width == newWidth && height == newHeight)
+        if (texture && width == newWidth && height == newHeight && textureFormat == format)
             return true;
         ComPtr<ID3D11Texture2D> nextTexture;
         ComPtr<ID3D11ShaderResourceView> nextView;
@@ -212,7 +331,7 @@ struct GpuCanvasRenderer::Impl {
         description.Height = newHeight;
         description.MipLevels = 0;
         description.ArraySize = 1;
-        description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        description.Format = format;
         description.SampleDesc.Count = 1;
         description.Usage = D3D11_USAGE_DEFAULT;
         description.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
@@ -225,7 +344,36 @@ struct GpuCanvasRenderer::Impl {
         videoOutput.Reset();
         width = newWidth;
         height = newHeight;
+        textureFormat = format;
         mipReady = false;
+        return true;
+    }
+
+    bool allocateGainMap(int newWidth, int newHeight, DXGI_FORMAT format) {
+        const int limit = device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192;
+        if (newWidth <= 0 || newHeight <= 0 || newWidth > limit || newHeight > limit)
+            return false;
+        if (gainMapTexture && gainMapWidth == newWidth && gainMapHeight == newHeight && gainMapFormat == format)
+            return true;
+        ComPtr<ID3D11Texture2D> nextTexture;
+        ComPtr<ID3D11ShaderResourceView> nextView;
+        D3D11_TEXTURE2D_DESC description{};
+        description.Width = newWidth;
+        description.Height = newHeight;
+        description.MipLevels = 1;
+        description.ArraySize = 1;
+        description.Format = format;
+        description.SampleDesc.Count = 1;
+        description.Usage = D3D11_USAGE_DEFAULT;
+        description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(device->CreateTexture2D(&description, nullptr, &nextTexture)) ||
+            FAILED(device->CreateShaderResourceView(nextTexture.Get(), nullptr, &nextView)))
+            return false;
+        gainMapTexture = std::move(nextTexture);
+        gainMapView = std::move(nextView);
+        gainMapWidth = newWidth;
+        gainMapHeight = newHeight;
+        gainMapFormat = format;
         return true;
     }
 };
@@ -255,12 +403,22 @@ bool GpuCanvasRenderer::initialize(ID3D11Device* device, ID3D11DeviceContext* co
     if (SUCCEEDED(D3DCompile(kTransitionShader, sizeof(kTransitionShader), nullptr, nullptr, nullptr,
         "ps", "ps_4_0", flags, 0, &transitionCode, &errors)))
         device->CreatePixelShader(transitionCode->GetBufferPointer(), transitionCode->GetBufferSize(), nullptr, &state.transitionShader);
+    ComPtr<ID3DBlob> overlayCode;
+    if (SUCCEEDED(D3DCompile(kOverlayCompositeShader, sizeof(kOverlayCompositeShader), nullptr, nullptr, nullptr,
+        "ps", "ps_4_0", flags, 0, &overlayCode, &errors)))
+        device->CreatePixelShader(overlayCode->GetBufferPointer(), overlayCode->GetBufferSize(), nullptr, &state.overlayShader);
     D3D11_BUFFER_DESC buffer{};
     buffer.ByteWidth = sizeof(Constants);
     buffer.Usage = D3D11_USAGE_DYNAMIC;
     buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     buffer.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     if (FAILED(device->CreateBuffer(&buffer, nullptr, &state.constants)))
+        return false;
+    buffer.ByteWidth = sizeof(HdrConstants);
+    if (FAILED(device->CreateBuffer(&buffer, nullptr, &state.hdrConstants)))
+        return false;
+    buffer.ByteWidth = sizeof(OverlayConstants);
+    if (FAILED(device->CreateBuffer(&buffer, nullptr, &state.overlayConstants)))
         return false;
     D3D11_SAMPLER_DESC sampler{};
     sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
@@ -277,9 +435,29 @@ bool GpuCanvasRenderer::initialize(ID3D11Device* device, ID3D11DeviceContext* co
     D3D11_BLEND_DESC blend{};
     blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     if (FAILED(device->CreateBlendState(&blend, &state.blend))) return false;
+    D3D11_BLEND_DESC overlayBlend{};
+    overlayBlend.RenderTarget[0].BlendEnable = TRUE;
+    overlayBlend.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    overlayBlend.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    overlayBlend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    overlayBlend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    overlayBlend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    overlayBlend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    overlayBlend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(device->CreateBlendState(&overlayBlend, &state.overlayBlend))) return false;
     D3D11_DEPTH_STENCIL_DESC depth{};
     if (FAILED(device->CreateDepthStencilState(&depth, &state.depth))) return false;
     return true;
+}
+
+void GpuCanvasRenderer::setHdrDisplay(const HdrDisplayParams& params) {
+    auto& state = *impl_;
+    if (state.hdrDisplay.outputScRgb != params.outputScRgb ||
+        std::abs(state.hdrDisplay.headroom - params.headroom) > 1e-4f ||
+        std::abs(state.hdrDisplay.sdrWhiteScale - params.sdrWhiteScale) > 1e-4f) {
+        state.hdrDisplay = params;
+        state.dirty = true;
+    }
 }
 
 bool GpuCanvasRenderer::setImage(const cv::Mat& source, const ViewState& view, uint64_t sourceToken) {
@@ -287,7 +465,7 @@ bool GpuCanvasRenderer::setImage(const cv::Mat& source, const ViewState& view, u
     if (!state.pixelShader || source.empty() || source.depth() != CV_8U ||
         (source.channels() != 1 && source.channels() != 3 && source.channels() != 4))
         return false;
-    if (!state.video && state.imageView && source.data == state.retainedSource.data &&
+    if (!state.video && state.hdrMode == 0 && state.imageView && source.data == state.retainedSource.data &&
         source.size() == state.retainedSource.size() && source.type() == state.retainedSource.type() &&
         sourceToken == state.sourceToken) {
         state.dirty = state.dirty || !(state.view == view);
@@ -295,7 +473,7 @@ bool GpuCanvasRenderer::setImage(const cv::Mat& source, const ViewState& view, u
         if (state.previousSnapshot) state.transitionNewReady = true;
         return true;
     }
-    if (!state.allocateImage(source.cols, source.rows)) return false;
+    if (!state.allocateImage(source.cols, source.rows, DXGI_FORMAT_B8G8R8A8_UNORM)) return false;
     cv::Mat bgra;
     if (source.channels() == 4) {
         // 只在源变化时预乘；硬解视频的整个路径不进入这里。
@@ -312,14 +490,117 @@ bool GpuCanvasRenderer::setImage(const cv::Mat& source, const ViewState& view, u
     state.context->GenerateMips(state.imageView.Get());
     state.mipReady = true;
     state.retainedSource = source; // 保持源生命周期，地址复用不会命中旧纹理。
+    state.retainedGainMap.release();
     state.sourceToken = sourceToken;
     state.retainedVideo = {};
     state.view = view;
     state.video = false;
+    state.hdrMode = 0;
     state.videoRotation = 0;
     state.dirty = true;
     if (state.previousSnapshot) state.transitionNewReady = true;
     JARK_LOG("GPU 画布：上传源图 {}x{}，视图变化复用纹理", source.cols, source.rows);
+    return true;
+}
+
+bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const ViewState& view, uint64_t sourceToken) {
+    auto& state = *impl_;
+    if (!state.pixelShader || !hdr.isValid())
+        return false;
+    const int targetMode = hdr.kind == HdrKind::GainMap ? 1 : 2;
+    if (!state.video && state.hdrMode == targetMode && state.imageView &&
+        hdr.baseImage.data == state.retainedSource.data && hdr.baseImage.size() == state.retainedSource.size() &&
+        hdr.baseImage.type() == state.retainedSource.type() && sourceToken == state.sourceToken &&
+        (targetMode != 1 || hdr.gainMap.data == state.retainedGainMap.data)) {
+        state.dirty = state.dirty || !(state.view == view);
+        state.view = view;
+        if (state.previousSnapshot) state.transitionNewReady = true;
+        return true;
+    }
+
+    if (hdr.kind == HdrKind::GainMap) {
+        const cv::Mat& base = hdr.baseImage;
+        if (base.depth() != CV_8U || (base.channels() != 1 && base.channels() != 3 && base.channels() != 4))
+            return false;
+        if (!state.allocateImage(base.cols, base.rows, DXGI_FORMAT_B8G8R8A8_UNORM))
+            return false;
+        cv::Mat bgra;
+        if (base.channels() == 4) {
+            bgra = base.clone();
+            for (int y = 0; y < bgra.rows; ++y) {
+                auto* pixels = bgra.ptr<cv::Vec4b>(y);
+                for (int x = 0; x < bgra.cols; ++x)
+                    for (int ch = 0; ch < 3; ++ch)
+                        pixels[x][ch] = static_cast<uchar>((pixels[x][ch] * pixels[x][3] + 127) / 255);
+            }
+        }
+        else {
+            cv::cvtColor(base, bgra, base.channels() == 3 ? cv::COLOR_BGR2BGRA : cv::COLOR_GRAY2BGRA);
+        }
+        state.context->UpdateSubresource(state.texture.Get(), 0, nullptr, bgra.data, static_cast<UINT>(bgra.step), 0);
+        state.context->GenerateMips(state.imageView.Get());
+
+        const cv::Mat& gm = hdr.gainMap;
+        if (gm.channels() == 1) {
+            if (!state.allocateGainMap(gm.cols, gm.rows, DXGI_FORMAT_R8_UNORM))
+                return false;
+            cv::Mat packed = gm.isContinuous() ? gm : gm.clone();
+            state.context->UpdateSubresource(state.gainMapTexture.Get(), 0, nullptr, packed.data, static_cast<UINT>(packed.step), 0);
+            state.gainMapSingleChannel = true;
+        }
+        else {
+            if (!state.allocateGainMap(gm.cols, gm.rows, DXGI_FORMAT_B8G8R8A8_UNORM))
+                return false;
+            cv::Mat gmBgra;
+            cv::cvtColor(gm, gmBgra, cv::COLOR_BGR2BGRA);
+            state.context->UpdateSubresource(state.gainMapTexture.Get(), 0, nullptr, gmBgra.data, static_cast<UINT>(gmBgra.step), 0);
+            state.gainMapSingleChannel = false;
+        }
+        state.hdrMeta = hdr.gainMapMetadata;
+        state.baseToRec709 = hdr.baseToRec709;
+        state.retainedGainMap = gm;
+        JARK_LOG("GPU HDR 画布：上传 Ultra HDR 基础图 {}x{} + 增益图 {}x{} ({}ch)",
+            base.cols, base.rows, gm.cols, gm.rows, gm.channels());
+    }
+    else {
+        const cv::Mat& src = hdr.baseImage;
+        if (src.depth() != CV_32F || (src.channels() != 3 && src.channels() != 4))
+            return false;
+        if (!state.allocateImage(src.cols, src.rows, DXGI_FORMAT_R16G16B16A16_FLOAT))
+            return false;
+        std::vector<uint16_t> halfRgba(static_cast<size_t>(src.cols) * src.rows * 4);
+        const int channels = src.channels();
+        for (int y = 0; y < src.rows; ++y) {
+            const float* row = src.ptr<float>(y);
+            uint16_t* dst = halfRgba.data() + static_cast<size_t>(y) * src.cols * 4;
+            for (int x = 0; x < src.cols; ++x) {
+                const float b = row[x * channels + 0];
+                const float g = row[x * channels + 1];
+                const float r = row[x * channels + 2];
+                const float a = channels == 4 ? std::clamp(row[x * channels + 3], 0.0f, 1.0f) : 1.0f;
+                dst[x * 4 + 0] = floatToHalf(std::isfinite(r) ? (std::max)(0.0f, r) * a : 0.0f);
+                dst[x * 4 + 1] = floatToHalf(std::isfinite(g) ? (std::max)(0.0f, g) * a : 0.0f);
+                dst[x * 4 + 2] = floatToHalf(std::isfinite(b) ? (std::max)(0.0f, b) * a : 0.0f);
+                dst[x * 4 + 3] = floatToHalf(a);
+            }
+        }
+        state.context->UpdateSubresource(state.texture.Get(), 0, nullptr, halfRgba.data(),
+            static_cast<UINT>(src.cols * 4 * sizeof(uint16_t)), 0);
+        state.context->GenerateMips(state.imageView.Get());
+        state.retainedGainMap.release();
+        JARK_LOG("GPU HDR 画布：上传线性浮点 HDR {}x{}", src.cols, src.rows);
+    }
+
+    state.mipReady = true;
+    state.retainedSource = hdr.baseImage;
+    state.sourceToken = sourceToken;
+    state.retainedVideo = {};
+    state.view = view;
+    state.video = false;
+    state.hdrMode = targetMode;
+    state.videoRotation = 0;
+    state.dirty = true;
+    if (state.previousSnapshot) state.transitionNewReady = true;
     return true;
 }
 
@@ -399,9 +680,11 @@ bool GpuCanvasRenderer::setVideoFrame(const GpuVideoFrame& frame, const ViewStat
     if (FAILED(state.videoContext->VideoProcessorBlt(state.videoProcessor.Get(), state.videoOutput.Get(), 0, 1, &stream)))
         return false;
     state.retainedSource.release();
+    state.retainedGainMap.release();
     state.retainedVideo = frame;
     state.view = view;
     state.video = true;
+    state.hdrMode = 0;
     state.videoRotation = ((360 - frame.rotationDegrees) / 90) & 3;
     state.mipReady = false;
     state.dirty = true;
@@ -464,6 +747,21 @@ bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canva
     if (FAILED(state.context->Map(state.constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
     memcpy(mapped.pData, &values, sizeof(values));
     state.context->Unmap(state.constants.Get(), 0);
+
+    HdrConstants hdrValues{};
+    const float weight = state.hdrMode == 1 ? state.hdrMeta.computeWeight(state.hdrDisplay.headroom) : 0.0f;
+    hdrValues.gainMapMin = { state.hdrMeta.gainMapMin[0], state.hdrMeta.gainMapMin[1], state.hdrMeta.gainMapMin[2], static_cast<float>(state.hdrMode) };
+    hdrValues.gainMapMax = { state.hdrMeta.gainMapMax[0], state.hdrMeta.gainMapMax[1], state.hdrMeta.gainMapMax[2], weight };
+    hdrValues.gainMapGamma = { 1.0f / state.hdrMeta.gamma[0], 1.0f / state.hdrMeta.gamma[1], 1.0f / state.hdrMeta.gamma[2], state.hdrDisplay.sdrWhiteScale };
+    hdrValues.offsetSdr = { state.hdrMeta.offsetSdr[0], state.hdrMeta.offsetSdr[1], state.hdrMeta.offsetSdr[2], state.hdrDisplay.outputScRgb ? 1.0f : 0.0f };
+    hdrValues.offsetHdr = { state.hdrMeta.offsetHdr[0], state.hdrMeta.offsetHdr[1], state.hdrMeta.offsetHdr[2], state.gainMapSingleChannel ? 1.0f : 0.0f };
+    hdrValues.colorMatrix0 = { state.baseToRec709[0], state.baseToRec709[1], state.baseToRec709[2], state.hdrDisplay.headroom };
+    hdrValues.colorMatrix1 = { state.baseToRec709[3], state.baseToRec709[4], state.baseToRec709[5], 0.0f };
+    hdrValues.colorMatrix2 = { state.baseToRec709[6], state.baseToRec709[7], state.baseToRec709[8], 0.0f };
+    if (FAILED(state.context->Map(state.hdrConstants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    memcpy(mapped.pData, &hdrValues, sizeof(hdrValues));
+    state.context->Unmap(state.hdrConstants.Get(), 0);
+
     state.context->OMSetRenderTargets(1, &target, nullptr);
     state.context->OMSetBlendState(state.blend.Get(), nullptr, 0xffffffff);
     state.context->OMSetDepthStencilState(state.depth.Get(), 0);
@@ -475,15 +773,15 @@ bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canva
     state.context->VSSetShader(state.vertexShader.Get(), nullptr, 0);
     state.context->PSSetShader(state.pixelShader.Get(), nullptr, 0);
     state.context->GSSetShader(nullptr, nullptr, 0);
-    ID3D11Buffer* constants = state.constants.Get();
-    state.context->PSSetConstantBuffers(0, 1, &constants);
-    ID3D11ShaderResourceView* image = state.imageView.Get();
-    state.context->PSSetShaderResources(0, 1, &image);
+    ID3D11Buffer* cbs[]{ state.constants.Get(), state.hdrConstants.Get() };
+    state.context->PSSetConstantBuffers(0, 2, cbs);
+    ID3D11ShaderResourceView* srvs[]{ state.imageView.Get(), state.hdrMode == 1 ? state.gainMapView.Get() : nullptr };
+    state.context->PSSetShaderResources(0, 2, srvs);
     ID3D11SamplerState* samplers[]{ state.pointSampler.Get(), state.linearSampler.Get() };
     state.context->PSSetSamplers(0, 2, samplers);
     state.context->Draw(3, 0);
-    ID3D11ShaderResourceView* empty = nullptr;
-    state.context->PSSetShaderResources(0, 1, &empty);
+    ID3D11ShaderResourceView* empty[]{ nullptr, nullptr };
+    state.context->PSSetShaderResources(0, 2, empty);
     state.dirty = false;
     return true;
 }
@@ -617,14 +915,55 @@ bool GpuCanvasRenderer::draw(ID3D11RenderTargetView* target, cv::Size canvasSize
     return true;
 }
 
+bool GpuCanvasRenderer::compositeSdrOverlay(ID3D11RenderTargetView* target, ID3D11ShaderResourceView* overlay,
+    cv::Size canvasSize, float sdrWhiteScale) {
+    auto& state = *impl_;
+    if (!target || !overlay || !state.overlayShader || !state.overlayBlend || canvasSize.empty())
+        return false;
+    OverlayConstants values{};
+    values.params = { sdrWhiteScale, 0.0f, 0.0f, 0.0f };
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(state.context->Map(state.overlayConstants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+        return false;
+    memcpy(mapped.pData, &values, sizeof(values));
+    state.context->Unmap(state.overlayConstants.Get(), 0);
+
+    state.context->OMSetRenderTargets(1, &target, nullptr);
+    const float blendFactor[4]{ 0, 0, 0, 0 };
+    state.context->OMSetBlendState(state.overlayBlend.Get(), blendFactor, 0xffffffff);
+    state.context->OMSetDepthStencilState(state.depth.Get(), 0);
+    state.context->RSSetState(state.rasterizer.Get());
+    D3D11_VIEWPORT viewport{ 0, 0, static_cast<float>(canvasSize.width), static_cast<float>(canvasSize.height), 0, 1 };
+    state.context->RSSetViewports(1, &viewport);
+    state.context->IASetInputLayout(nullptr);
+    state.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    state.context->VSSetShader(state.vertexShader.Get(), nullptr, 0);
+    state.context->PSSetShader(state.overlayShader.Get(), nullptr, 0);
+    state.context->GSSetShader(nullptr, nullptr, 0);
+    ID3D11Buffer* cb = state.overlayConstants.Get();
+    state.context->PSSetConstantBuffers(0, 1, &cb);
+    state.context->PSSetShaderResources(0, 1, &overlay);
+    state.context->Draw(3, 0);
+    ID3D11ShaderResourceView* empty = nullptr;
+    state.context->PSSetShaderResources(0, 1, &empty);
+    return true;
+}
+
 void GpuCanvasRenderer::clear() {
     cancelTransition();
     impl_->imageView.Reset();
     impl_->texture.Reset();
+    impl_->gainMapView.Reset();
+    impl_->gainMapTexture.Reset();
     impl_->videoOutput.Reset();
     impl_->retainedSource.release();
+    impl_->retainedGainMap.release();
     impl_->retainedVideo = {};
     impl_->width = impl_->height = 0;
+    impl_->gainMapWidth = impl_->gainMapHeight = 0;
+    impl_->textureFormat = DXGI_FORMAT_UNKNOWN;
+    impl_->gainMapFormat = DXGI_FORMAT_UNKNOWN;
+    impl_->hdrMode = 0;
 }
 
 } // namespace jark
