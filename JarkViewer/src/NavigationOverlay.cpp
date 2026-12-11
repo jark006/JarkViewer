@@ -342,12 +342,12 @@ void NavigationOverlay::draw(const cv::Mat& source, ImVec2 screenOrigin, bool op
             draw->AddRect(topLeft(viewFrame_), bottomRight(viewFrame_), IM_COL32(255, 255, 255, 255), 0, 0, 1.5f * scale_);
         }
         draw->PopClipRect();
-        // 右上角收起按钮：常态只有一枚灰 ✕（尽量不抢画面），悬停时垫按钮底色并加亮
+        // 右上角收起按钮：常态只有一枚灰 ✕（尽量不抢画面），悬停时用红色底色并加亮
         if (!overviewClose_.empty()) {
             const bool closeHovered = contains(overviewClose_, mouse_);
             if (closeHovered)
                 draw->AddRectFilled(topLeft(overviewClose_), bottomRight(overviewClose_),
-                    ImGui::GetColorU32(ImGuiCol_ButtonHovered), radius);
+                    IM_COL32(200, 55, 55, 230), radius);
             const float inset = 5.0f * scale_;
             const ImU32 closeColor = closeHovered ? ImGui::GetColorU32(ImGuiCol_Text) : text;
             draw->AddLine(pos(overviewClose_.x + inset, overviewClose_.y + inset),

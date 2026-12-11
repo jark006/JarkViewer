@@ -285,6 +285,9 @@ public:
     bool histogramReady_ = false;
     std::string panelColorSpace_;
     cv::Rect2f exifPanelRect_{};
+    cv::Rect2f exifPanelClose_{};
+    bool exifPanelCloseHovered_ = false;
+    bool exifPanelClosePressed_ = false;
     float exifPanelScroll_ = 0.0f;
     float exifPanelMaxScroll_ = 0.0f;
     uint64_t prefetchSkips_ = 0;  // 因"当前图太大"跳过邻图预取的次数（EXIF 面板要显示）
@@ -321,6 +324,12 @@ public:
         return liveBadgeVisible_ &&
             x >= liveBadgeRect_.x && x < liveBadgeRect_.x + liveBadgeRect_.width &&
             y >= liveBadgeRect_.y && y < liveBadgeRect_.y + liveBadgeRect_.height;
+    }
+
+    bool exifPanelCloseHit(int x, int y) const {
+        return showExif && !hidesOverlayUi() &&
+            x >= exifPanelClose_.x && x < exifPanelClose_.x + exifPanelClose_.width &&
+            y >= exifPanelClose_.y && y < exifPanelClose_.y + exifPanelClose_.height;
     }
 
     CurImageParameter curPar;
@@ -794,6 +803,8 @@ public:
         navigation.cancel();
         setHomeButtonState(0);
         mouseIsPressing = false;
+        exifPanelClosePressed_ = false;
+        exifPanelCloseHovered_ = false;
         ctrlIsPressing = false;
         extraUIFlag = ShowExtraUI::none;
         cursorPosLast = cursorPos = CursorPos::centerArea;
@@ -804,6 +815,15 @@ public:
         syncNavigation();
         if (!mouseIsPressing && applyNavigationEvent(navigation.mouseDown({ x, y }, pointerButton(btnState))))
             return;
+        if (btnState == WM_LBUTTONDOWN && exifPanelCloseHit(x, y)) {
+            exifPanelClosePressed_ = true;
+            showExif = false;
+            exifPanelRect_ = {};
+            exifPanelClose_ = {};
+            exifPanelCloseHovered_ = false;
+            markPresentRequested();
+            return;
+        }
         // 按下前重算旧按钮命中，不能依赖上一条 mousemove 的位置。
         OnMouseMove(btnState, x, y);
 
@@ -881,6 +901,10 @@ public:
         switch ((uint64_t)btnState)
         {
         case WM_LBUTTONUP: {//左键
+            if (exifPanelClosePressed_) {
+                exifPanelClosePressed_ = false;
+                return;
+            }
             mouseIsPressing = false;
             if (homeButtonState == 2) { // 主页按钮：在按钮内抬起才算点击，等同 Ctrl+O
                 const bool inside = homeButtonHit(x, y);
@@ -923,6 +947,12 @@ public:
         syncNavigation();
         if (applyNavigationEvent(navigation.mouseMove({ x, y }, mouseIsPressing)))
             return;
+
+        const bool overExifClose = exifPanelCloseHit(x, y);
+        if (exifPanelCloseHovered_ != overExifClose) {
+            exifPanelCloseHovered_ = overExifClose;
+            markPresentRequested();
+        }
 
         // 「实况」角标悬停：进入的瞬间重播并出声（悬停本身就是"想听"的主动操作，设置静音也出声）
         const bool overBadge = liveBadgeHit(x, y);
@@ -1065,6 +1095,8 @@ public:
 
     void OnMouseLeave() override {
         navigation.mouseLeave();
+        mousePos = { -1, -1 };
+        exifPanelCloseHovered_ = false;
         setHomeButtonState(0);
         liveBadgeHovered_ = false;
         cursorPosLast = cursorPos = CursorPos::centerArea;
@@ -3090,8 +3122,10 @@ public:
 
     // EXIF/AI 提示词面板：半透明底 + 直方图/色彩空间/质量头部 + 可滚动的折行文本
     void drawExifPanel() {
+        exifPanelRect_ = {};
+        exifPanelClose_ = {};
+        exifPanelCloseHovered_ = false;
         if (hidesOverlayUi()) {
-            exifPanelRect_ = {}; // 不画时也要清掉面板矩形，否则滚轮还会落到"看不见的面板"上
             return;
         }
 
@@ -3109,12 +3143,38 @@ public:
         const float panelWidth = (winWidth - padding * 2.0f) / 4.0f;
         const float panelHeight = winHeight - padding * 2.0f;
         exifPanelRect_ = { padding, padding, panelWidth, panelHeight };
+        const float closeSize = 18.0f * scale;
+        exifPanelClose_ = { padding + panelWidth - closeSize - 4.0f * scale,
+            padding + 4.0f * scale, closeSize, closeSize };
+        exifPanelCloseHovered_ = exifPanelCloseHit(static_cast<int>(mousePos.x), static_cast<int>(mousePos.y));
 
         drawList->AddRectFilled(uiPos(padding, padding), uiPos(padding + panelWidth, padding + panelHeight),
             imColor(GlobalVar::currentTheme.BG_DEEP, m_hdrSwapChainActive ? 1.0f : 0.82f), 8.0f * scale);
         if (m_hdrSwapChainActive) {
             drawList->AddRect(uiPos(padding, padding), uiPos(padding + panelWidth, padding + panelHeight),
                 imColor(GlobalVar::currentTheme.FG_DEEP, 0.35f), 8.0f * scale);
+        }
+
+        // 右上角收起按钮：常态只有一枚灰 ✕，悬停时用红色底色并加亮，和鸟瞰控件保持一致。
+        if (!exifPanelClose_.empty()) {
+            if (exifPanelCloseHovered_)
+                drawList->AddRectFilled(uiPos(exifPanelClose_.x, exifPanelClose_.y),
+                    uiPos(exifPanelClose_.x + exifPanelClose_.width,
+                        exifPanelClose_.y + exifPanelClose_.height),
+                    IM_COL32(200, 55, 55, 230), 5.0f * scale);
+            const float inset = 5.0f * scale;
+            const ImU32 closeColor = exifPanelCloseHovered_
+                ? ImGui::GetColorU32(ImGuiCol_Text)
+                : ImGui::GetColorU32(ImGuiCol_TextDisabled);
+            drawList->AddLine(uiPos(exifPanelClose_.x + inset, exifPanelClose_.y + inset),
+                uiPos(exifPanelClose_.x + exifPanelClose_.width - inset,
+                    exifPanelClose_.y + exifPanelClose_.height - inset),
+                closeColor, 1.5f * scale);
+            drawList->AddLine(uiPos(exifPanelClose_.x + exifPanelClose_.width - inset,
+                    exifPanelClose_.y + inset),
+                uiPos(exifPanelClose_.x + inset,
+                    exifPanelClose_.y + exifPanelClose_.height - inset),
+                closeColor, 1.5f * scale);
         }
 
         const float contentLeft = padding + dp(10);
