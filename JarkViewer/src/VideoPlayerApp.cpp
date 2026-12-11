@@ -127,7 +127,7 @@ void VideoPlayerApp::dispatchPath(const std::wstring& path) {
 }
 
 void VideoPlayerApp::requestExit() {
-    PostMessageW(m_hWnd, WM_DESTROY, 0, 0);
+    PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
 }
 
 void VideoPlayerApp::recordPlaybackTime(int64_t now) {

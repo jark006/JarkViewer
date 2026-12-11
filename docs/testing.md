@@ -9,6 +9,7 @@
 | 改动 | 对应验证 |
 | --- | --- |
 | 解码路由、格式、EXIF、方向 | 生成语料的 `--probe --full`；EXIF 编码另跑 `--exif-test`；实开相关格式确认原图接管 |
+| 查看器旋转应用到文件 | `--probe --rotation-save-test --out <TEMP报告>`；`test_rotation_save.py` 覆盖 YES/NO/CANCEL、关闭和 JPEG/PNG/WebP/HEIC/HEIF EXIF 与像素保持 |
 | 几何、旋转、缩放 | `--navigation-test`、`--resample-test`；平滑阈值用 `test_gpu_rendering.py --sampling-only`（GPU 与 CPU/WARP 实际窗口像素，100%、150%、接近 200% 及 200%/250%） |
 | WASD 平移、反向设置、方向键缩放锚点 | `test_wasd_pan.py` |
 | 看图快捷键、功能键映射 | `test_viewer_shortcuts.py`（硬件/WARP；加减键中心缩放、方括号翻页、F1 帮助、F2 重命名、F3/F4 无动作），帮助页另跑 `test_help_page.py` |
@@ -112,6 +113,7 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `--svg-test` | CSS 折叠、直通 alpha、区域/旋转、filter/textPath 能力边界 |
 | `--sort-test` | 自然序、时间/大小排序及当前图片下标 |
 | `--exif-test` | UserComment 字符集前缀、UTF-16 端序/BOM/中文；十一种语言的子图/缩略图分组前缀、编号、未知字段与显示顺序 |
+| `--rotation-save-test` | 方向合成表、JPEG/PNG/WebP 静态容器 EXIF 更新、其它 EXIF 保留、像素不变及重开时的方向应用 |
 | `--print-test` | GDI 方向、颜色、行距及抖动布局；不提交打印作业 |
 | `--navigation-test` | 鸟瞰几何、定位和手势归属 |
 | `--thumbnail-test --out-dir <目录>` | 持久缓存、LRU、并发、清理 epoch 与本地解码兜底 |
@@ -174,6 +176,7 @@ python -I tools/test_help_page.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_theme_controls.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_wasd_pan.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_viewer_shortcuts.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_rotation_save.py --exe x64/Release/JarkViewer.exe --out <TEMP新目录>
 python -I tools/test_background.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_edge_hover.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_gui_focus.py
@@ -190,6 +193,8 @@ python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file
 `test_settings_storage.py` 在 TEMP 通过正常启动和退出验证 2.0 开关组合、同名原子替换、保存失败后的重试、窗口几何、Unicode 路径、关联、临时语言、无效字段回默认以及损坏或未知版本的保护。可追加 `--legacy-db <2.0生成的配置副本>` 核验正式版生成的设置。
 
 `test_native_modal_windows.py` 在硬件和 WARP 下用主窗口右下边缘按钮打开设置，等子窗口出现后在其外松手，再验证首个真实点击切换复选框。`test_print_preview.py --wheel-only` 可定向验证滑块滚轮。导航语料要有足够同目录图片（建议 20 张），缩略图带两侧可能留空，应点击当前图相邻的实际项目。文字回归必须同时断言输入变化和画布预览，不能只保存截图；Unicode `WM_CHAR` 只覆盖上屏结果，候选窗组字还需真实输入法检查。
+
+`test_rotation_save.py` 在 TEMP 生成 JPEG 并使用隔离程序副本，硬件/WARP 下分别验证切图和退出时的应用、放弃与取消；核对文件哈希、EXIF Orientation 和重开后的尺寸。`--rotation-save-test` 使用内存编码的 JPEG/PNG/WebP 与 HEVC 静态 HEIF 样本，检查方向合成、重复旋转、已有 Make 标签保留、像素不变、HEIF 已有 Orientation 原位更新与重开方向、无方向标签和含 irot HEIF 的拒绝保护。
 
 `test_background.py` 使用 `JARKVIEWER_BACKGROUND_TEST_DIRECTORY` 将生成背景与系统调用请求写入 TEMP，后台在该变量非空时绝不调用 Windows 设置接口；覆盖路径超出进程 TEMP 时失败，不回退真实设置。它通过系统原生菜单点击桌面/锁屏，核对完整图像、旋转、EXIF 方向、透明、GIF 首帧、LIVP 静态图、SVG、重复设置不同文件名和损坏输入置灰。`JARKVIEWER_BACKGROUND_TEST_DENIED=1` 仅在该模式内模拟系统拒绝，检查错误提示与本次输出清理。`--background-test` 另外验证 16 位 alpha、不可覆盖已有目标、取消/回收/重启，以及系统接口只读激活；所有自动回归不修改真实桌面、锁屏或组织策略。
 

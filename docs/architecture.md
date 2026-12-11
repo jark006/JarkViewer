@@ -54,6 +54,7 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 - 设置背景由查看器持有的 `BackgroundService` 在独立 MTA 线程解码/写入/调用系统接口，只交付结果，不持有 HWND 或 UI 图像。析构先 request_stop/join，准备阶段取消则不应用；已经进入系统调用则等待完成后退出。
 - `UpdateService` 跨查看器/播放器窗口交接保留状态，工作线程只发布数据，不持有 HWND 或 ImGui 对象。关闭设置不取消检查，取消按钮只发停止请求；WinHTTP 异步请求关闭后等最后一个 `HANDLE_CLOSING` 回调再释放请求状态与读缓冲区。`wWinMain` 结束窗口循环后、COM 反初始化前显式 shutdown/join，不能把活跃线程留到静态析构阶段。
 - 同进程换窗口前必须真正销毁旧 HWND：单独投递 `WM_DESTROY` 不会销毁窗口。`OnDestroy()` 防重入，并在窗口仍存活时先 `UiHost::shutdown()`，再 `DestroyWindow()`；否则后续消息可能调用已析构对象。
+- 正常关闭与音视频窗口交接先经过 `WM_CLOSE` / `OnRequestClose()`，由当前查看器完成待处理的用户决策后才销毁 HWND；不要从操作队列直接投递 `WM_DESTROY` 绕过关闭守卫。
 - `UiHost::init()` 接管新窗口前完整 shutdown / 重建；不能靠 HWND 或设备指针相等认定可复用，系统可能复用地址和句柄。
 
 ## 持久设置

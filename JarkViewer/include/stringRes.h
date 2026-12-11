@@ -749,7 +749,9 @@ enum class UIStringWideId : std::uint32_t {
     BatchRenameFailed = 83,
     BatchDecodeFileFailed = 84,
     BatchNoLiveVideoSkipped = 85,
-    Count = 86,
+    ApplyRotationBeforeLeaving = 86,
+    RotationApplyFailed = 87,
+    Count = 88,
 };
 
 const char* const getUIString(const uint32_t stringidx = 0);

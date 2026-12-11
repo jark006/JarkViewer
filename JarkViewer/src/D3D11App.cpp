@@ -982,12 +982,8 @@ void D3D11App::OnDestroy() {
     // 就会把新窗口的窗口过程改坏、它再也收不到任何消息。
     jark::ui::UiHost::instance().shutdown();
 
-    // 窗口必须**真的**销毁：退出走的是 PostMessage(WM_DESTROY)，那只调到这里，
-    // 窗口本身还活着。对象随后就被析构，于是下一条鼠标/DPI/输入法消息打在这个窗口上
-    // 就会调到已析构对象的纯虚函数（实测 `_purecall` → abort，退出码 0xC0000409）。
-    // 进程直接退出时看不出来，一旦首尾相接（看图窗口 ↔ 视频播放器窗口交换）就必然撞上。
-    // 真正的 WM_DESTROY（DestroyWindow 触发）走到这里时 DestroyWindow 会直接失败返回，
-    // 不会重入成无限递归。
+    // 窗口必须真的销毁：进程内看图/播放器交接后还会创建下一种窗口，不能留下仍指向
+    // 已析构对象的 HWND。DestroyWindow 在 WM_DESTROY 期间会直接失败返回，不会无限重入。
     if (IsWindow(m_hWnd))
         DestroyWindow(m_hWnd);
 }
@@ -1189,6 +1185,11 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         GlobalVar::isCurrentUIDarkMode = GlobalVar::settingParameter.UI_Mode == 0 ? GlobalVar::isSystemDarkMode : (GlobalVar::settingParameter.UI_Mode == 2);
         GlobalVar::isNeedUpdateTheme = true;
         break;
+
+    case WM_CLOSE:
+        if (pApp->OnRequestClose())
+            DestroyWindow(hwnd);
+        return 0;
 
     case WM_DESTROY:
     {

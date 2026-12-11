@@ -2,6 +2,7 @@
 
 #include "FormatSniffer.h"
 #include "ImageDatabase.h"
+#include "libheif/heif_properties.h"
 #include "ColorManager.h"
 #include "HdrImage.h"
 #include "AudioOutput.h"
@@ -3553,6 +3554,388 @@ namespace {
         return report;
     }
 
+    std::string runRotationSaveTest() {
+        std::string report;
+        int passed = 0, failed = 0;
+        const auto check = [&](bool ok, std::string_view name) {
+            ok ? ++passed : ++failed;
+            report += std::format("[{}] {}\n", ok ? "ok" : "FAIL", name);
+        };
+
+        static constexpr int expected[8][4] = {
+            { 1, 8, 3, 6 }, { 2, 5, 4, 7 }, { 3, 6, 1, 8 }, { 4, 7, 2, 5 },
+            { 5, 4, 7, 2 }, { 6, 1, 8, 3 }, { 7, 2, 5, 4 }, { 8, 3, 6, 1 },
+        };
+        for (int orientation = 1; orientation <= 8; ++orientation) {
+            for (int rotation = 0; rotation < 4; ++rotation) {
+                check(ImageDatabase::composeExifOrientation(orientation, rotation) ==
+                    expected[orientation - 1][rotation],
+                    std::format("EXIF {} 与查看器旋转 {} 合成", orientation, rotation));
+            }
+        }
+
+        // HEVC encoders may signal a clean-aperture crop when dimensions do not match coding blocks.
+        // A 16-pixel multiple keeps this generated HEIF sample free of non-identity clap metadata.
+        cv::Mat source(64, 80, CV_8UC3);
+        for (int y = 0; y < source.rows; ++y) {
+            auto* row = source.ptr<cv::Vec3b>(y);
+            for (int x = 0; x < source.cols; ++x)
+                row[x] = { static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 5),
+                    static_cast<uint8_t>((x + y) * 2) };
+        }
+
+        const auto orientationOf = [](std::span<const uint8_t> encoded, int& orientation,
+            std::string& make) {
+            try {
+                auto image = Exiv2::ImageFactory::open(encoded.data(), encoded.size());
+                if (!image)
+                    return false;
+                image->readMetadata();
+                orientation = 1;
+                make.clear();
+                for (const auto& tag : image->exifData()) {
+                    if (tag.key() == "Exif.Image.Orientation")
+                        orientation = static_cast<int>(tag.toInt64());
+                    else if (tag.key() == "Exif.Image.Make")
+                        make = tag.toString();
+                }
+                return true;
+            }
+            catch (...) {
+                return false;
+            }
+        };
+
+        const auto addMake = [](std::span<const uint8_t> encoded, std::vector<uint8_t>& output,
+            std::string& error) {
+            try {
+                auto io = std::make_unique<Exiv2::MemIo>(encoded.data(), encoded.size());
+                auto image = Exiv2::ImageFactory::open(std::move(io));
+                if (!image) {
+                    error = "ImageFactory returned null";
+                    return false;
+                }
+                const auto mode = image->checkMode(Exiv2::mdExif);
+                if (mode != Exiv2::amReadWrite) {
+                    error = std::format("imageType={} mdExif mode={}", static_cast<int>(image->imageType()),
+                        static_cast<int>(mode));
+                    return false;
+                }
+                image->readMetadata();
+                image->exifData()["Exif.Image.Make"] = std::string("JarkViewer probe");
+                image->writeMetadata();
+                auto& result = image->io();
+                const size_t size = result.size();
+                if (!size || size == SIZE_MAX) {
+                    error = std::format("invalid MemIo size {}", size);
+                    return false;
+                }
+                auto* bytes = result.mmap();
+                if (!bytes) {
+                    error = "MemIo mmap returned null";
+                    return false;
+                }
+                output.assign(bytes, bytes + size);
+                if (result.munmap() != 0) {
+                    error = "MemIo munmap failed";
+                    return false;
+                }
+                return true;
+            }
+            catch (const Exiv2::Error& exception) { error = exception.what(); }
+            catch (const std::exception& exception) { error = exception.what(); }
+            catch (...) {
+                error = "unknown exception";
+            }
+            return false;
+        };
+
+        const auto encodeHeif = [&](heif_orientation orientation, std::vector<uint8_t>& output,
+            bool includeExif = false) {
+            const auto releaseContext = [](heif_context* value) { heif_context_free(value); };
+            const auto releaseEncoder = [](heif_encoder* value) { heif_encoder_release(value); };
+            const auto releaseImage = [](heif_image* value) { heif_image_release(value); };
+            const auto releaseHandle = [](heif_image_handle* value) { heif_image_handle_release(value); };
+            std::unique_ptr<heif_context, decltype(releaseContext)> context(heif_context_alloc(), releaseContext);
+            if (!context)
+                return false;
+
+            heif_encoder* rawEncoder = nullptr;
+            if (heif_context_get_encoder_for_format(context.get(), heif_compression_HEVC, &rawEncoder).code)
+                return false;
+            std::unique_ptr<heif_encoder, decltype(releaseEncoder)> encoder(rawEncoder, releaseEncoder);
+            if (heif_encoder_set_lossy_quality(encoder.get(), 90).code)
+                return false;
+
+            heif_image* rawImage = nullptr;
+            if (heif_image_create(source.cols, source.rows, heif_colorspace_RGB,
+                heif_chroma_interleaved_RGB, &rawImage).code)
+                return false;
+            std::unique_ptr<heif_image, decltype(releaseImage)> image(rawImage, releaseImage);
+            if (heif_image_add_plane(image.get(), heif_channel_interleaved,
+                source.cols, source.rows, 8).code)
+                return false;
+            int stride = 0;
+            uint8_t* pixels = heif_image_get_plane(image.get(), heif_channel_interleaved, &stride);
+            if (!pixels || stride < source.cols * 3)
+                return false;
+            for (int y = 0; y < source.rows; ++y) {
+                const auto* input = source.ptr<cv::Vec3b>(y);
+                auto* outputRow = pixels + static_cast<size_t>(y) * stride;
+                for (int x = 0; x < source.cols; ++x) {
+                    outputRow[x * 3 + 0] = input[x][2];
+                    outputRow[x * 3 + 1] = input[x][1];
+                    outputRow[x * 3 + 2] = input[x][0];
+                }
+            }
+
+            heif_encoding_options* rawOptions = nullptr;
+            std::unique_ptr<heif_encoding_options, decltype(&heif_encoding_options_free)> options(
+                nullptr, heif_encoding_options_free);
+            if (orientation != heif_orientation_normal) {
+                rawOptions = heif_encoding_options_alloc();
+                if (!rawOptions)
+                    return false;
+                rawOptions->version = 5;
+                rawOptions->image_orientation = orientation;
+                options.reset(rawOptions);
+            }
+
+            heif_image_handle* rawHandle = nullptr;
+            if (heif_context_encode_image(context.get(), image.get(), encoder.get(),
+                options.get(), &rawHandle).code)
+                return false;
+            std::unique_ptr<heif_image_handle, decltype(releaseHandle)> handle(rawHandle, releaseHandle);
+
+            if (includeExif) {
+                // HEIF Exif item: four-byte offset followed by a tiny little-endian TIFF IFD0
+                // containing Make plus an existing Orientation SHORT value.
+                std::vector<uint8_t> exif{ 0, 0, 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0 };
+                const auto append16 = [&exif](uint16_t value) {
+                    exif.push_back(static_cast<uint8_t>(value));
+                    exif.push_back(static_cast<uint8_t>(value >> 8));
+                };
+                const auto append32 = [&exif](uint32_t value) {
+                    for (int shift = 0; shift < 32; shift += 8)
+                        exif.push_back(static_cast<uint8_t>(value >> shift));
+                };
+                append16(2); // two IFD0 entries
+                append16(0x010f); append16(2); append32(17); append32(38); // Make ASCII at TIFF offset 38
+                append16(0x0112); append16(3); append32(1); append16(1); append16(0); // Orientation=1
+                append32(0); // no next IFD
+                const char make[] = "JarkViewer probe";
+                exif.insert(exif.end(), std::begin(make), std::end(make));
+                if (heif_context_add_exif_metadata(context.get(), handle.get(), exif.data(),
+                    static_cast<int>(exif.size())).code)
+                    return false;
+            }
+
+            const heif_writer writer{
+                1,
+                [](heif_context*, const void* data, size_t size, void* userdata) -> heif_error {
+                    try {
+                        auto& bytes = *static_cast<std::vector<uint8_t>*>(userdata);
+                        const auto* begin = static_cast<const uint8_t*>(data);
+                        bytes.insert(bytes.end(), begin, begin + size);
+                        return heif_error_success;
+                    }
+                    catch (...) {
+                        return { heif_error_Memory_allocation_error, heif_suberror_Unspecified, "allocation failed" };
+                    }
+                },
+            };
+            output.clear();
+            return heif_context_write(context.get(), const_cast<heif_writer*>(&writer), &output).code == heif_error_Ok &&
+                !output.empty();
+        };
+
+        const auto testDirectory = std::filesystem::temp_directory_path() /
+            std::format(L"JarkViewer-rotation-probe-{}-{}", GetCurrentProcessId(),
+                std::chrono::steady_clock::now().time_since_epoch().count());
+        std::error_code fileError;
+        std::filesystem::create_directories(testDirectory, fileError);
+        const bool canTestDecode = !fileError;
+        check(canTestDecode, "TEMP 方向解码测试目录可创建");
+        const bool oldColorManagement = GlobalVar::settingParameter.enableColorManagement;
+        GlobalVar::settingParameter.enableColorManagement = false;
+        ImageDatabase decoder(false);
+
+        std::vector<uint8_t> animatedPng;
+        const bool pngEncoded = cv::imencode(".png", source, animatedPng);
+        if (pngEncoded) {
+            const uint8_t animationControl[] = {
+                0, 0, 0, 8, 'a', 'c', 'T', 'L', 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            };
+            animatedPng.insert(animatedPng.begin() + 8, std::begin(animationControl), std::end(animationControl));
+        }
+        check(pngEncoded && !ImageDatabase::isSimpleExifStill(animatedPng),
+            "APNG 即使只有一帧也排除方向写入");
+
+        const std::vector<uint8_t> animatedWebp{
+            'R', 'I', 'F', 'F', 12, 0, 0, 0, 'W', 'E', 'B', 'P', 'A', 'N', 'I', 'M', 0, 0, 0, 0,
+        };
+        check(!ImageDatabase::isSimpleExifStill(animatedWebp), "WebP 动画容器排除方向写入");
+
+        for (const char* extension : { ".jpg", ".png", ".webp" }) {
+            std::vector<uint8_t> original;
+            bool encodedOk = false;
+            try {
+                encodedOk = cv::imencode(extension, source, original);
+            }
+            catch (...) {}
+            if (!encodedOk || original.empty()) {
+                check(false, std::format("{} 测试图片编码", extension));
+                continue;
+            }
+
+            check(ImageDatabase::isSimpleExifStill(original),
+                std::format("{} 静态容器可保存方向", extension));
+            if (std::string_view(extension) == ".jpg") {
+                auto mpfJpeg = original;
+                mpfJpeg.insert(mpfJpeg.end() - 2, { 'M', 'P', 'F', 0 });
+                check(!ImageDatabase::isSimpleExifStill(mpfJpeg),
+                    "含 MPF 的 JPEG 容器排除方向写入");
+            }
+
+            std::vector<uint8_t> withMake;
+            std::string metadataError;
+            if (!addMake(original, withMake, metadataError)) {
+                check(false, std::format("{} 写入测试用原有 EXIF", extension));
+                continue;
+            }
+
+            cv::Mat originalPixels = cv::imdecode(original, cv::IMREAD_UNCHANGED);
+            std::vector<uint8_t> current = std::move(withMake);
+            int currentOrientation = 1;
+            const int turns[] = { 1, 3, 2, 1 };
+            for (const int turn : turns) {
+                std::vector<uint8_t> updated;
+                const bool ok = ImageDatabase::rewriteExifOrientation(current, turn, updated);
+                check(ok && !updated.empty(), std::format("{} 应用旋转 {}", extension, turn));
+                if (!ok)
+                    break;
+
+                int actualOrientation = 0;
+                std::string make;
+                const bool metadataOk = orientationOf(updated, actualOrientation, make);
+                currentOrientation = ImageDatabase::composeExifOrientation(currentOrientation, turn);
+                check(metadataOk && actualOrientation == currentOrientation,
+                    std::format("{} EXIF 方向累计为 {}", extension, currentOrientation));
+                check(make == "JarkViewer probe",
+                    std::format("{} 保留已有 Make 元数据", extension));
+
+                const cv::Mat decoded = cv::imdecode(updated, cv::IMREAD_UNCHANGED);
+                check(!originalPixels.empty() && decoded.size() == originalPixels.size() &&
+                    decoded.type() == originalPixels.type() && cv::countNonZero(
+                        decoded.reshape(1) != originalPixels.reshape(1)) == 0,
+                    std::format("{} 只改元数据、不改像素", extension));
+                current = std::move(updated);
+            }
+
+            if (canTestDecode && currentOrientation == 6 && !originalPixels.empty()) {
+                const auto path = testDirectory / (std::string("oriented") + extension);
+                check(jarkUtils::writeFileAtomically(path.wstring(), current),
+                    std::format("{} 有方向测试文件可原子写入", extension));
+                const ImageAsset decoded = decoder.loader(path.wstring());
+                cv::Mat expectedPixels;
+                cv::rotate(originalPixels, expectedPixels, cv::ROTATE_90_CLOCKWISE);
+                check(decoded.format == ImageFormat::Still && decoded.orientation == 6 &&
+                    decoded.primaryFrame.size() == expectedPixels.size() &&
+                    decoded.primaryFrame.type() == expectedPixels.type() &&
+                    cv::countNonZero(decoded.primaryFrame.reshape(1) != expectedPixels.reshape(1)) == 0,
+                    std::format("{} 重开时应用 EXIF 方向且不重复旋转", extension));
+            }
+        }
+
+        std::vector<uint8_t> heifEncoded;
+        if (encodeHeif(heif_orientation_normal, heifEncoded, true)) {
+            std::unique_ptr<heif_context, decltype(&heif_context_free)> inspectContext(
+                heif_context_alloc(), heif_context_free);
+            heif_context_read_from_memory_without_copy(inspectContext.get(),
+                heifEncoded.data(), heifEncoded.size(), nullptr);
+            const int topLevelCount = heif_context_get_number_of_top_level_images(inspectContext.get());
+            heif_item_id primaryId = 0;
+            heif_context_get_primary_image_ID(inspectContext.get(), &primaryId);
+            const int transformCount = heif_item_get_transformation_properties(
+                inspectContext.get(), primaryId, nullptr, 0);
+            std::vector<heif_property_id> transformIds(static_cast<size_t>((std::max)(transformCount, 0)));
+            if (transformCount > 0)
+                heif_item_get_transformation_properties(inspectContext.get(), primaryId,
+                    transformIds.data(), transformCount);
+            heif_image_handle* inspectRawHandle = nullptr;
+            heif_context_get_image_handle(inspectContext.get(), primaryId, &inspectRawHandle);
+            std::unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> inspectHandle(
+                inspectRawHandle, heif_image_handle_release);
+            std::string transformTypes;
+            for (const auto property : transformIds) {
+                const auto type = heif_item_get_property_type(inspectContext.get(), primaryId, property);
+                transformTypes += std::format("{} ", static_cast<int>(type));
+                if (type == heif_item_property_type_transform_crop) {
+                    int left = 0, top = 0, right = 0, bottom = 0;
+                    heif_item_get_property_transform_crop_borders(inspectContext.get(), primaryId, property,
+                        heif_image_handle_get_ispe_width(inspectHandle.get()),
+                        heif_image_handle_get_ispe_height(inspectHandle.get()),
+                        &left, &top, &right, &bottom);
+                    transformTypes += std::format("({},{},{},{}) ", left, top, right, bottom);
+                }
+            }
+            const int auxiliaryCount = heif_image_handle_get_number_of_auxiliary_images(inspectHandle.get(), 0);
+            report += std::format("[info] HEIF generated sample: top-level={}, transforms={} [{}], auxiliary={}\n",
+                topLevelCount, transformCount, transformTypes, auxiliaryCount);
+            check(ImageDatabase::isSimpleExifStill(heifEncoded), "HEIF 静态单图可写方向");
+            int originalHeifOrientation = 0;
+            std::string originalHeifMake;
+            check(orientationOf(heifEncoded, originalHeifOrientation, originalHeifMake) &&
+                originalHeifOrientation == 1 && originalHeifMake == "JarkViewer probe",
+                "HEIF 测试样本含原有 Orientation 与 Make EXIF");
+            {
+                std::vector<uint8_t> oriented;
+                check(ImageDatabase::rewriteExifOrientation(heifEncoded, 3, oriented) && !oriented.empty(),
+                    "HEIF 写入 EXIF 方向");
+                int orientation = 0;
+                std::string make;
+                check(orientationOf(oriented, orientation, make) && orientation == 6,
+                    "HEIF EXIF Orientation 写入正确");
+                check(make == "JarkViewer probe", "HEIF 保留已有 Make 元数据");
+
+                if (!oriented.empty() && canTestDecode) {
+                    for (const auto& [extension, label] : {
+                        std::pair{ L"heic", "HEIC" }, std::pair{ L"heif", "HEIF" } }) {
+                        const auto path = testDirectory / (std::wstring(L"oriented.") + extension);
+                        check(jarkUtils::writeFileAtomically(path.wstring(), oriented),
+                            std::format("{} 测试文件可原子写入", label));
+                        const ImageAsset decoded = decoder.loader(path.wstring());
+                        check(decoded.format == ImageFormat::Still && decoded.orientation == 6 &&
+                            decoded.primaryFrame.rows == source.cols && decoded.primaryFrame.cols == source.rows,
+                            std::format("{} 重开应用 EXIF 方向", label));
+                    }
+                }
+            }
+
+            std::vector<uint8_t> transformed;
+            if (encodeHeif(heif_orientation_rotate_90_cw, transformed))
+                check(!ImageDatabase::isSimpleExifStill(transformed), "含 irot 的 HEIF 排除 EXIF 写入，避免双重旋转");
+
+            std::vector<uint8_t> heifWithoutExif;
+            if (encodeHeif(heif_orientation_normal, heifWithoutExif))
+                check(!ImageDatabase::isSimpleExifStill(heifWithoutExif),
+                    "缺少可原位更新的 HEIF Orientation 时不进入自动保存");
+        }
+        else {
+            check(false, "本机 libheif HEVC 编码器可生成 HEIF 回归样本");
+        }
+        GlobalVar::settingParameter.enableColorManagement = oldColorManagement;
+        std::filesystem::remove_all(testDirectory, fileError);
+
+        const std::vector<uint8_t> invalid{ 1, 2, 3, 4 };
+        std::vector<uint8_t> rewritten{ 9 };
+        check(!ImageDatabase::rewriteExifOrientation(invalid, 1, rewritten) && rewritten.empty(),
+            "损坏输入失败且不产生部分输出");
+
+        report = std::format("---- 旋转保存自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
+        return report;
+    }
+
     // 文件列表排序自检：造三个文件，使名称序、修改时间序、大小序互不相同，
     // 逐个排序方式断言顺序，并验证"当前图片"的下标能跟着重排走。
     std::string runSortTest() {
@@ -3977,6 +4360,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     bool vectorTest = false;
     bool sortTest = false;
     bool exifTest = false;
+    bool rotationSaveTest = false;
     bool printTest = false;
     int thumbnailWriter = -1;
     std::wstring annotateOutDir;
@@ -4068,6 +4452,10 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         }
         if (argv[i] == L"--exif-test") {
             exifTest = true;
+            continue;
+        }
+        if (argv[i] == L"--rotation-save-test") {
+            rotationSaveTest = true;
             continue;
         }
         if (argv[i] == L"--print-test") {
@@ -4196,7 +4584,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
 
     // 合成类自检不需要输入文件（用合成底图/纯逻辑断言），用真实图片只是额外输出可视化结果
-    if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !hdrTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !printTest && !cacheTest && thumbnailWriter < 0) {
+    if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !hdrTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !rotationSaveTest && !printTest && !cacheTest && thumbnailWriter < 0) {
         std::println("usage: JarkViewer.exe --probe <file> [<file>...] [--out <report>]");
         return 2;
     }
@@ -4270,6 +4658,11 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
     if (exifTest) {
         const auto text = runExifTest();
+        emit(text);
+        return text.find("FAIL") == std::string::npos ? 0 : 1;
+    }
+    if (rotationSaveTest) {
+        const auto text = runRotationSaveTest();
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }

@@ -39,6 +39,8 @@ public:
     virtual void OnResize(UINT width, UINT height) = 0;
     virtual void OnDpiChanged() { (void)0; } // 默认只需刷新缩放；子类可顺带重建按 DPI 缩放的资源
     virtual void OnRequestExitOtherWindows() = 0;
+    // WM_CLOSE can be vetoed by a derived window that needs to finish a user decision first.
+    virtual bool OnRequestClose() { return true; }
     virtual void OnDestroy();
 
     // 窗口句柄刚创建、D3D 设备尚未创建时回调：子类可把耗时工作（首图解码）

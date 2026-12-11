@@ -77,6 +77,8 @@ scoop install extras/jarkviewer
 
 </details>
 
+After rotating a still JPEG, PNG or WebP, or a HEIC/HEIF file with a writable EXIF orientation and no container transforms or auxiliary images, you can apply the orientation when switching images or quitting. Choose **No** to discard the rotation, or **Cancel** to stay on the current image. Other formats, animations, Live Photos and HDR images rotate only for the current viewing session.
+
 ## 🧭 Everyday controls
 
 Drag an image into the window, use `Ctrl + O`, or pass a file path on the command line. When several files are dropped together, only the first is opened. You can then browse images in the same folder.

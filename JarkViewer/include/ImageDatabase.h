@@ -310,6 +310,12 @@ public:
     // 其余格式（JPEG/PNG/WebP/TIFF…）用这个补读。
     static std::vector<uint8_t> readIccProfile(const std::wstring& path);
 
+    // 合成原始 EXIF 方向与查看器的四向旋转，并在内存中只更新 EXIF 元数据。
+    static int composeExifOrientation(int sourceOrientation, int viewRotation) noexcept;
+    static bool isSimpleExifStill(std::span<const uint8_t> encoded);
+    static bool rewriteExifOrientation(std::span<const uint8_t> encoded, int viewRotation,
+        std::vector<uint8_t>& rewritten);
+
     // 同步解码的线程局部实例传 false：TLS 析构时不能 join 子线程（Windows loader lock）。
     explicit ImageDatabase(bool startPreloadWorker = true);
 

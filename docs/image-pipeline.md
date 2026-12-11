@@ -133,6 +133,8 @@ GPU 呈现失败重开软解时先暂停，再 seek；原播放状态仅在目�
 
 ## EXIF 与图内文字
 
+静态 JPEG、PNG、WebP、HEIC、HEIF 可以在切图或退出前将查看器四向旋转合成到 EXIF Orientation。更新使用 Exiv2 内存 IO（HEIF 则原位改已有 TIFF Orientation SHORT），最后经 `writeFileAtomically()` 替换；失败保留原文件并中止离开。动图、实况、HDR、MPF/Ultra HDR、含 irot/imir/clap 或附属图像的 HEIF、缺少既有可原位更新方向标签的 HEIF 及畸形容器不写入。HEIF 仅在 EXIF 是唯一几何方向时应用其方向标签；含容器变换时继续由 libheif 处理，避免重复旋转。PNG / WebP 与符合条件的 HEIF 静态图会在解码时应用写回方向；动画仍不把单帧方向套到整组帧。无界面回归为 `--rotation-save-test`。
+
 `exifParse::formatExifValue()` 按标签号处理已知摄影格式，未知标签退回通用显示，不把厂商私有值强行翻译；曝光时间分母按数值计算，不能照搬原分数的分母。
 
 EXIF 字段词典只维护标准键名到 `UIStringId` 的映射，已知字段和 `Exif.SubImageN` / `Exif.Thumbnail` 分组前缀统一随十一种界面语言切换；保留子图编号、字段分隔点，未知或厂商私有字段保留原始键名。主图字段排在子图与缩略图之前，回归由 `--exif-test` 构造分组元数据验证。XMP/IPTC 的分组标题及长值截断说明也取自资源目录，元数据原值不翻译。

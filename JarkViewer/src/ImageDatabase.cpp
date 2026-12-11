@@ -1,5 +1,6 @@
 #include "IconContainers.h"
 #include "ImageDatabase.h"
+#include "libheif/heif_properties.h"
 
 #ifndef STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_IMPLEMENTATION
@@ -3049,7 +3050,9 @@ static bool hasMotionPhotoMarker(std::span<const uint8_t> fileBuf) {
     const uint8_t* end = begin + fileBuf.size();
     return findBytes(begin, end, "MotionPhoto_Data") != nullptr ||         // Samsung SEFT 尾部标记
         findBytes(begin, end, "Item:Semantic=\"MotionPhoto\"") != nullptr || // Android/Samsung XMP
-        findBytes(begin, end, "GCamera:MotionPhoto=\"1\"") != nullptr;     // Android/Samsung XMP
+        findBytes(begin, end, "GCamera:MotionPhoto=\"1\"") != nullptr || // Android/Samsung XMP
+        findBytes(begin, end, "MicroVideoOffset") != nullptr ||
+        findBytes(begin, end, "GCamera:MicroVideo=\"1\"") != nullptr;
 }
 
 // 尾部那段 MP4 是否真的成立：从候选起点按盒长一路走到（接近）文件尾，途中必须见到 moov
@@ -3166,7 +3169,9 @@ ImageAsset ImageDatabase::loadMotionPhoto(wstring_view path, std::span<const uin
     imageAsset.exifInfo = ExifParse::getSimpleInfo(path, img.cols, img.rows, fileBuf.data(), fileBuf.size()) +
         exifDetail.text;
 
-    if (isJPG) {
+    if (isJPG || isSimpleExifStill(fileBuf)) {
+        // JPEG stores display orientation in EXIF. For eligible HEIF, there are no irot/imir/clap
+        // properties, so EXIF Orientation is the only geometric transform to apply.
         handleExifOrientation(exifDetail.orientation, img);
     }
 
@@ -3270,6 +3275,303 @@ void ImageDatabase::applyExifInfo(ImageAsset& imageAsset, const wstring& path, s
     handleExifOrientation(exifDetail.orientation, imageAsset.primaryFrame);
     if (imageAsset.hdrImage)
         handleExifOrientation(exifDetail.orientation, imageAsset.hdrImage->baseImage);
+}
+
+int ImageDatabase::composeExifOrientation(int sourceOrientation, int viewRotation) noexcept {
+    // EXIF 的八种方向包含旋转和镜像；查看器只增加直角旋转，用小表合成避免像素变换计算。
+    static constexpr int composed[8][4] = {
+        { 1, 8, 3, 6 },
+        { 2, 5, 4, 7 },
+        { 3, 6, 1, 8 },
+        { 4, 7, 2, 5 },
+        { 5, 4, 7, 2 },
+        { 6, 1, 8, 3 },
+        { 7, 2, 5, 4 },
+        { 8, 3, 6, 1 },
+    };
+    if (sourceOrientation < 1 || sourceOrientation > 8)
+        sourceOrientation = 1;
+    return composed[sourceOrientation - 1][viewRotation & 3];
+}
+
+static bool hasHeifContainerTransform(std::span<const uint8_t> encoded) {
+    if (encoded.size() < 12)
+        return true;
+
+    HeifContextPtr context(heif_context_alloc());
+    if (!context)
+        return true;
+    if (heif_context_read_from_memory_without_copy(context.get(), encoded.data(), encoded.size(), nullptr).code)
+        return true;
+    if (heif_context_get_number_of_top_level_images(context.get()) != 1)
+        return true;
+
+    heif_item_id primaryId = 0;
+    if (heif_context_get_primary_image_ID(context.get(), &primaryId).code)
+        return true;
+    heif_image_handle* rawHandle = nullptr;
+    if (heif_context_get_image_handle(context.get(), primaryId, &rawHandle).code)
+        return true;
+    HeifImageHandlePtr handle(rawHandle);
+    if (heif_image_handle_get_number_of_auxiliary_images(handle.get(), 0) != 0)
+        return true; // 首版不触碰增益图等附属图像。
+
+    const int propertyCount = heif_item_get_transformation_properties(context.get(), primaryId, nullptr, 0);
+    if (propertyCount < 0)
+        return true;
+    std::vector<heif_property_id> properties(static_cast<size_t>(propertyCount));
+    if (propertyCount > 0 && heif_item_get_transformation_properties(context.get(), primaryId,
+        properties.data(), propertyCount) != propertyCount)
+        return true;
+
+    for (const heif_property_id property : properties) {
+        switch (heif_item_get_property_type(context.get(), primaryId, property)) {
+        case heif_item_property_type_transform_rotation:
+        case heif_item_property_type_transform_mirror:
+            return true;
+        case heif_item_property_type_transform_crop: {
+            const int width = heif_image_handle_get_ispe_width(handle.get());
+            const int height = heif_image_handle_get_ispe_height(handle.get());
+            if (width <= 0 || height <= 0)
+                return true;
+            int left = 0, top = 0, right = 0, bottom = 0;
+            heif_item_get_property_transform_crop_borders(context.get(), primaryId, property,
+                width, height, &left, &top, &right, &bottom);
+            if (left || top || right || bottom)
+                return true;
+            break; // identity clap is emitted by some encoders and does not change pixels.
+        }
+        default:
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool locateHeifExifOrientation(std::span<const uint8_t> encoded, size_t& fileOffset,
+    int& orientation, bool& littleEndian) {
+    if (encoded.size() < 12)
+        return false;
+
+    HeifContextPtr context(heif_context_alloc());
+    if (!context || heif_context_read_from_memory_without_copy(
+        context.get(), encoded.data(), encoded.size(), nullptr).code)
+        return false;
+
+    heif_image_handle* rawHandle = nullptr;
+    if (heif_context_get_primary_image_handle(context.get(), &rawHandle).code)
+        return false;
+    HeifImageHandlePtr handle(rawHandle);
+    if (heif_image_handle_get_number_of_metadata_blocks(handle.get(), "Exif") != 1)
+        return false;
+
+    heif_item_id metadataId = 0;
+    if (heif_image_handle_get_list_of_metadata_block_IDs(handle.get(), "Exif", &metadataId, 1) != 1 ||
+        std::string_view(heif_image_handle_get_metadata_type(handle.get(), metadataId)) != "Exif")
+        return false;
+
+    const size_t metadataSize = heif_image_handle_get_metadata_size(handle.get(), metadataId);
+    if (metadataSize < 18 || metadataSize > (32u << 20))
+        return false;
+    std::vector<uint8_t> metadata(metadataSize);
+    if (heif_image_handle_get_metadata(handle.get(), metadataId, metadata.data()).code)
+        return false;
+
+    const auto read16 = [](const uint8_t* bytes, bool little) {
+        return little ? uint16_t(bytes[0] | (uint16_t(bytes[1]) << 8))
+            : uint16_t((uint16_t(bytes[0]) << 8) | bytes[1]);
+    };
+    const auto read32 = [](const uint8_t* bytes, bool little) {
+        return little ? uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) |
+                (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24)
+            : (uint32_t(bytes[0]) << 24) | (uint32_t(bytes[1]) << 16) |
+                (uint32_t(bytes[2]) << 8) | uint32_t(bytes[3]);
+    };
+
+    // HEIF Exif items start with an offset to the TIFF header. Require a standard IFD0
+    // Orientation SHORT with one inline value so updating it cannot resize or relocate data.
+    const size_t tiffStart = size_t(4) + read32(metadata.data(), false);
+    if (tiffStart > metadata.size() || metadata.size() - tiffStart < 8)
+        return false;
+    if (metadata[tiffStart] == 'I' && metadata[tiffStart + 1] == 'I')
+        littleEndian = true;
+    else if (metadata[tiffStart] == 'M' && metadata[tiffStart + 1] == 'M')
+        littleEndian = false;
+    else
+        return false;
+    if (read16(metadata.data() + tiffStart + 2, littleEndian) != 42)
+        return false;
+
+    const uint32_t ifdOffset = read32(metadata.data() + tiffStart + 4, littleEndian);
+    if (ifdOffset > metadata.size() - tiffStart || metadata.size() - tiffStart - ifdOffset < 2)
+        return false;
+    const size_t ifdStart = tiffStart + ifdOffset;
+    const uint16_t entryCount = read16(metadata.data() + ifdStart, littleEndian);
+    const uint64_t ifdEnd = uint64_t(ifdStart) + 2 + uint64_t(entryCount) * 12 + 4;
+    if (ifdEnd > metadata.size())
+        return false;
+
+    size_t orientationValueOffset = SIZE_MAX;
+    for (uint16_t i = 0; i < entryCount; ++i) {
+        const size_t entry = ifdStart + 2 + size_t(i) * 12;
+        if (read16(metadata.data() + entry, littleEndian) != 0x0112)
+            continue;
+        if (orientationValueOffset != SIZE_MAX ||
+            read16(metadata.data() + entry + 2, littleEndian) != 3 ||
+            read32(metadata.data() + entry + 4, littleEndian) != 1)
+            return false;
+        orientationValueOffset = entry + 8;
+    }
+    if (orientationValueOffset == SIZE_MAX)
+        return false;
+
+    const uint16_t value = read16(metadata.data() + orientationValueOffset, littleEndian);
+    if (value < 1 || value > 8)
+        return false;
+
+    auto occurrence = std::search(encoded.begin(), encoded.end(), metadata.begin(), metadata.end());
+    if (occurrence == encoded.end())
+        return false;
+    const auto nextOccurrence = std::search(std::next(occurrence), encoded.end(), metadata.begin(), metadata.end());
+    if (nextOccurrence != encoded.end())
+        return false; // The metadata extent must occur once, contiguously, in the input file.
+
+    fileOffset = static_cast<size_t>(std::distance(encoded.begin(), occurrence)) + orientationValueOffset;
+    if (fileOffset + 2 > encoded.size())
+        return false;
+    orientation = value;
+    return true;
+}
+
+bool ImageDatabase::isSimpleExifStill(std::span<const uint8_t> encoded) {
+    const auto format = jark::sniffFileFormat(encoded);
+    if (format == jark::FileFormat::Jpeg) {
+        // 追加视频、MPF 多图（包括 Ultra HDR）需要维护偏移，首版不改写这些容器。
+        return encoded.size() >= 4 && encoded[encoded.size() - 2] == 0xff && encoded.back() == 0xd9 &&
+            !findBytes(encoded.data(), encoded.data() + encoded.size(), std::string_view("MPF\0", 4)) &&
+            !findBytes(encoded.data(), encoded.data() + encoded.size(), "GainMap") &&
+            !hasMotionPhotoMarker(encoded);
+    }
+    if (format == jark::FileFormat::Heif) {
+        size_t orientationOffset = 0;
+        int orientation = 1;
+        bool littleEndian = true;
+        return !hasMotionPhotoMarker(encoded) && !hasHeifContainerTransform(encoded) &&
+            locateHeifExifOrientation(encoded, orientationOffset, orientation, littleEndian);
+    }
+    if (format != jark::FileFormat::Png && format != jark::FileFormat::WebP)
+        return false;
+
+    const bool png = format == jark::FileFormat::Png;
+    size_t offset = png ? 8 : 12;
+    while (offset < encoded.size()) {
+        const size_t overhead = png ? 12 : 8;
+        if (encoded.size() - offset < overhead)
+            return false;
+        const auto* chunk = encoded.data() + offset;
+        uint32_t length = 0;
+        for (int i = 0; i < 4; ++i)
+            length |= uint32_t(chunk[png ? i : i + 4]) << (png ? 24 - i * 8 : i * 8);
+        const std::string_view tag(reinterpret_cast<const char*>(chunk + (png ? 4 : 0)), 4);
+        if ((png && tag == "acTL") || (!png && (tag == "ANIM" || tag == "ANMF")))
+            return false; // 单帧 APNG / WebP 动画也不能当普通静态容器改写。
+        const uint64_t total = uint64_t(length) + overhead + (!png && (length & 1));
+        if (total > encoded.size() - offset)
+            return false;
+        if (!png && tag == "VP8X" && length >= 1 && (chunk[8] & 0x02))
+            return false;
+        offset += static_cast<size_t>(total);
+    }
+    return offset == encoded.size();
+}
+
+bool ImageDatabase::rewriteExifOrientation(std::span<const uint8_t> encoded, int viewRotation,
+    std::vector<uint8_t>& rewritten) {
+    rewritten.clear();
+    if (encoded.empty() || (viewRotation & 3) == 0 || !isSimpleExifStill(encoded))
+        return false;
+
+    if (jark::sniffFileFormat(encoded) == jark::FileFormat::Heif) {
+        size_t orientationOffset = 0;
+        int sourceOrientation = 1;
+        bool littleEndian = true;
+        if (!locateHeifExifOrientation(encoded, orientationOffset, sourceOrientation, littleEndian))
+            return false;
+        rewritten.assign(encoded.begin(), encoded.end());
+        const uint16_t orientation = static_cast<uint16_t>(composeExifOrientation(sourceOrientation, viewRotation));
+        if (littleEndian) {
+            rewritten[orientationOffset] = static_cast<uint8_t>(orientation & 0xff);
+            rewritten[orientationOffset + 1] = static_cast<uint8_t>(orientation >> 8);
+        }
+        else {
+            rewritten[orientationOffset] = static_cast<uint8_t>(orientation >> 8);
+            rewritten[orientationOffset + 1] = static_cast<uint8_t>(orientation & 0xff);
+        }
+        return true;
+    }
+
+    try {
+        auto io = std::make_unique<Exiv2::MemIo>(encoded.data(), encoded.size());
+        auto image = Exiv2::ImageFactory::open(std::move(io));
+        if (!image)
+            return false;
+
+        // 首版仅允许常见静态容器的成熟 EXIF 写入器；HEIF/AVIF 另有容器方向变换。
+        switch (image->imageType()) {
+        case Exiv2::ImageType::jpeg:
+        case Exiv2::ImageType::png:
+        case Exiv2::ImageType::webp:
+        case Exiv2::ImageType::bmff:
+            break;
+        default:
+            return false;
+        }
+        if (image->checkMode(Exiv2::mdExif) != Exiv2::amReadWrite)
+            return false;
+
+        image->readMetadata();
+        int sourceOrientation = 1;
+        if (const auto it = image->exifData().findKey(Exiv2::ExifKey("Exif.Image.Orientation"));
+            it != image->exifData().end()) {
+            try {
+                const int64_t value = it->toInt64();
+                if (value >= 1 && value <= 8)
+                    sourceOrientation = static_cast<int>(value);
+            }
+            catch (const std::exception&) {
+                return false;
+            }
+        }
+        const int orientation = composeExifOrientation(sourceOrientation, viewRotation);
+        image->exifData()["Exif.Image.Orientation"] = static_cast<uint16_t>(orientation);
+        image->writeMetadata();
+
+        Exiv2::BasicIo& output = image->io();
+        const size_t outputSize = output.size();
+        if (outputSize == 0 || outputSize == SIZE_MAX)
+            return false;
+        Exiv2::byte* bytes = output.mmap();
+        if (!bytes)
+            return false;
+
+        rewritten.assign(bytes, bytes + outputSize);
+        if (output.munmap() != 0) {
+            rewritten.clear();
+            return false;
+        }
+        return !rewritten.empty();
+    }
+    catch (const Exiv2::Error& error) {
+        JARK_LOG("EXIF 方向写入失败: {}", error.what());
+    }
+    catch (const std::exception& error) {
+        JARK_LOG("EXIF 方向写入失败: {}", error.what());
+    }
+    catch (...) {
+        JARK_LOG("EXIF 方向写入失败: 未知错误");
+    }
+    rewritten.clear();
+    return false;
 }
 
 // 仅扫描 IDAT 前的色彩与动画标记，SDR/APNG 仍走原来的解码器。
@@ -3436,8 +3738,9 @@ ImageAsset ImageDatabase::decodeByFormat(jark::FileFormat format, const wstring&
             return {};
 
         imageAsset.iccProfile = std::move(icc);
-        applyExifInfo(imageAsset, path, buf,
-            format == jark::FileFormat::Gif ? ExifPolicy::SimpleOnly : ExifPolicy::Full);
+        const ExifPolicy policy = format == jark::FileFormat::Gif ? ExifPolicy::SimpleOnly
+            : imageAsset.format == ImageFormat::Still ? ExifPolicy::FullWithOrientation : ExifPolicy::Full;
+        applyExifInfo(imageAsset, path, buf, policy);
         return imageAsset;
     }
 
@@ -3851,8 +4154,33 @@ std::vector<uint8_t> ImageDatabase::readIccProfile(const std::wstring& path) {
 ImageAsset ImageDatabase::loader(const wstring& path) {
     auto imageAsset = myLoader(path);
     JARK_LOG("{}", parseImageAssetInfo(path, imageAsset));
+
+    if (imageAsset.format == ImageFormat::Still && !imageAsset.primaryFrame.empty() &&
+        imageAsset.frames.empty() && !imageAsset.videoSource && !imageAsset.hdrImage &&
+        !imageAsset.vectorSource && imageAsset.placeholder == PlaceholderKind::None) {
+        std::wstring extension = std::filesystem::path(path).extension().wstring();
+        std::transform(extension.begin(), extension.end(), extension.begin(), ::towlower);
+        if (extension == L".jpg" || extension == L".jpeg" || extension == L".jpe" ||
+            extension == L".jfif" || extension == L".png" || extension == L".webp" ||
+            extension == L".heic" || extension == L".heif") {
+            // 不在解码时扫描整份文件；用户选择应用旋转时再详细检查容器结构。
+            std::error_code error;
+            const auto size = std::filesystem::file_size(path, error);
+            if (!error) {
+                const auto writeTime = std::filesystem::last_write_time(path, error);
+                if (!error) {
+                    imageAsset.canSaveExifRotation = true;
+                    imageAsset.exifRotationFileSize = size;
+                    imageAsset.exifRotationWriteTime = writeTime.time_since_epoch().count();
+                }
+            }
+        }
+    }
+
     if (!imageAsset.hdrImage && imageAsset.primaryFrame.depth() == CV_32F)
         setHdrImage(imageAsset, jark::tryBuildLinearHdr(imageAsset.primaryFrame));
+    if (imageAsset.hdrImage)
+        imageAsset.canSaveExifRotation = false;
     if (imageAsset.hdrImage && imageAsset.hdrImage->kind != jark::HdrKind::GainMap) {
         if (!imageAsset.exifInfo.empty() && imageAsset.exifInfo.back() != '\n')
             imageAsset.exifInfo += '\n';

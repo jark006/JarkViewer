@@ -17,6 +17,7 @@
 #include "TextRenderer.h"
 #include "FormatSniffer.h"
 #include "ImageDatabase.h"
+#include "MappedFileReader.h"
 #include "PrintWindow.h"
 #include "RenameWindow.h"
 #include "SettingWindow.h"
@@ -89,6 +90,7 @@ struct CurImageParameter {
     int width = 0;
     int height = 0;
     int rotation = 0; // 旋转： 0正常， 1逆90度， 2：180度， 3顺90度
+    int exifRotationApplied = 0; // 本次查看期间已写入文件方向的旋转量
 
     CurImageParameter() {
         Init();
@@ -103,6 +105,7 @@ struct CurImageParameter {
         slideCur = 0;
         slideTarget = 0;
         rotation = 0;
+        exifRotationApplied = 0;
         isAnimationPause = false;
 
         if (imageAssetPtr) {
@@ -371,6 +374,75 @@ public:
     // 换成播放器窗口。图片永远不走这条路。
     std::wstring takeHandoffPath() { return std::exchange(handoffPath_, {}); }
 
+    bool hasPendingExifRotation() const {
+        if (((curPar.rotation - curPar.exifRotationApplied) & 3) == 0 || pendingLoad_ || !curPar.imageAssetPtr ||
+            curFileIdx < 0 || curFileIdx >= static_cast<int>(imgFileList.size()))
+            return false;
+
+        const ImageAsset& asset = *curPar.imageAssetPtr;
+        if (asset.format != ImageFormat::Still || asset.primaryFrame.empty() ||
+            !asset.frames.empty() || asset.videoSource || asset.hdrImage || asset.vectorSource ||
+            asset.placeholder != PlaceholderKind::None || !asset.canSaveExifRotation)
+            return false;
+        return true;
+    }
+
+    bool applyPendingExifRotation() {
+        if (!hasPendingExifRotation())
+            return true;
+
+        const std::wstring& path = imgFileList[curFileIdx];
+        std::error_code error;
+        const auto currentSize = std::filesystem::file_size(path, error);
+        if (error || currentSize != curPar.imageAssetPtr->exifRotationFileSize)
+            return false;
+        const auto currentWriteTime = std::filesystem::last_write_time(path, error);
+        if (error || currentWriteTime.time_since_epoch().count() !=
+            curPar.imageAssetPtr->exifRotationWriteTime)
+            return false;
+
+        std::vector<uint8_t> rewritten;
+        {
+            // 原子替换前释放映射；Windows 不会替换仍被不共享删除权限的句柄打开的文件。
+            jark::MappedFileReader source(path);
+            if (source.isEmpty() ||
+                !ImageDatabase::rewriteExifOrientation(source.view(),
+                    (curPar.rotation - curPar.exifRotationApplied) & 3, rewritten))
+                return false;
+        }
+
+        if (!jarkUtils::writeFileAtomically(path, rewritten))
+            return false;
+
+        curPar.exifRotationApplied = curPar.rotation;
+
+        // 当前界面仍持有旧像素；之后再次访问时必须从新方向重新解码，不能复用旧缓存。
+        imgDB.clear();
+        jark::ThumbnailService::instance().invalidate(path);
+        return true;
+    }
+
+    bool confirmPendingExifRotation() {
+        if (!hasPendingExifRotation())
+            return true;
+
+        const int answer = MessageBoxW(m_hWnd,
+            getUIStringW(UIStringWideId::ApplyRotationBeforeLeaving),
+            getUIStringW(UIStringWideId::Tips),
+            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON3);
+        if (answer == IDNO)
+            return true; // 放弃本次旋转并继续。
+        if (answer != IDYES)
+            return false; // 取消：留在当前图片。
+        if (applyPendingExifRotation())
+            return true;
+
+        MessageBoxW(m_hWnd,
+            getUIStringW(UIStringWideId::RotationApplyFailed),
+            getUIStringW(UIStringWideId::Error), MB_OK | MB_ICONERROR);
+        return false;
+    }
+
     // 窗口句柄刚创建、D3D 设备还没建：先把首图解码派发出去（只派发不等待），
     // 建 D3D 设备/交换链的几十毫秒里解码在后台线程上并行跑。等待与收尾仍由 initOpenFile 完成。
     void OnWindowCreated() override {
@@ -568,6 +640,11 @@ public:
     }
 
     void initOpenFile(wstring filePath) {
+        // 打开另一张普通图片会替换当前视图；先处理当前图尚未应用的旋转。
+        // 媒体交接本身会请求关闭窗口，由 OnRequestClose 统一询问，避免弹两次。
+        if (!jark::isPlayerFile(filePath) && !confirmPendingExifRotation())
+            return;
+
         // 视频与音频归独立播放器：看图窗口不播媒体（拖放 / Ctrl+O / 主页按钮都可能拿到），
         // 记下路径、关掉本窗口，由 wWinMain 换成播放器窗口——规则只有一个：
         // 媒体永远在播放器里播（音频只是没有画面），看图窗口里不存在"半套播放器"
@@ -2081,6 +2158,7 @@ public:
             std::chrono::seconds(std::clamp<uint32_t>(GlobalVar::settingParameter.pptTimeout, 1, 300));
 
         int direction = 1;
+        int nextIndex = curFileIdx;
         switch (std::clamp<uint32_t>(GlobalVar::settingParameter.pptOrder, 0, 2)) {
         case 1: // 逆序
             direction = -1;
@@ -2089,10 +2167,10 @@ public:
                     stopSlideshow(); // 已放完第一张：结束播放，不绕到末尾
                     return;
                 }
-                curFileIdx = (int)imgFileList.size() - 1;
+                nextIndex = (int)imgFileList.size() - 1;
             }
             else {
-                --curFileIdx;
+                --nextIndex;
             }
             break;
 
@@ -2102,7 +2180,7 @@ public:
             const int candidate = distribution(generator);
             const int next = candidate >= curFileIdx ? candidate + 1 : candidate;
             direction = next > curFileIdx ? 1 : -1;
-            curFileIdx = next;
+            nextIndex = next;
         } break;
 
         default: // 顺序
@@ -2111,21 +2189,29 @@ public:
                     stopSlideshow(); // 已放完最后一张：结束播放，不绕回开头
                     return;
                 }
-                curFileIdx = 0;
+                nextIndex = 0;
             }
             else {
-                ++curFileIdx;
+                ++nextIndex;
             }
             break;
         }
 
-        switchToFile(curFileIdx, direction);
+        switchToFile(nextIndex, direction);
     }
 
     // 切换当前图片到指定索引，并把画面按方向滑动切过去（direction: +1 下一张 / -1 上一张 / 0 直接切）
     void switchToFile(int newIndex, int direction) {
-        if (imgFileList.size() <= 1 || newIndex < 0 || newIndex >= (int)imgFileList.size())
+        if (imgFileList.size() <= 1 || newIndex < 0 || newIndex >= (int)imgFileList.size() ||
+            newIndex == curFileIdx)
             return;
+
+        if (!confirmPendingExifRotation()) {
+            // 不要在幻灯片里每隔一段时间重复弹相同确认框。
+            if (slideshowActive)
+                stopSlideshow();
+            return;
+        }
 
         const int requestedAnimation = GlobalVar::settingParameter.switchImageAnimationMode;
         bool transitionPrepared = false;
@@ -2546,6 +2632,9 @@ public:
             showError();
             return;
         }
+
+        if (move && !confirmPendingExifRotation())
+            return;
 
         // 重名让路：a.png -> "a (2).png"
         std::filesystem::path destination = std::filesystem::path(target) / source.filename();
@@ -3344,27 +3433,29 @@ public:
         } break;
 
         case ActionENUM::preImg: {
+            int targetIndex = curFileIdx;
             if (curFileIdx <= 0) {
                 if (GlobalVar::settingParameter.stopAtListEnd)
                     break; // 已在第一张：停住，不绕到末尾
-                curFileIdx = (int)imgFileList.size() - 1;
+                targetIndex = (int)imgFileList.size() - 1;
             }
             else {
-                --curFileIdx;
+                --targetIndex;
             }
-            switchToFile(curFileIdx, -1);
+            switchToFile(targetIndex, -1);
         } break;
 
         case ActionENUM::nextImg: {
+            int targetIndex = curFileIdx;
             if (curFileIdx >= (int)imgFileList.size() - 1) {
                 if (GlobalVar::settingParameter.stopAtListEnd)
                     break; // 已在最后一张：停住，不绕回开头
-                curFileIdx = 0;
+                targetIndex = 0;
             }
             else {
-                ++curFileIdx;
+                ++targetIndex;
             }
-            switchToFile(curFileIdx, +1);
+            switchToFile(targetIndex, +1);
         } break;
 
         case ActionENUM::firstImg: {
@@ -3484,6 +3575,9 @@ public:
             if (!shouldDelete)
                 break;
 
+            if (!confirmPendingExifRotation())
+                break;
+
             std::wstring pathBuffer(target);
             pathBuffer.push_back(L'\0'); // SHFileOperation 需要双零终止
 
@@ -3523,7 +3617,7 @@ public:
         } break;
 
         case ActionENUM::requestExit: {
-            PostMessageW(m_hWnd, WM_DESTROY, 0, 0);
+            PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
         } break;
 
         case ActionENUM::renameImage: {
@@ -3635,6 +3729,15 @@ public:
     void OnRequestExitOtherWindows() {
         // 系统关闭/同进程窗口交接也走各工具窗的收尾，先记住打印参数与关联选择，再保存设置。
         while (closeTopWindow()) {}
+    }
+
+    bool OnRequestClose() override {
+        if (confirmPendingExifRotation())
+            return true;
+
+        // 拖入媒体时已经暂存了交接路径；用户取消关闭，就取消这次窗口交接。
+        handoffPath_.clear();
+        return false;
     }
 };
 
