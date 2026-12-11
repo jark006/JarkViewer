@@ -110,6 +110,9 @@ def answer_prompt(process, owner, button):
         raise RuntimeError("cannot measure themed prompt")
     if client.right >= 700 or client.bottom >= 300:
         raise AssertionError(f"themed prompt is not compact: {client.right}x{client.bottom}")
+    style = user.GetWindowLongW(dialog, -16) & 0xffffffff
+    if style & (0x00040000 | 0x00010000):
+        raise AssertionError(f"themed prompt still has native resize/maximize styles: 0x{style:08X}")
     click_dialog_button(dialog, {IDYES: 0, IDNO: 1, IDCANCEL: 2}[button], 3)
     if button == IDCANCEL:
         wait_for(lambda: user.IsWindowEnabled(owner) and process.poll() is None,

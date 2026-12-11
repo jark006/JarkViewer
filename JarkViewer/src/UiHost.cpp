@@ -453,7 +453,8 @@ ImVec2 jark::ui::fitWindowSizeToMonitorWorkArea(const ImVec2& desired) {
     return { (std::min)(desired.x, limitX), (std::min)(desired.y, limitY) };
 }
 
-bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize, ImGuiWindowFlags flags) {
+bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
+    ImGuiWindowFlags flags, bool platformResizable) {
     ImGuiWindowClass windowClass;
     windowClass.ParentViewportId = ImGui::GetMainViewport()->ID;
     windowClass.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
@@ -483,7 +484,17 @@ bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
     auto& window = modalWindows_[ImGui::GetWindowViewport()->ID];
     window.minimumSize = minimumSize;
     window.autoResize = (flags & ImGuiWindowFlags_AlwaysAutoResize) != 0;
+    window.platformResizable = platformResizable;
     window.frame = *open ? ImGui::GetFrameCount() : -1;
+    if (window.hwnd && (!window.platformResizable || window.autoResize)) {
+        LONG_PTR style = ::GetWindowLongPtrW(window.hwnd, GWL_STYLE);
+        const LONG_PTR fixedStyle = style & ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+        if (fixedStyle != style) {
+            ::SetWindowLongPtrW(window.hwnd, GWL_STYLE, fixedStyle);
+            ::SetWindowPos(window.hwnd, nullptr, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
     if (*open && !ownerDisabled_ && ::IsWindowEnabled(hwnd_)) {
         if (::GetCapture() == hwnd_) {
             // 禁用主窗口会取消 Win32 捕获，松开时主窗口可能收不到消息。
@@ -529,7 +540,7 @@ void UiHost::createModalPlatformWindow(ImGuiViewport* viewport) {
     window.hwnd = static_cast<HWND>(viewport->PlatformHandle);
     window.previousProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtrW(window.hwnd, GWLP_WNDPROC,
         reinterpret_cast<LONG_PTR>(modalWindowProc)));
-    if (window.autoResize) {
+    if (window.autoResize || !window.platformResizable) {
         const LONG style = ::GetWindowLongW(window.hwnd, GWL_STYLE);
         ::SetWindowLongW(window.hwnd, GWL_STYLE, style & ~(WS_THICKFRAME | WS_MAXIMIZEBOX));
         ::SetWindowPos(window.hwnd, nullptr, 0, 0, 0, 0,

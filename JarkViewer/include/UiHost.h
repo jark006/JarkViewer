@@ -123,7 +123,8 @@ namespace jark::ui {
 
         // 工具窗的内容仍由 ImGui 绘制；标题栏、移动、缩放和关闭由 Win32 负责。
         // End 必须传入业务窗口的最终可见状态，以便关闭本帧就恢复 owner。
-        bool beginModalWindow(const char* title, bool* open, ImVec2 minimumSize, ImGuiWindowFlags flags = 0);
+        bool beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
+            ImGuiWindowFlags flags = 0, bool platformResizable = true);
         void endModalWindow(bool visible);
         HWND dialogOwner() const;
 
@@ -167,6 +168,7 @@ namespace jark::ui {
             ImVec2 minimumSize{};
             int frame = -1;
             bool autoResize = false;
+            bool platformResizable = true;
         };
 
         struct TextureEntry {
