@@ -56,9 +56,12 @@ public:
     // 窗口关掉后 ImGui 自己的 WantCapture* 不会跟着复位，只看它会永久吞掉主窗口的输入。
     virtual bool hasVisibleWindows() const { return false; }
 
-    // 是否弹右键菜单（WM_CONTEXTMENU，含菜单键 / Shift+F10）。菜单内容是看图那套
-    // （打印/批量/编辑/重命名…），播放器没有这些功能，返回 false 免得弹出一个点了会崩的菜单。
+    // 是否弹基类的看图右键菜单（WM_CONTEXTMENU，含菜单键 / Shift+F10）。
+    // 子类有自己的右键菜单时返回 false，并在自己的输入/绘制路径中处理。
     virtual bool showsContextMenu() const { return true; }
+
+    // 子窗口可在客户区 WM_SETCURSOR 时暂时隐藏系统光标。
+    virtual bool shouldHideCursor() const { return false; }
 
 protected:
     HRESULT CreateDeviceResources();

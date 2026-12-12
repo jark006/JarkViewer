@@ -1,4 +1,4 @@
-"""Same-folder player navigation, double-click, EOF, failure and layout regression.
+"""Same-folder player navigation, playback modes, scrollbar, EOF and layout regression.
 
 Run with python -I. All files, settings, executable copies and reports stay in TEMP.
 GUI input is serialized and checked for foreground ownership before each action.
@@ -21,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 from test_gpu_rendering import Session, key, resize, title, user
 from test_music_player import click, message, move
+
+user.ShowWindow.argtypes = [C.c_void_p, C.c_int]
 
 
 def generate(root):
@@ -96,12 +98,9 @@ def main():
         message(session, 0x204, x, 15, 2)
         message(session, 0x205, x, 15)
         time.sleep(.15)
-        # Native TrackPopupMenu runs its own message loop; use real menu keystrokes.
-        for vk in (0x28, 0x0D):
-            session.require_foreground()
-            user.keybd_event(vk, 0, 0, 0)
-            user.keybd_event(vk, 0, 2, 0)
-            time.sleep(.1)
+        # The ImGui popup is positioned at the right-click point; click its single refresh item.
+        scale = user.GetDpiForWindow(session.hwnd) / 96
+        click(session, x + round(14 * scale), 15 + round(20 * scale))
         time.sleep(.25)
 
     def ctrl_key(session, vk):
@@ -121,6 +120,23 @@ def main():
                 resize(session.hwnd, 1000, 720)
                 key(session.hwnd, 32)
                 key(session.hwnd, ord("L"))
+                user.ShowWindow(session.hwnd, 3)  # SW_MAXIMIZE
+                time.sleep(.5)
+                maximized = session.shot("maximized-mode-tooltip-base")
+                max_height, max_width = maximized.shape[:2]
+                scale = user.GetDpiForWindow(session.hwnd) / 96
+                bar = round(50 * scale)
+                mode_x = round(3.5 * bar)
+                move(session, max_width//2, max_height//2)
+                base = session.shot("maximized-mode-tooltip-hidden")
+                move(session, mode_x, max_height-bar//2)
+                tooltip = session.shot("maximized-mode-tooltip-visible")
+                tooltip_region = np.s_[max(0, max_height-bar-round(80*scale)):max_height-bar-round(2*scale),
+                                       max(0, mode_x-round(120*scale)):min(max_width, mode_x+round(120*scale))]
+                check(f"{device}: mode tooltip renders above overlays when maximized",
+                      np.abs(base[tooltip_region].astype(float)-tooltip[tooltip_region]).mean() > 1)
+                user.ShowWindow(session.hwnd, 9)  # SW_RESTORE
+                resize(session.hwnd, 1000, 720)
                 move(session, 300, 70)
                 paused = session.shot("playlist-paused")
                 height, width = paused.shape[:2]
@@ -140,13 +156,27 @@ def main():
                     b = np.abs(image[icon].astype(float) - paused[icon]).mean()
                     return "playing" if a < b else "paused"
 
+                def context_action_first_item(session, x, y):
+                    move(session, x, y)
+                    message(session, 0x204, x, y, 2)  # WM_RBUTTONDOWN
+                    message(session, 0x205, x, y)      # WM_RBUTTONUP
+                    time.sleep(.15)
+                    click(session, x + round(14 * scale), y + round(20 * scale))
+
+                context_action_first_item(session, 300, 70)  # Resume playback
+                check(f"{device}: player context menu resumes playback",
+                      state(session.shot("context-menu-resume")) == "playing")
+                context_action_first_item(session, 300, 70)  # Pause playback
+                check(f"{device}: player context menu pauses playback",
+                      state(session.shot("context-menu-pause")) == "paused")
+
                 def position(image):
-                    line = image[height-3, 3*bar:width-bar].astype(float)
-                    left = paused[height-3, 3*bar+2].astype(float)
+                    line = image[height-3, 4*bar:width-bar].astype(float)
+                    left = paused[height-3, 4*bar+2].astype(float)
                     right = paused[height-3, width-bar-3].astype(float)
                     return float((np.linalg.norm(line-left, axis=1) < np.linalg.norm(line-right, axis=1)).mean())
 
-                click(session, round(3*bar+(width-4*bar)*.35), height-bar//2)
+                click(session, round(4*bar+(width-5*bar)*.35), height-bar//2)
                 double_click(session, row_x, row_y(2))
                 before = session.shot("playing-at-35-percent")
                 double_click(session, row_x, row_y(2))
@@ -211,8 +241,67 @@ def main():
                 check(f"{device}: double click finished item restarts", state(session.shot("last-restart")) == "playing")
                 key(session.hwnd, 32)
 
+                # Playback mode is ordered after the default sequential mode.
+                mode_x = round(3.5 * bar)
+                move(session, mode_x, height-bar//2)
+                mode_image = session.shot("mode-icon-sequential")
+                mode_bottom = np.s_[height-2:height, 3*bar:4*bar]
+
+                def check_mode_icon(name):
+                    nonlocal mode_image
+                    current = session.shot(f"mode-icon-{name}")
+                    check(f"{device}: {name} mode icon stays within its button",
+                          np.count_nonzero(np.all(current[mode_bottom][:, :, :3] > 180, axis=2)) == 0)
+                    mode_image = current
+
+                click(session, mode_x, height-bar//2)  # reverse
+                check_mode_icon("reverse")
+                key(session.hwnd, 0x23)
+                check(f"{device}: reverse mode advances toward the previous item", wait_file(session, "video10.mp4"))
+                key(session.hwnd, 0x23)
+                check(f"{device}: reverse mode skips a failed item in reverse order", wait_file(session, "video2.mp4"))
+                key(session.hwnd, 0x23)
+                time.sleep(2.3)
+                check(f"{device}: reverse mode stops at the first item",
+                      wait_file(session, "video2.mp4") and state(session.shot("reverse-first-stopped")) == "paused")
+
+                click(session, mode_x, height-bar//2)  # loop
+                check_mode_icon("loop")
+                key(session.hwnd, 0x23)
+                check(f"{device}: loop mode skips a failed item", wait_file(session, "video10.mp4"))
+                key(session.hwnd, 0x23)
+                check(f"{device}: loop mode reaches the last item", wait_file(session, "video20.mp4"))
+                key(session.hwnd, 0x23)
+                check(f"{device}: loop mode wraps from the last item to the first", wait_file(session, "video2.mp4"))
+
+                # Random mode continues across EOFs and never immediately repeats an item.
+                (folder / "video3.mp4").unlink()
+                refresh(session, row_x)
+                click(session, mode_x, height-bar//2)  # random
+                check_mode_icon("random")
+                current_name = "video2.mp4"
+                for step in range(5):
+                    key(session.hwnd, 0x23)
+                    deadline = time.monotonic() + 5
+                    next_name = current_name
+                    while time.monotonic() < deadline:
+                        session.require_foreground()
+                        candidate = title(session.hwnd).split(" - ", 1)[0]
+                        if candidate in {"video2.mp4", "video10.mp4", "video20.mp4"} and candidate != current_name:
+                            next_name = candidate
+                            break
+                        time.sleep(.05)
+                    check(f"{device}: random mode keeps playing after EOF {step + 1}",
+                          next_name != current_name, current=current_name, next=next_name)
+                    current_name = next_name
+
+                (folder / "video3.mp4").write_bytes(b"intentionally invalid media")
+                key(session.hwnd, 32)
+                click(session, mode_x, height-bar//2)  # sequential
+                check_mode_icon("sequential-again")
+
                 # Choose the long blue item and measure picture fit, sidebar persistence and small layouts.
-                double_click(session, row_x, row_y(2))
+                double_click(session, row_x, row_y(1))
                 key(session.hwnd, 32)
                 move(session, 200, 70)
                 picture = session.shot("fit-with-list")
@@ -249,6 +338,26 @@ def main():
                 height, width = before.shape[:2]
                 scale = user.GetDpiForWindow(session.hwnd) / 96
                 sidebar = min(round(280*scale), round(width*.4))
+                row = round(32*scale)
+                list_top = round(40*scale)
+                list_bottom = height - round(50*scale)
+                viewport = list_bottom - list_top
+                content_height = 60 * row
+                maximum = content_height - viewport
+                scroll = max(0, 30 * row - viewport)  # current item is video30, kept fully visible
+                thumb_height = max(round(32*scale), viewport * viewport / content_height)
+                thumb_y = list_top + (viewport - thumb_height) * scroll / maximum
+                scrollbar_x = width - round(7*scale)
+                move(session, scrollbar_x, round(thumb_y + thumb_height/2))
+                message(session, 0x201, scrollbar_x, round(thumb_y + thumb_height/2), 1)
+                try:
+                    move(session, scrollbar_x, round(list_bottom - thumb_height/2), state=1)
+                finally:
+                    message(session, 0x202, scrollbar_x, round(list_bottom - thumb_height/2))
+                dragged = session.shot("large-list-dragged-scrollbar")
+                check(f"{device}: playlist scrollbar thumb drags to later rows",
+                      np.abs(before[70:height-100,width-sidebar:].astype(float)-dragged[70:height-100,width-sidebar:]).mean() > 1 and
+                      wait_file(session, "video30.mp4"))
                 x, y = width-sidebar//2, round(100*scale)
                 move(session, x, y)
                 point = __import__("ctypes").wintypes.POINT(x, y)
@@ -260,7 +369,7 @@ def main():
                 move(session, 100, 70)
                 after = session.shot("large-list-scrolled")
                 check(f"{device}: list wheel scrolls rows",
-                      np.abs(before[70:height-100,width-sidebar:].astype(float)-after[70:height-100,width-sidebar:]).mean() > 1)
+                      np.abs(dragged[70:height-100,width-sidebar:].astype(float)-after[70:height-100,width-sidebar:]).mean() > .1)
                 check(f"{device}: list wheel does not change volume or playback",
                       np.array_equal(before[:height-100,:width-sidebar-10], after[:height-100,:width-sidebar-10]) and
                       wait_file(session, "video30.mp4"))

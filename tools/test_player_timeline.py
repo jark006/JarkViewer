@@ -157,7 +157,7 @@ def main():
                 height, width = paused.shape[:2]
                 scale = user.GetDpiForWindow(session.hwnd)/96
                 bar = round(50*scale)
-                left, right = 3*bar, width-bar
+                left, right = 4*bar, width-bar
                 move(session, width//2, height-bar//2)
                 template = session.shot("progress-template")
                 played = template[height-3,left+2].astype(float)

@@ -565,6 +565,7 @@ public:
 
     // 选取文件
     static std::wstring SelectFile(HWND hWnd);
+    static std::wstring SelectMediaFile(HWND hWnd);
     static std::wstring SelectFolder(HWND hWnd); // 选文件夹（复制/移动目标、外部编辑器场景）
 
     // 启动/加载分段计时：设 JARKVIEWER_STARTUP_TRACE=<文件路径> 时把各阶段"相对首次调用的

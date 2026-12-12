@@ -138,6 +138,9 @@ The Help page in Settings (`F1`) also provides a shortcut reference.
 Drag in a video or audio file, or select one with `Ctrl + O`, to open the player.
 
 Press `Space` to play / pause, use the wheel for volume, or drag the progress bar to seek with video previews.
+The cursor hides after 3 seconds of inactivity inside the player window and reappears when you move it.
+Open the playlist to drag its right-side scrollbar. The button beside Next cycles through forward, reverse, repeat-all and random playback.
+Right-click in the player window for quick access to playback, file navigation, playback mode, playlist and media information.
 
 <details>
 <summary>🎮 All player controls and shortcuts</summary>
@@ -152,6 +155,7 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 | Single-frame stepping | `A` `D`, `←` `→` while paused (audio has no frames, so it jumps by 5 seconds) |
 | Start / end | `Home` / `End` |
 | Seek | Drag the progress bar |
+| Playback mode | Cycle the bottom button through forward, reverse, repeat-all and random; forward / reverse stop at the ends, while repeat / random continue |
 | Media info | `Middle-click`, `I` or `TAB` |
 | Fullscreen | `Double-click the picture`, `F`, `F11` |
 | Open a file | `Ctrl + O` |
@@ -161,7 +165,7 @@ Press `Space` to play / pause, use the wheel for volume, or drag the progress ba
 
 - **Audio playback**: shows an audio spectrum and record artwork, with the progress bar always visible.
 - **Same-folder playback**: the playlist is sorted by filename, with video and audio listed separately. Right-click to refresh it.
-- **Automatic playback**: plays subsequent files and stops at the end of the list; press `Space` to replay the current file.
+- **Automatic playback**: follows the selected mode; forward / reverse stop at the ends, while repeat / random continue. Press `Space` to replay the current file.
 - **Video playback issues**: if you see corruption or flicker, try disabling "Hardware video decoding" in Settings → General.
 
 ## 🖨️ Printing and editing

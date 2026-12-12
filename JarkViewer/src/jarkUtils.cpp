@@ -728,12 +728,12 @@ std::wstring fileDialogResult(IFileDialog* dialog) {
     return value;
 }
 
-std::wstring jarkUtilsSelectFile(HWND owner) {
+std::wstring jarkUtilsSelectFile(HWND owner, UIStringWideId titleId) {
     IFileOpenDialog* dialog = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(&dialog))) || !dialog)
         return {};
-    const std::wstring title = getUIStringW(UIStringWideId::OpenNewImage).str();
+    const std::wstring title = getUIStringW(titleId).str();
     dialog->SetTitle(title.c_str());
 
     const HRESULT result = dialog->Show(owner);
@@ -761,7 +761,11 @@ std::wstring jarkUtilsSelectFolder(HWND owner) {
 } // namespace
 
 std::wstring jarkUtils::SelectFile(HWND hWnd) {
-    return jarkUtilsSelectFile(hWnd);
+    return jarkUtilsSelectFile(hWnd, UIStringWideId::OpenNewImage);
+}
+
+std::wstring jarkUtils::SelectMediaFile(HWND hWnd) {
+    return jarkUtilsSelectFile(hWnd, UIStringWideId::OpenMediaFile);
 }
 
 void jarkUtils::startupTraceMark(const char* stage) {

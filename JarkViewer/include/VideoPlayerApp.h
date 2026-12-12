@@ -19,6 +19,7 @@
 #include "D3D11App.h"
 
 #include <chrono>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -37,15 +38,16 @@ public:
     // 据此决定下一轮开哪个窗口（视频→播放器，图片→看图）
     std::wstring takeHandoffPath() { return std::exchange(handoffPath_, {}); }
 
-    // 没有右键菜单（菜单键 / Shift+F10 也不弹看图那套菜单）
+    // 不显示基类看图菜单；播放器自己的媒体菜单由右键输入处理。
     bool showsContextMenu() const override { return false; }
+    bool shouldHideCursor() const override { return cursorHidden_; }
 
     HRESULT Initialize(HINSTANCE hInstance) override;
     void OnDeviceCreated() override;
     DWORD frameWaitMilliseconds() const override;
     void DrawScene() override;
     void DrawUi() override;
-    bool hasVisibleWindows() const override { return contextMenuVisible() || playlistContextMenuOpen_; }
+    bool hasVisibleWindows() const override;
 
     void OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) override;
     void OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) override;
@@ -58,12 +60,14 @@ public:
     void OnKeyDown(WPARAM keyValue) override;
     void OnKeyUp(WPARAM keyValue) override { (void)keyValue; }
     void OnDropFiles(WPARAM wParam) override;
-    void OnContextMenuCommand(WPARAM wParam) override { (void)wParam; } // 没有右键菜单
+    void OnContextMenuCommand(WPARAM wParam) override { (void)wParam; } // 播放器菜单直接执行 ImGui 项目
     void OnResize(UINT width, UINT height) override;
     void OnDpiChanged() override;
     void OnRequestExitOtherWindows() override {}
 
 private:
+    enum class PlaylistMode { Sequential, Reverse, Loop, Random };
+
     // 打开/换成另一个媒体文件（位置归零、音量保持不变）
     void startFile(const std::wstring& path);
     // 拖入/选中的文件按内容决定去向：视频与音频换片、图片交接给看图窗口
@@ -75,6 +79,7 @@ private:
     void toggleInfoPanel();
     bool infoPanelVisible() const;
     bool infoPanelHit(int x, int y) const;
+    bool infoPanelCloseHit(int x, int y) const;
     void drawInfoPanel();
     // 当前是不是"纯音频画面"（打开了但没有视频轨）：条带是否常驻也看它
     bool showsAudioScreen() const;
@@ -86,18 +91,26 @@ private:
     void drawAudioCover();
     void requestExit();
     void recordPlaybackTime(int64_t now);
+    void updateCursorVisibility(int64_t now);
     void logPlaybackStatistics();
     void rebuildPlaylist(const std::wstring& path, bool refreshing = false);
     void playPlaylistItem(int index);
     void switchPlaylistItem(int direction);
+    int automaticNextPlaylistIndex();
+    void cyclePlaylistMode();
+    const char* playlistModeLabel() const;
     void togglePlaylist();
     void drawPlaylist();
-    void drawPlaylistContextMenu();
+    void drawPlayerContextMenu();
     void ensurePlaylistItemVisible(int index);
     float playlistWidth() const;
     cv::Rect2f playlistRect() const;
     bool playlistHit(int x, int y) const;
     int playlistItemAt(int x, int y) const;
+    float playlistScrollMaximum() const;
+    cv::Rect2f playlistScrollTrackRect() const;
+    cv::Rect2f playlistScrollThumbRect() const;
+    void updatePlaylistScrollFromPointer(int y);
     cv::Rect2f controlButtonRect(int index) const;
     int controlButtonAt(int x, int y) const;
     bool controlButtonEnabled(int index) const;
@@ -119,10 +132,15 @@ private:
     int playlistSelected_ = -1;
     int playlistTemporary_ = -1;
     int pendingAutoIndex_ = -1;
+    int pendingAutoAttempts_ = 0;
+    PlaylistMode playlistMode_ = PlaylistMode::Sequential;
+    std::mt19937 playlistRandom_{ std::random_device{}() };
     bool endHandled_ = false;
     bool showPlaylist_ = false;
     bool playlistFocused_ = false;
     bool playlistHovered_ = false;
+    bool draggingPlaylistScrollbar_ = false;
+    float playlistScrollbarDragOffset_ = 0.0f;
     float playlistScroll_ = 0.0f;
     int pressedControl_ = -1;
     int hoveredControl_ = -1;
@@ -131,9 +149,10 @@ private:
     int64_t lastPlaylistClickMs_ = 0;
     int64_t playlistNoticeUntilMs_ = 0;
     std::string playlistNotice_;
-    bool playlistContextMenuPending_ = false;
-    bool playlistContextMenuOpen_ = false;
-    POINT playlistContextMenuPosition_{};
+    bool playerContextMenuPending_ = false;
+    bool playerContextMenuOpen_ = false;
+    bool playerContextMenuOnPlaylist_ = false;
+    POINT playerContextMenuPosition_{};
 
     jark::VideoPlayback playback_;
 
@@ -157,6 +176,8 @@ private:
     // 媒体信息面板：是否打开、面板矩形（客户区坐标，不画时清空）与滚动位置
     bool showInfo_ = false;
     cv::Rect2f infoPanelRect_{};
+    cv::Rect2f infoPanelCloseRect_{};
+    bool infoPanelCloseHovered_ = false;
     float infoPanelScroll_ = 0.0f;
     float infoPanelMaxScroll_ = 0.0f;
 
@@ -167,6 +188,10 @@ private:
     bool playButtonHovered_ = false;
     bool barShown_ = false;          // 上一帧条带是否可见（用来判断"该重画了"）
     bool windowReady_ = false;
+    POINT lastCursorScreenPosition_{};
+    int64_t cursorLastMovedMs_ = 0;
+    bool cursorPositionValid_ = false;
+    bool cursorHidden_ = false;
     // 双击画布中央 = 全屏（与看图模式同一套 10~300ms 判定）
     std::chrono::steady_clock::time_point lastClickTimestamp_{};
 

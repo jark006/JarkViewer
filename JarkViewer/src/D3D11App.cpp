@@ -929,6 +929,11 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     // 不要再落到下面的 DefWindowProc —— WM_IME_COMPOSITION 被处理两遍的话，
     // 输入法上屏的中文会重复一遍（输入"安装"落进编辑框变成"安装安装"）
     auto* inputApp = reinterpret_cast<D3D11App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    // 必须先于 ImGui 后端处理，避免它在每次 WM_SETCURSOR 时把隐藏的光标重新设为箭头。
+    if (message == WM_SETCURSOR && inputApp && LOWORD(lParam) == HTCLIENT && inputApp->shouldHideCursor()) {
+        SetCursor(nullptr);
+        return TRUE;
+    }
     const bool mouseRelease = message == WM_LBUTTONUP || message == WM_RBUTTONUP ||
         message == WM_MBUTTONUP || message == WM_XBUTTONUP;
     // backend 的 ReleaseCapture 会同步重入 WM_CAPTURECHANGED，这不是取消本次正常抬起。

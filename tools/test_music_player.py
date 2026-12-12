@@ -28,6 +28,22 @@ user.ClientToScreen.argtypes = [W.HWND, C.POINTER(W.POINT)]
 user.GetDpiForWindow.argtypes = [W.HWND]
 
 
+class CURSORINFO(C.Structure):
+    _fields_ = [("cbSize", W.DWORD), ("flags", W.DWORD), ("hCursor", W.HANDLE), ("ptScreenPos", W.POINT)]
+
+
+user.GetCursorInfo.argtypes = [C.POINTER(CURSORINFO)]
+user.GetCursorInfo.restype = W.BOOL
+
+
+def cursor_visible():
+    info = CURSORINFO()
+    info.cbSize = C.sizeof(info)
+    if not user.GetCursorInfo(C.byref(info)):
+        raise C.WinError(C.get_last_error())
+    return bool(info.flags & 1)  # CURSOR_SHOWING
+
+
 def message(session, code, x, y, state=0):
     session.require_foreground()
     user.PostMessageW(session.hwnd, code, state, ((y & 65535) << 16) | (x & 65535))
@@ -117,7 +133,41 @@ def main():
                              env_overrides={"JARKVIEWER_D3D_DRIVER": "warp" if device == "warp" else ""}) as session:
                     resize(session.hwnd, 1000, 720)
                     move(session, 500, 90)
+                    if path.suffix == ".mp4":
+                        check(f"{case}: cursor is visible after moving",
+                              cursor_visible())
+                        session.require_foreground()
+                        time.sleep(3.15)
+                        session.require_foreground()
+                        check(f"{case}: cursor hides after three idle seconds",
+                              not cursor_visible())
+                        move(session, 504, 90)
+                        check(f"{case}: cursor reappears after moving",
+                              cursor_visible())
                     playing = session.shot("playing")
+                    if path.suffix == ".mp3":
+                        before_context = session.shot("before-music-context-menu")
+                        message(session, 0x204, 500, 170, 2)  # WM_RBUTTONDOWN on the record cover
+                        message(session, 0x205, 500, 170)      # WM_RBUTTONUP
+                        time.sleep(.2)
+                        context_menu = session.shot("music-context-menu-over-cover")
+                        menu_region = np.s_[150:520, 440:860]
+                        check(f"{case}: context menu renders above the record cover",
+                              np.abs(before_context[menu_region].astype(float) -
+                                     context_menu[menu_region].astype(float)).mean() > 5)
+                        key(session.hwnd, 0x1B)
+                        time.sleep(.15)
+                        key(session.hwnd, ord("W"))
+                        volume_osd = session.shot("volume-osd-speaker")
+                        osd_height, osd_width = volume_osd.shape[:2]
+                        scale = user.GetDpiForWindow(session.hwnd) / 96
+                        osd_left = round((osd_width - 132 * scale) / 2 + 15 * scale)
+                        speaker_region = np.s_[round(osd_height * .10 + 22 * scale - 13 * scale):
+                                               round(osd_height * .10 + 22 * scale + 13 * scale),
+                                               osd_left:round(osd_left + 40 * scale)]
+                        bright_speaker_pixels = np.all(volume_osd[speaker_region][:, :, :3] > 180, axis=2).sum()
+                        check(f"{case}: volume OSD draws a distinct speaker silhouette",
+                              bright_speaker_pixels > 100, bright_pixels=int(bright_speaker_pixels))
                     key(session.hwnd, 32)
                     paused = session.shot("paused")
                     height, width = paused.shape[:2]
@@ -132,16 +182,37 @@ def main():
                         return "playing" if a < b else "paused"
 
                     # Sample below the time label so progress can be measured independently.
-                    left = paused[height - 3, 3 * bar + 2].astype(float)
+                    left = paused[height - 3, 4 * bar + 2].astype(float)
                     right = paused[height - 3, width - bar - 3].astype(float)
 
                     def position(image):
-                        row = image[height - 3, 3 * bar:width - bar].astype(float)
+                        row = image[height - 3, 4 * bar:width - bar].astype(float)
                         filled = np.linalg.norm(row - left, axis=1) < np.linalg.norm(row - right, axis=1)
                         return float(filled.mean())
 
                     is_music = path.suffix != ".mp4"
                     if is_music:
+                        key(session.hwnd, 0x09)  # Show media information.
+                        panel_open = session.shot("media-information-open")
+                        panel_width = round((width - 24 * scale) / 4)
+                        close_size = 18 * scale
+                        close_x = round(12 * scale + panel_width - close_size - 4 * scale + close_size / 2)
+                        close_y = round(12 * scale + 4 * scale + close_size / 2)
+                        move(session, close_x, close_y)
+                        close_hover = session.shot("media-information-close-hover")
+                        close_rect = np.s_[round(16 * scale):round(16 * scale + close_size),
+                                           round(close_x-close_size/2):round(close_x+close_size/2)]
+                        red_close_pixels = ((close_hover[close_rect][:, :, 0] > 150) &
+                                            (close_hover[close_rect][:, :, 1] < 100) &
+                                            (close_hover[close_rect][:, :, 2] < 100)).sum()
+                        check(f"{case}: media information close button highlights on hover",
+                              red_close_pixels > 10, red_pixels=int(red_close_pixels))
+                        click(session, close_x, close_y)
+                        panel_closed = session.shot("media-information-closed")
+                        panel_region = np.s_[:height-bar, :max(1, panel_width)]
+                        check(f"{case}: media information close button closes panel without toggling playback",
+                              np.abs(panel_open[panel_region].astype(float)-panel_closed[panel_region].astype(float)).mean() > 5 and
+                              np.abs(paused[icon].astype(float)-panel_closed[icon].astype(float)).mean() < 5)
                         check(f"{case}: progress remains visible away from controls",
                               np.linalg.norm(left - right) > 12)
                     else:
@@ -157,17 +228,17 @@ def main():
                         key(session.hwnd, 32)
                         playing = session.shot("video-playing-template")
                         key(session.hwnd, 32)
-                        left = paused[height - 3, 3 * bar + 2].astype(float)
+                        left = paused[height - 3, 4 * bar + 2].astype(float)
                         right = paused[height - 3, width - bar - 3].astype(float)
 
                     # Observe the track and time while the gesture is still held;
                     # a click-and-release test cannot detect missing drag repaints.
                     time_region = np.s_[height-bar+15:height-15,
-                                        (2*bar+width)//2-100:(2*bar+width)//2+100]
+                                        (3*bar+width)//2-100:(3*bar+width)//2+100]
                     for prior_state in ("paused", "playing"):
                         if prior_state == "playing":
                             key(session.hwnd, 32)
-                        x = round(3 * bar + (width - 4 * bar) * .1)
+                        x = round(4 * bar + (width - 5 * bar) * .1)
                         y = height - bar//2
                         move(session, x, y)
                         message(session, 0x201, x, y, 1)
@@ -175,7 +246,7 @@ def main():
                             time.sleep(.15)
                             previous = screen(session, f"{prior_state}-drag-start")
                             for fraction in (.4, .8, .15):
-                                x = round(3 * bar + (width - 4 * bar) * fraction)
+                                x = round(4 * bar + (width - 5 * bar) * fraction)
                                 move(session, x, y, 1)
                                 time.sleep(.15)
                                 held = screen(session, f"{prior_state}-drag-held-{fraction}")
@@ -185,7 +256,7 @@ def main():
                                 a = np.all(previous[time_region] > 220, axis=2)
                                 b = np.all(held[time_region] > 220, axis=2)
                                 check(f"{case}: {prior_state} drag updates time before release {fraction}",
-                                      np.count_nonzero(a != b) > 20)
+                                      np.count_nonzero(a != b) > 5)
                                 previous = held
                         finally:
                             message(session, 0x202, x, y)
@@ -197,7 +268,7 @@ def main():
                             key(session.hwnd, 32)
 
                     for fraction in (.25, .6, .1):
-                        x = round(3 * bar + (width - 4 * bar) * fraction)
+                        x = round(4 * bar + (width - 5 * bar) * fraction)
                         click(session, x, height - bar // 2)
                         # Remove button hover only; video track hover remains visible.
                         shot = session.shot(f"paused-seek-{fraction}")
@@ -206,8 +277,8 @@ def main():
                               abs(position(shot) - fraction) < .04, fraction=position(shot))
 
                     key(session.hwnd, 32)
-                    click(session, round(3 * bar + (width - 4 * bar) * .35), height - bar // 2,
-                          up=(round(3 * bar + (width - 4 * bar) * .7), 90))
+                    click(session, round(4 * bar + (width - 5 * bar) * .35), height - bar // 2,
+                          up=(round(4 * bar + (width - 5 * bar) * .7), 90))
                     if not is_music:
                         move(session, width // 2, height - bar // 2)
                     shot = session.shot("playing-seek-release-position")

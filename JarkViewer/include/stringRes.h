@@ -663,7 +663,19 @@ enum class UIStringId : std::uint32_t {
     DialogNo = 653,
     DialogDetails = 654,
     DialogCopy = 655,
-    Count = 656,
+    PlaylistModeSequential = 656,
+    PlaylistModeReverse = 657,
+    PlaylistModeLoop = 658,
+    PlaylistModeRandom = 659,
+    OpenMediaFile = 660,
+    PausePlayback = 661,
+    ResumePlayback = 662,
+    PreviousMediaFile = 663,
+    NextMediaFile = 664,
+    PlaybackMode = 665,
+    PlayerMediaInformation = 666,
+    CopyMediaPath = 667,
+    Count = 668,
 };
 
 enum class UIStringWideId : std::uint32_t {
@@ -755,7 +767,8 @@ enum class UIStringWideId : std::uint32_t {
     BatchNoLiveVideoSkipped = 85,
     ApplyRotationBeforeLeaving = 86,
     RotationApplyFailed = 87,
-    Count = 88,
+    OpenMediaFile = 88,
+    Count = 89,
 };
 
 const char* const getUIString(const uint32_t stringidx = 0);

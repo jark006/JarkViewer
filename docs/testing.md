@@ -24,7 +24,7 @@
 | MediaPlayer / MediaDecoder / VideoPlayback / AudioOutput | `--video-test`（含纯音频）、`--playback-test`、`--audio-test`、`--hw-test` |
 | 非零时间轴、共同前导空段 | `--timeline-test`、`test_player_timeline.py`（零/正起点、单流、音画先后、跳转和 EOF，Matroska/WebM 用包时间戳核对终点，并在硬件/WARP 下实测 MKV 连播。`--real-media` 只读验证真实文件） |
 | 音频频谱 | `--spectrum-test`，实开音频确认按播放位置显示 |
-| 播放器列表、切片、自动连播 | `test_player_playlist.py`（硬件/WARP、视频/音频、坏文件、刷新、首尾、焦点与布局） |
+| 播放器列表、右键菜单、切片、播放模式 | `test_player_playlist.py`（硬件/WARP、播放器右键播放/暂停、可拖动滚动条、顺序/逆序边界、循环回绕、随机续播、坏文件、刷新、焦点与布局） |
 | 播放器绘制、条带 | `test_player_resize.ps1`、`test_player_scaling.ps1`，硬解相关变更也用硬解语料验证 |
 | GPU 画布、采样、硬解帧传递、刷新节拍 | `test_gpu_rendering.py`：实际窗口像素、透明棋盘、超宽图、4K60 播放/暂停 CPU；核对 GPU 帧命中及 `hw_readbacks=0` |
 | 窗口几何、全屏、交接 | `test_placement_memory.ps1` |
@@ -199,9 +199,9 @@ python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file
 
 `test_background.py` 使用 `JARKVIEWER_BACKGROUND_TEST_DIRECTORY` 将生成背景与系统调用请求写入 TEMP，后台在该变量非空时绝不调用 Windows 设置接口；覆盖路径超出进程 TEMP 时失败，不回退真实设置。它通过系统原生菜单点击桌面/锁屏，核对完整图像、旋转、EXIF 方向、透明、GIF 首帧、LIVP 静态图、SVG、重复设置不同文件名和损坏输入置灰。`JARKVIEWER_BACKGROUND_TEST_DENIED=1` 仅在该模式内模拟系统拒绝，检查错误提示与本次输出清理。`--background-test` 另外验证 16 位 alpha、不可覆盖已有目标、取消/回收/重启，以及系统接口只读激活；所有自动回归不修改真实桌面、锁屏或组织策略。
 
-`test_music_player.py` 在 TEMP 生成带非方形 JPEG/PNG 封面的 MP3/FLAC/M4A、无封面 WAV，以及同时有普通视频轨和封面的 MP4。GPU/WARP 窗口回归检查音乐条带常驻、视频条带自动隐藏、暂停/播放中跳转保留状态、以松手坐标精确定位、取消按钮手势、频谱与圆形封面旋转、暂停冻结及小窗口布局。拖动用松手前的屏幕像素验证填充位置和时间字形变化，不能依靠截图消息或松手后的刷新补救。所有输入前验证前台 HWND；受影响的媒体状态机与频谱另跑 `--video-test <上述媒体...> --out <TEMP报告>` 和 `--spectrum-test --out <TEMP报告>`。
+`test_music_player.py` 在 TEMP 生成带非方形 JPEG/PNG 封面的 MP3/FLAC/M4A、无封面 WAV，以及同时有普通视频轨和封面的 MP4。GPU/WARP 窗口回归检查音乐条带常驻、视频条带自动隐藏、音量提示的扬声器图标、光标静置 3 秒隐藏并在移动后恢复、暂停/播放中跳转保留状态、以松手坐标精确定位、取消按钮手势、频谱与圆形封面旋转、暂停冻结及小窗口布局。拖动用松手前的屏幕像素验证填充位置和时间字形变化，不能依靠截图消息或松手后的刷新补救。所有输入前验证前台 HWND；受影响的媒体状态机与频谱另跑 `--video-test <上述媒体...> --out <TEMP报告>` 和 `--spectrum-test --out <TEMP报告>`。
 
-`test_player_playlist.py` 在 TEMP 生成自然排序视频、故意损坏媒体、音频分组和较长列表，核验单击选择/双击播放、当前进度保留、列表焦点、Ctrl+左右、失败手动停留/自动跳过、刷新后临时项移除、真实 EOF 连播、末尾停止、画面比例及全屏/小窗口布局。GUI 串行，每次输入确认前台，报告包含 exe 哈希及截图。`test_music_player.py` 的单媒体语料各放独立目录，避免连播干扰 seek 与音频布局验证。
+`test_player_playlist.py` 在 TEMP 生成自然排序视频、故意损坏媒体、音频分组和较长列表，核验单击选择/双击播放、当前进度保留、列表焦点、Ctrl+左右、滚轮与滚动条拖动、失败手动停留/自动跳过、刷新后临时项移除、顺序与逆序边界、循环回绕、随机连续播放、画面比例及全屏/小窗口布局。GUI 串行，每次输入确认前台，报告包含 exe 哈希及截图。`test_music_player.py` 的单媒体语料各放独立目录，避免连播干扰 seek 与音频布局验证。
 
 播放器信息面板输入验证：使用上述 TEMP 副本打开音乐及视频，暂停后交替以中键、TAB、I 显隐面板，确认无需移动鼠标就能刷新、三个入口共享同一显隐状态，播放状态和音量保持不变；播放中重复中键显隐，确认不误触暂停或 seek。
 
