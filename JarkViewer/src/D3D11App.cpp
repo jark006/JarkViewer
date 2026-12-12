@@ -471,6 +471,7 @@ void D3D11App::CreateWindowSizeDependentResources() {
 }
 
 void D3D11App::PresentCanvas(const uint8_t* data, int width, int height, int stride) {
+    m_comparisonCanvasActive = false;
     if (m_hdrSwapChainActive)
         ensureSwapChainHdrMode(false);
     m_gpuCanvasActive = false;
@@ -517,6 +518,7 @@ void D3D11App::PresentCanvas(const uint8_t* data, int width, int height, int str
 }
 
 bool D3D11App::PresentImage(const cv::Mat& source, const jark::ViewState& view, uint64_t sourceToken) {
+    m_comparisonCanvasActive = false;
     if (!m_gpuCanvas)
         return false;
     try {
@@ -537,6 +539,7 @@ bool D3D11App::PresentImage(const cv::Mat& source, const jark::ViewState& view, 
 
 bool D3D11App::PresentHdrImage(const jark::HdrImageData& hdr, const cv::Mat& source,
     const jark::ViewState& view, uint64_t sourceToken) {
+    m_comparisonCanvasActive = false;
     if (!m_gpuCanvas)
         return false;
     try {
@@ -556,11 +559,56 @@ bool D3D11App::PresentHdrImage(const jark::HdrImageData& hdr, const cv::Mat& sou
 }
 
 bool D3D11App::PresentGpuVideoFrame(const jark::GpuVideoFrame& frame, const jark::ViewState& view) {
+    m_comparisonCanvasActive = false;
     if (m_hdrSwapChainActive)
         ensureSwapChainHdrMode(false);
     if (!m_gpuCanvas || !m_gpuCanvas->setVideoFrame(frame, view))
         return false;
     m_gpuCanvasActive = true;
+    return true;
+}
+
+bool D3D11App::PresentComparison(std::span<const ComparisonCanvasItem> items) {
+    m_comparisonCanvasActive = false;
+    if (items.size() < 2 || items.size() > m_compareCanvases.size() || !m_pD3DDevice || !m_pD3DDeviceContext)
+        return false;
+    try {
+        for (size_t i = 0; i < items.size(); ++i) {
+            const auto& item = items[i];
+            if (!item.source || item.source->empty() || item.viewport.empty())
+                return false;
+            if (!m_compareCanvases[i]) {
+                auto renderer = std::make_unique<jark::GpuCanvasRenderer>();
+                if (!renderer->initialize(m_pD3DDevice, m_pD3DDeviceContext))
+                    return false;
+                m_compareCanvases[i] = std::move(renderer);
+            }
+            auto& renderer = *m_compareCanvases[i];
+            renderer.setHdrDisplay({ m_hdrSwapChainActive, m_displayHdr.headroom(), m_displayHdr.sdrWhiteScale() });
+            const bool ready = item.hdr && item.hdr->isValid()
+                ? renderer.setHdrImage(*item.hdr, *item.source, item.view, item.sourceToken)
+                : renderer.setImage(*item.source, item.view, item.sourceToken);
+            if (!ready)
+                return false;
+            m_comparisonViewports[i] = item.viewport;
+        }
+    }
+    catch (const cv::Exception& error) {
+        JARK_LOG("多图对比 GPU 资源准备失败：{}", error.what());
+        return false;
+    }
+    catch (const std::bad_alloc&) {
+        JARK_LOG("多图对比 GPU 资源准备内存不足");
+        return false;
+    }
+    for (size_t i = items.size(); i < m_compareCanvases.size(); ++i) {
+        if (m_compareCanvases[i])
+            m_compareCanvases[i]->clear();
+    }
+    m_comparisonCanvasCount = items.size();
+    m_comparisonCanvasActive = true;
+    m_gpuCanvasActive = false;
+    CancelCanvasTransition();
     return true;
 }
 
@@ -739,7 +787,20 @@ void D3D11App::PresentFrame() {
         return;
     }
 
-    if (m_gpuCanvasActive && m_gpuCanvas) {
+    if (m_comparisonCanvasActive) {
+        const uint32_t color = GlobalVar::currentTheme.BG;
+        const float clear[4]{ ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
+            (color & 255) / 255.0f, 1.0f };
+        m_pD3DDeviceContext->ClearRenderTargetView(m_pBackBufferRTV, clear);
+        for (size_t i = 0; i < m_comparisonCanvasCount; ++i) {
+            if (m_compareCanvases[i]) {
+                const auto& item = m_comparisonViewports[i];
+                m_compareCanvases[i]->drawViewport(m_pBackBufferRTV,
+                    { item.width, item.height }, { item.x, item.y });
+            }
+        }
+    }
+    else if (m_gpuCanvasActive && m_gpuCanvas) {
         m_gpuCanvas->draw(m_pBackBufferRTV, { static_cast<int>(m_stagingWidth), static_cast<int>(m_stagingHeight) });
     }
     else if (m_pStagingTexture) {
@@ -789,6 +850,10 @@ void D3D11App::PresentUiOnly() {
 }
 
 void D3D11App::DiscardDeviceResources() {
+    for (auto& renderer : m_compareCanvases)
+        renderer.reset();
+    m_comparisonCanvasActive = false;
+    m_comparisonCanvasCount = 0;
     m_gpuCanvas.reset();
     releaseUiSdrOverlayTarget();
     m_hdrSwapChainActive = false;
@@ -1178,6 +1243,18 @@ void D3D11App::drawContextMenu() {
         if (!ImGui::IsPopupOpen("###jarkContextMenu"))
             m_contextMenuOpen = false;
         return;
+    }
+    if (m_comparisonModeForMenu) {
+        item(UIStringWideId::ReplaceCompareImage, ContextMenu::replaceCompareImage);
+        item(UIStringWideId::AddCompareImages, ContextMenu::addCompareImages, m_comparisonCanvasCount < 4);
+        item(UIStringWideId::RemoveCompareImage, ContextMenu::removeCompareImage, m_comparisonCanvasCount > 2);
+        item(UIStringWideId::ExitCompareMode, ContextMenu::exitCompareMode);
+        ImGui::EndPopup();
+        return;
+    }
+    else {
+        item(UIStringWideId::CompareImages, ContextMenu::compareImages);
+        ImGui::Separator();
     }
     item(UIStringWideId::OpenNewImage, ContextMenu::openNewImage);
     ImGui::Separator();

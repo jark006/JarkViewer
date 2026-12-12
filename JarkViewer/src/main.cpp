@@ -353,6 +353,8 @@ public:
     }
 
     DWORD frameWaitMilliseconds() const override {
+        if (compareMode_)
+            return anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() ? 0 : 50;
         if ((m_gpuCanvas && m_gpuCanvas->transitioning()) || pendingLoad_ || mediaPlayer || curPar.zoomCur != curPar.zoomTarget || curPar.slideCur != curPar.slideTarget ||
             (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated && !curPar.isAnimationPause))
             return 0;
@@ -800,6 +802,7 @@ public:
     }
 
     void OnPointerCancel() override {
+        compareDragging_ = false;
         navigation.cancel();
         setHomeButtonState(0);
         mouseIsPressing = false;
@@ -812,6 +815,21 @@ public:
     }
 
     void OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) override {
+        if (compareMode_) {
+            const int slot = compareSlotAt(x, y);
+            if (slot >= 0)
+                compareSelected_ = slot;
+            if (btnState == WM_RBUTTONDOWN) {
+                openContextMenu(x, y);
+                return;
+            }
+            if (btnState == WM_LBUTTONDOWN && slot >= 0) {
+                compareDragging_ = true;
+                compareLastPointer_ = { x, y };
+                SetCapture(m_hWnd);
+            }
+            return;
+        }
         syncNavigation();
         if (!mouseIsPressing && applyNavigationEvent(navigation.mouseDown({ x, y }, pointerButton(btnState))))
             return;
@@ -898,6 +916,15 @@ public:
     }
 
     void OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) override {
+        if (compareMode_) {
+            if (btnState == WM_LBUTTONUP) {
+                compareDragging_ = false;
+                if (GetCapture() == m_hWnd)
+                    ReleaseCapture();
+                markPresentRequested();
+            }
+            return;
+        }
         switch ((uint64_t)btnState)
         {
         case WM_LBUTTONUP: {//左键
@@ -943,6 +970,25 @@ public:
     }
 
     void OnMouseMove(WPARAM btnState, int x, int y) override {
+        if (compareMode_) {
+            const int slot = compareSlotAt(x, y);
+            if (!compareDragging_ && slot >= 0 && slot != compareSelected_) {
+                compareSelected_ = slot;
+                markPresentRequested();
+            }
+            if (compareDragging_ && compareSelected_ >= 0 && compareSelected_ < static_cast<int>(compareSlots_.size())) {
+                const int dx = x - compareLastPointer_.x;
+                const int dy = y - compareLastPointer_.y;
+                compareLastPointer_ = { x, y };
+                const cv::Rect rect = compareRects_[compareSelected_];
+                if (!rect.empty() && !compareImageSizes_[compareSelected_].empty()) {
+                    compareCenter_ = jark::comparisonPanCenter(compareCenter_, compareImageSizes_[compareSelected_],
+                        compareSlots_[compareSelected_].rotation, rect.size(), compareZoom_, { dx, dy });
+                    markPresentRequested();
+                }
+            }
+            return;
+        }
         mousePos = { x, y };
         syncNavigation();
         if (applyNavigationEvent(navigation.mouseMove({ x, y }, mouseIsPressing)))
@@ -1109,6 +1155,37 @@ public:
     void OnMouseWheel(UINT nFlags, short zDelta, int x, int y) override {
         POINT clientPoint{ x, y };
         ScreenToClient(m_hWnd, &clientPoint);
+        if (compareMode_) {
+            const int slot = compareSlotAt(clientPoint.x, clientPoint.y);
+            if (slot >= 0)
+                compareSelected_ = slot;
+            const double oldZoom = compareZoom_;
+            const double factor = zDelta > 0 ? 1.2 : (1.0 / 1.2);
+            compareZoom_ = std::clamp(compareZoom_ * std::pow(factor,
+                static_cast<double>((std::max)(1, std::abs(zDelta) / WHEEL_DELTA))), 0.05, 64.0);
+            if (slot >= 0 && slot < static_cast<int>(compareSlots_.size()) && oldZoom > 0.0) {
+                const cv::Rect rect = compareRects_[slot];
+                cv::Size size = compareImageSizes_[slot];
+                if (compareSlots_[slot].rotation & 1)
+                    std::swap(size.width, size.height);
+                if (!rect.empty() && size.width > 0 && size.height > 0) {
+                    const double fit = (std::min)(rect.width / static_cast<double>(size.width),
+                        rect.height / static_cast<double>(size.height));
+                    const double oldScale = fit * oldZoom;
+                    const double newScale = fit * compareZoom_;
+                    const double offsetX = clientPoint.x - (rect.x + rect.width / 2.0);
+                    const double offsetY = clientPoint.y - (rect.y + rect.height / 2.0);
+                    const double anchorX = compareCenter_.x + offsetX / (size.width * oldScale);
+                    const double anchorY = compareCenter_.y + offsetY / (size.height * oldScale);
+                    compareCenter_.x = std::clamp(anchorX - offsetX / (size.width * newScale), 0.0, 1.0);
+                    compareCenter_.y = std::clamp(anchorY - offsetY / (size.height * newScale), 0.0, 1.0);
+                    compareCenter_ = jark::comparisonPanCenter(compareCenter_, compareImageSizes_[slot],
+                        compareSlots_[slot].rotation, rect.size(), compareZoom_, {});
+                }
+            }
+            markPresentRequested();
+            return;
+        }
         syncNavigation();
         if (applyNavigationEvent(navigation.mouseWheel({ clientPoint.x, clientPoint.y }, zDelta)))
             return;
@@ -1153,6 +1230,21 @@ public:
     }
 
     void OnKeyDown(WPARAM keyValue) override {
+        if (compareMode_) {
+            if (keyValue == VK_ESCAPE) {
+                leaveCompareMode();
+                return;
+            }
+            if (keyValue == VK_DELETE) {
+                removeSelectedCompareImage();
+                return;
+            }
+            if ((GetKeyState(VK_CONTROL) & 0x8000) && keyValue == 'O') {
+                addComparisonPaths(jarkUtils::SelectFiles(m_hWnd));
+                return;
+            }
+            return;
+        }
         if (ctrlIsPressing) {
             switch (keyValue)
             {
@@ -1452,24 +1544,220 @@ public:
 
     void OnDropFiles(WPARAM wParam) override {
         wstring path;
+        std::vector<std::wstring> droppedPaths;
         HDROP hDrop = (HDROP)wParam;
         UINT fileCount = DragQueryFileW(hDrop, 0xFFFFFFFF, NULL, 0);
 
-        if (0 < fileCount) { // 拖入多文件时，只接受第一个
+        if (compareMode_) {
+            for (UINT i = 0; i < fileCount && droppedPaths.size() < 4; ++i) {
+                const UINT length = DragQueryFileW(hDrop, i, nullptr, 0);
+                std::wstring filePath(static_cast<size_t>(length) + 1, L'\0');
+                DragQueryFileW(hDrop, i, filePath.data(), length + 1);
+                filePath.resize(length);
+                droppedPaths.push_back(std::move(filePath));
+            }
+        }
+        else if (0 < fileCount) { // 普通看图拖入多文件时仍打开首个
             wchar_t filePath[4096] = {};
             DragQueryFileW(hDrop, 0, filePath, 4096);
             path = filePath;
         }
         DragFinish(hDrop);
 
-        if (!path.empty()) {
+        if (compareMode_) {
+            addComparisonPaths(droppedPaths);
+        }
+        else if (!path.empty()) {
             initOpenFile(path);
             operateQueue.push({ ActionENUM::refresh });
         }
     }
 
+    int compareSlotAt(int x, int y) const {
+        for (size_t i = 0; i < compareSlots_.size() && i < compareRects_.size(); ++i)
+            if (compareRects_[i].contains(cv::Point(x, y)))
+                return static_cast<int>(i);
+        return -1;
+    }
+
+    void addComparisonPaths(const std::vector<std::wstring>& paths, bool replaceSelected = false) {
+        if (paths.empty())
+            return;
+        size_t first = 0;
+        if (replaceSelected && compareSelected_ >= 0 && compareSelected_ < static_cast<int>(compareSlots_.size())) {
+            compareSlots_[compareSelected_] = { paths.front(), {}, 0 };
+            imgDB.requestPreload(paths.front());
+            first = 1;
+        }
+        for (; first < paths.size() && compareSlots_.size() < 4; ++first) {
+            const bool duplicate = std::any_of(compareSlots_.begin(), compareSlots_.end(), [&](const CompareSlot& slot) {
+                return CompareStringOrdinal(slot.path.c_str(), -1, paths[first].c_str(), -1, TRUE) == CSTR_EQUAL;
+            });
+            if (duplicate)
+                continue;
+            imgDB.requestPreload(paths[first]);
+            compareSlots_.push_back({ paths[first], {}, 0 });
+        }
+        compareSelected_ = std::clamp(compareSelected_, 0, static_cast<int>(compareSlots_.size()) - 1);
+        markPresentRequested();
+    }
+
+    void beginCompareMode() {
+        if (compareMode_ || pendingLoad_ || curFileIdx < 0 || curFileIdx >= static_cast<int>(imgFileList.size()) ||
+            imgFileList[curFileIdx] == m_wndCaption || !curPar.imageAssetPtr ||
+            curPar.imageAssetPtr->placeholder != PlaceholderKind::None)
+            return;
+        const auto selected = jarkUtils::SelectFiles(m_hWnd);
+        if (selected.empty())
+            return;
+        compareSlots_.clear();
+        compareSlots_.push_back({ imgFileList[curFileIdx], curPar.imageAssetPtr, curPar.rotation });
+        compareSelected_ = 0;
+        addComparisonPaths(selected);
+        if (compareSlots_.size() < 2) {
+            compareSlots_.clear();
+            return;
+        }
+        stopSlideshow();
+        stopMediaPlayback();
+        animClockArmed = false;
+        delayRemain = 0;
+        compareCenter_ = { 0.5, 0.5 };
+        compareZoom_ = 1.0;
+        compareMode_ = true;
+        SetComparisonModeActive(true);
+        markPresentRequested();
+    }
+
+    void leaveCompareMode() {
+        if (!compareMode_)
+            return;
+        compareMode_ = false;
+        compareDragging_ = false;
+        compareSlots_.clear();
+        SetComparisonModeActive(false);
+        animClockArmed = false;
+        delayRemain = 0;
+        presentCurrentImage();
+        markPresentRequested();
+    }
+
+    void removeSelectedCompareImage() {
+        if (compareSlots_.size() <= 2 || compareSelected_ < 0 || compareSelected_ >= static_cast<int>(compareSlots_.size()))
+            return;
+        compareSlots_.erase(compareSlots_.begin() + compareSelected_);
+        compareSelected_ = std::min(compareSelected_, static_cast<int>(compareSlots_.size()) - 1);
+        markPresentRequested();
+    }
+
+    bool renderCompareMode() {
+        compareRendererUnavailable_ = false;
+        if (compareSlots_.size() < 2 || compareSlots_.size() > 4 || winWidth <= 0 || winHeight <= 0)
+            return false;
+        bool anyHdr = false;
+        std::vector<ComparisonCanvasItem> items;
+        items.reserve(compareSlots_.size());
+        const auto layout = jark::comparisonLayout({ winWidth, winHeight }, compareSlots_.size());
+        if (layout.size() != compareSlots_.size())
+            return false;
+        for (size_t i = 0; i < compareSlots_.size(); ++i) {
+            const cv::Rect rect = layout[i];
+            compareRects_[i] = rect;
+            auto& slot = compareSlots_[i];
+            if (!slot.asset)
+                slot.asset = imgDB.tryGetPtr(slot.path);
+            const bool available = slot.asset && slot.asset->placeholder == PlaceholderKind::None;
+            const cv::Mat* source = available && slot.asset->hdrImage && slot.asset->hdrImage->isValid()
+                ? &slot.asset->hdrImage->baseImage
+                : available && slot.asset->format == ImageFormat::Animated && !slot.asset->frames.empty()
+                    ? &slot.asset->frames.front()
+                    : available ? &slot.asset->primaryFrame : nullptr;
+            if (!source || source->empty()) {
+                const uint32_t color = GlobalVar::currentTheme.BG;
+                compareFallback_[i] = cv::Mat(1, 1, CV_8UC4, cv::Scalar((color >> 16) & 255,
+                    (color >> 8) & 255, color & 255, 255));
+                source = &compareFallback_[i];
+                compareSlotUnavailable_[i] = true;
+            }
+            else {
+                compareSlotUnavailable_[i] = false;
+            }
+            cv::Size imageSize(source->cols, source->rows);
+            if (slot.asset && slot.asset->vectorSource && !compareSlotUnavailable_[i])
+                imageSize = { slot.asset->vectorSource->intrinsicWidth, slot.asset->vectorSource->intrinsicHeight };
+            compareImageSizes_[i] = imageSize;
+            const jark::ViewState view = jark::comparisonViewState(imageSize, slot.rotation,
+                rect.size(), compareZoom_, compareCenter_);
+            const bool hdr = slot.asset && slot.asset->hdrImage && slot.asset->hdrImage->isValid() && !compareSlotUnavailable_[i];
+            anyHdr = anyHdr || hdr;
+            items.push_back({ source, hdr ? slot.asset->hdrImage.get() : nullptr, view, rect,
+                static_cast<uint64_t>(std::hash<std::wstring>{}(slot.path)) });
+        }
+        if (anyHdr)
+            ensureSwapChainHdrMode(isHdrDisplayAvailable());
+        else
+            ensureSwapChainHdrMode(false);
+        const bool rendered = PresentComparison(items);
+        compareRendererUnavailable_ = !rendered;
+        return rendered;
+    }
+
+    void drawComparisonOverlay() {
+        ImDrawList* drawList = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+        const float scale = uiScale();
+        for (size_t i = 0; i < compareSlots_.size() && i < compareRects_.size(); ++i) {
+            const cv::Rect rect = compareRects_[i];
+            if (rect.empty())
+                continue;
+            const ImU32 border = i == static_cast<size_t>(compareSelected_)
+                ? ImGui::GetColorU32(ImGuiCol_CheckMark) : imColor(GlobalVar::currentTheme.FG, 0.45f);
+            drawList->AddRect(uiPos(static_cast<float>(rect.x), static_cast<float>(rect.y)),
+                uiPos(static_cast<float>(rect.x + rect.width), static_cast<float>(rect.y + rect.height)), border, 0.0f, 0, 2.0f * scale);
+            const std::wstring name = std::filesystem::path(compareSlots_[i].path).filename().wstring();
+            std::string label = jarkUtils::wstringToUtf8(name);
+            if (compareSlotUnavailable_[i]) {
+                label += " · ";
+                label += compareSlots_[i].asset
+                    ? getUIString(UIStringId::ImageDecodingFailed)
+                    : getUIString(UIStringId::Loading2);
+            }
+            const float barHeight = 26.0f * scale;
+            drawList->AddRectFilled(uiPos(static_cast<float>(rect.x), static_cast<float>(rect.y)),
+                uiPos(static_cast<float>(rect.x + rect.width), static_cast<float>(rect.y) + barHeight),
+                imColor(GlobalVar::currentTheme.BG_DEEP, 0.88f));
+            drawList->PushClipRect(uiPos(static_cast<float>(rect.x + dp(8)), static_cast<float>(rect.y)),
+                uiPos(static_cast<float>(rect.x + rect.width - dp(8)), static_cast<float>(rect.y) + barHeight), true);
+            drawList->AddText(uiPos(static_cast<float>(rect.x + dp(8)), static_cast<float>(rect.y) + 5.0f * scale),
+                imColor(GlobalVar::currentTheme.FG), label.c_str());
+            drawList->PopClipRect();
+        }
+        if (compareRendererUnavailable_) {
+            const std::string text = jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::CompareRendererUnavailable).str());
+            const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+            drawList->AddText(uiPos((winWidth - size.x) * 0.5f, (winHeight - size.y) * 0.5f),
+                imColor(GlobalVar::currentTheme.FG), text.c_str());
+        }
+    }
+
     void OnContextMenuCommand(WPARAM wParam) override {
         switch ((ContextMenu)wParam) {
+        case ContextMenu::compareImages:
+            beginCompareMode();
+            break;
+        case ContextMenu::addCompareImages:
+            if (compareMode_)
+                addComparisonPaths(jarkUtils::SelectFiles(m_hWnd));
+            break;
+        case ContextMenu::replaceCompareImage:
+            if (compareMode_)
+                addComparisonPaths(jarkUtils::SelectFiles(m_hWnd), true);
+            break;
+        case ContextMenu::removeCompareImage:
+            removeSelectedCompareImage();
+            break;
+        case ContextMenu::exitCompareMode:
+            leaveCompareMode();
+            break;
         case ContextMenu::openNewImage: {
             wstring filePath = jarkUtils::SelectFile(m_hWnd);
             if (!filePath.empty()) {
@@ -1736,6 +2024,8 @@ public:
     }
 
     bool presentCurrentImage() {
+        if (compareMode_)
+            return renderCompareMode();
         jark::ViewState view = viewState();
         if (gpuPlaybackFrame.texture) {
             if (PresentGpuVideoFrame(gpuPlaybackFrame, view))
@@ -2890,6 +3180,24 @@ public:
     // —— 叠加界面：用 ImGui 的前景绘制列表贴 mainRes 雪碧图与信息面板 ——
     // 命中区域仍由 cursorPos 决定（见 OnMouseMove），这里只负责画。
 
+    struct CompareSlot {
+        std::wstring path;
+        std::shared_ptr<ImageAsset> asset;
+        int rotation = 0;
+    };
+    bool compareMode_ = false;
+    std::vector<CompareSlot> compareSlots_;
+    std::array<cv::Rect, 4> compareRects_{};
+    std::array<cv::Size, 4> compareImageSizes_{};
+    std::array<cv::Mat, 4> compareFallback_{};
+    std::array<bool, 4> compareSlotUnavailable_{};
+    bool compareRendererUnavailable_ = false;
+    cv::Point2d compareCenter_{ 0.5, 0.5 };
+    double compareZoom_ = 1.0;
+    int compareSelected_ = 0;
+    bool compareDragging_ = false;
+    cv::Point compareLastPointer_{};
+
     OverlayIcons overlayIcons;
 
     static ImU32 imColor(uint32_t argb, float alphaScale = 1.0f) {
@@ -3293,6 +3601,12 @@ public:
     }
 
     void DrawUi() override {
+        if (compareMode_) {
+            drawComparisonOverlay();
+            drawContextMenu();
+            jark::ui::UiHost::instance().setUiVisible(contextMenuVisible());
+            return;
+        }
         const bool windowVisibleBefore = anyWindowVisible();
         syncNavigation();
 
@@ -3423,7 +3737,13 @@ public:
             // 少了这一项就要等鼠标动了才会画出来。
             const bool presentRequested = consumePresentRequest();
             // 等图期间也要持续出帧：浮标的秒数要跳、轮询也要靠 DrawScene 每帧执行
-            if (anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() || presentRequested || pendingLoad_ ||
+            if (compareMode_) {
+                // Comparison assets are loaded asynchronously, and entering comparison clears the ordinary GPU canvas.
+                // Prepare/present the comparison canvas here as well, otherwise this stable-view fast path leaves a blank window.
+                presentCurrentImage();
+                PresentUiOnly();
+            }
+            else if (anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() || presentRequested || pendingLoad_ ||
                 (m_gpuCanvasActive && m_gpuCanvas->transitioning()))
                 PresentUiOnly();
 
@@ -3791,7 +4111,7 @@ public:
             anyWindowVisible() || jark::ui::UiHost::instance().uiVisible())
             PresentFrame();
 
-        if (curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause == false) {
+        if (!compareMode_ && curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause == false) {
             // 起播/恢复播放时先把计时起点对齐到当下：否则加载耗时或暂停时长会被算进第一帧，
             // 表现为第一帧长时间不动
             if (!animClockArmed) {

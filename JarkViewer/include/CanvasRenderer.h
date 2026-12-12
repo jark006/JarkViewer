@@ -4,6 +4,8 @@
 // 从 main.cpp 的 JarkViewerApp 中独立出来，便于复用与单独验证。
 
 #include <cstdint>
+#include <cstddef>
+#include <vector>
 
 #include <opencv2/opencv.hpp>
 
@@ -49,6 +51,11 @@ struct CanvasGeometry {
 CanvasGeometry imageGeometry(const ViewState& view, cv::Size canvasSize, cv::Size fallbackSize = {});
 // 鸟瞰定位：将归一化图像点移到客户区中心；完整可见的轴保持居中，不影响普通拖图的边界。
 cv::Point navigationSlide(const CanvasGeometry& geometry, cv::Size canvasSize, cv::Point2d center);
+std::vector<cv::Rect> comparisonLayout(cv::Size clientSize, std::size_t imageCount);
+ViewState comparisonViewState(cv::Size imageSize, int rotation, cv::Size viewportSize,
+    double fitRelativeZoom, cv::Point2d center);
+cv::Point2d comparisonPanCenter(cv::Point2d center, cv::Size imageSize, int rotation,
+    cv::Size viewportSize, double fitRelativeZoom, cv::Point delta);
 
 // 把 srcImage 绘制到 canvas（canvas 会被填充为背景色并绘制图像边框）
 void drawImageToCanvas(const cv::Mat& srcImage, cv::Mat& canvas, const ViewState& view);

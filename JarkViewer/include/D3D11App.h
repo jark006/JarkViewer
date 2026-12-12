@@ -4,6 +4,9 @@
 #include "GpuCanvasRenderer.h"
 #include "FramePacer.h"
 
+#include <array>
+#include <span>
+
 
 class D3D11App {
 public:
@@ -73,6 +76,31 @@ protected:
     bool PresentImage(const cv::Mat& source, const jark::ViewState& view, uint64_t sourceToken = 0);
     bool PresentHdrImage(const jark::HdrImageData& hdr, const cv::Mat& source, const jark::ViewState& view, uint64_t sourceToken);
     bool PresentGpuVideoFrame(const jark::GpuVideoFrame& frame, const jark::ViewState& view);
+    struct ComparisonCanvasItem {
+        const cv::Mat* source = nullptr;
+        const jark::HdrImageData* hdr = nullptr;
+        jark::ViewState view{};
+        cv::Rect viewport{};
+        uint64_t sourceToken = 0;
+    };
+    bool PresentComparison(std::span<const ComparisonCanvasItem> items);
+    void SetComparisonModeActive(bool active) {
+        m_comparisonModeForMenu = active;
+        if (active) {
+            // The comparison renderers will upload these sources into their own textures.
+            // Release the ordinary canvas copy so a large current image is not duplicated.
+            if (m_gpuCanvas)
+                m_gpuCanvas->clear();
+            m_gpuCanvasActive = false;
+            return;
+        }
+        m_comparisonCanvasActive = false;
+        m_comparisonCanvasCount = 0;
+        for (auto& renderer : m_compareCanvases) {
+            if (renderer)
+                renderer->clear();
+        }
+    }
     bool isHdrDisplayAvailable() const noexcept { return m_displayHdr.hdrEnabled && m_gpuCanvas != nullptr; }
     bool ensureSwapChainHdrMode(bool enableHdr);
     bool BeginCanvasTransition(int direction, bool vertical);
@@ -155,6 +183,11 @@ protected:
     ID3D11RenderTargetView* m_pUiSdrRTV = nullptr;
     ID3D11ShaderResourceView* m_pUiSdrSRV = nullptr;
     std::unique_ptr<jark::GpuCanvasRenderer> m_gpuCanvas;
+    std::array<std::unique_ptr<jark::GpuCanvasRenderer>, 4> m_compareCanvases;
+    std::array<cv::Rect, 4> m_comparisonViewports{};
+    bool m_comparisonCanvasActive = false;
+    bool m_comparisonModeForMenu = false;
+    size_t m_comparisonCanvasCount = 0;
     DisplayHdrInfo m_displayHdr;
     bool m_hdrSwapChainActive = false;
     bool m_gpuCanvasActive = false;

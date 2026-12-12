@@ -31,6 +31,7 @@
 - **Portable**: one standalone executable, no installation or additional VC++ runtime needed.
 - **Broad format support**: JPEG / PNG, HEIC / AVIF / JPEG XL, camera RAW, animations and Live Photos.
 - **Large-image browsing**: zoom, rotate and view at 1:1, with folder thumbnails and a navigator to help you move around.
+- **Image comparison**: view up to four images at once, with synchronized zooming and panning.
 - **Color and metadata**: ICC color management, HDR display, EXIF, and AI generation prompts and workflows. HDR display is on by default and can be disabled in Settings. It supports Ultra HDR JPEG, PQ-encoded PNG / AVIF / HEIC / JPEG XL / TIFF still images, and linear Radiance HDR / OpenEXR.
 - **Editing and batch processing**: crop, annotate, convert formats, resize, rotate and rename.
 - **Media playback**: same-folder playlists, automatic sequential playback, seek previews and an audio spectrum display.
@@ -88,6 +89,7 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 | Next / previous image | `←` `→`, `[` `]`, or click / use the wheel on the left or right window edge |
 | Zoom | Wheel in the window center, or `+` / `-`; numpad `5` toggles between 1:1 and fit-to-window |
 | Pan | Mouse drag, or `W` `A` `S` `D` |
+| Compare images | Use **Compare images** in the context menu to choose images. Wheel zoom and drag pan apply to every pane. The context menu can add, replace, remove or exit. |
 | Image info (EXIF) | Middle click, `TAB` or `I` |
 | Fullscreen | Double-click the window, `F` or `F11` |
 | Exit fullscreen / quit | `ESC` exits fullscreen first, or quits in windowed mode; `Ctrl + W` quits directly |
@@ -108,6 +110,7 @@ Drag an image into the window, use `Ctrl + O`, or pass a file path on the comman
 | First / last image | `Home` / `End` |
 | Delete | `Delete` (moves to the recycle bin; the confirmation can be turned off in Settings) |
 | Open an image | `Ctrl + O`, or drag a file into the window (when several are dropped only the first is used; you can page through the folder afterwards) |
+| Compare images | Choose **Compare images** from the context menu and select up to three images to add to the current one. Wheel zoom and mouse-drag panning stay synchronized. Press `ESC` to exit. |
 | Copy image | `Ctrl + C` |
 | Print | `Click` the bottom-left corner, `Ctrl + P` |
 | Edit and annotate | `Ctrl + E` |

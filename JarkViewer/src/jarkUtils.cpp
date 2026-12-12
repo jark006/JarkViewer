@@ -764,6 +764,42 @@ std::wstring jarkUtils::SelectFile(HWND hWnd) {
     return jarkUtilsSelectFile(hWnd, UIStringWideId::OpenNewImage);
 }
 
+std::vector<std::wstring> jarkUtils::SelectFiles(HWND hWnd) {
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog))) || !dialog)
+        return {};
+    const std::wstring title = getUIStringW(UIStringWideId::CompareImages).str();
+    dialog->SetTitle(title.c_str());
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM);
+    std::vector<std::wstring> paths;
+    if (SUCCEEDED(dialog->Show(hWnd))) {
+        IShellItemArray* results = nullptr;
+        if (SUCCEEDED(dialog->GetResults(&results)) && results) {
+            DWORD count = 0;
+            if (SUCCEEDED(results->GetCount(&count))) {
+                paths.reserve(count);
+                for (DWORD i = 0; i < count; ++i) {
+                    IShellItem* item = nullptr;
+                    if (FAILED(results->GetItemAt(i, &item)) || !item)
+                        continue;
+                    PWSTR path = nullptr;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+                        paths.emplace_back(path);
+                    if (path)
+                        CoTaskMemFree(path);
+                    item->Release();
+                }
+            }
+            results->Release();
+        }
+    }
+    dialog->Release();
+    return paths;
+}
+
 std::wstring jarkUtils::SelectMediaFile(HWND hWnd) {
     return jarkUtilsSelectFile(hWnd, UIStringWideId::OpenMediaFile);
 }

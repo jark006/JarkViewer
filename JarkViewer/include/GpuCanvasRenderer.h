@@ -30,6 +30,7 @@ public:
     bool setHdrImage(const HdrImageData& hdr, const cv::Mat& source, const ViewState& view, uint64_t sourceToken);
     bool setVideoFrame(const GpuVideoFrame& frame, const ViewState& view);
     bool draw(ID3D11RenderTargetView* target, cv::Size canvasSize);
+    bool drawViewport(ID3D11RenderTargetView* target, cv::Size viewportSize, cv::Point viewportOrigin);
     bool compositeSdrOverlay(ID3D11RenderTargetView* target, ID3D11ShaderResourceView* overlay,
         cv::Size canvasSize, float sdrWhiteScale);
     bool hasImage() const;
@@ -41,7 +42,7 @@ public:
     void clear();
 
 private:
-    bool drawImage(ID3D11RenderTargetView* target, cv::Size canvasSize);
+    bool drawImage(ID3D11RenderTargetView* target, cv::Size canvasSize, cv::Point viewportOrigin = {});
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

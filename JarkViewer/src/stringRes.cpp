@@ -1686,6 +1686,18 @@ constexpr LocalizedEntry<UIStringWideId> UIStringWideEntries[] = {
         "Impossible d'appliquer la rotation. Le fichier n'a pas été modifié.", "Die Drehung konnte nicht angewendet werden. Die Datei wurde nicht geändert.", "No se pudo aplicar la rotación. El archivo no se modificó.", "Não foi possível aplicar a rotação. O ficheiro não foi alterado.", "घुमाव लागू नहीं हो सका। फ़ाइल में कोई बदलाव नहीं हुआ."}},
     {UIStringWideId::OpenMediaFile, {"打开媒体文件", "開啟媒體檔案", "Open media file", "メディアファイルを開く", "미디어 파일 열기", "Открыть медиафайл",
         "Ouvrir un fichier multimédia", "Mediendatei öffnen", "Abrir archivo multimedia", "Abrir ficheiro multimédia", "मीडिया फ़ाइल खोलें"}},
+    {UIStringWideId::CompareImages, {"多图对比", "多圖比較", "Compare images", "画像を比較", "이미지 비교", "Сравнить изображения",
+        "Comparer les images", "Bilder vergleichen", "Comparar imágenes", "Comparar imagens", "छवियों की तुलना करें"}},
+    {UIStringWideId::AddCompareImages, {"添加对比图片", "新增比較圖片", "Add comparison images", "比較画像を追加", "비교 이미지 추가", "Добавить изображения",
+        "Ajouter des images", "Vergleichsbilder hinzufügen", "Añadir imágenes", "Adicionar imagens", "तुलना छवियाँ जोड़ें"}},
+    {UIStringWideId::RemoveCompareImage, {"移除此图", "移除此圖", "Remove this image", "この画像を削除", "이 이미지 제거", "Удалить это изображение",
+        "Supprimer cette image", "Dieses Bild entfernen", "Quitar esta imagen", "Remover esta imagem", "यह छवि हटाएँ"}},
+    {UIStringWideId::ExitCompareMode, {"退出对比", "離開比較", "Exit comparison", "比較を終了", "비교 종료", "Выйти из сравнения",
+        "Quitter la comparaison", "Vergleich beenden", "Salir de la comparación", "Sair da comparação", "तुलना से बाहर निकलें"}},
+    {UIStringWideId::CompareRendererUnavailable, {"当前设备无法渲染多图对比。", "目前裝置無法呈現多圖比較。", "Comparison rendering is unavailable on this device.", "このデバイスでは画像比較を表示できません。", "이 장치에서는 이미지 비교를 표시할 수 없습니다.", "На этом устройстве сравнение изображений недоступно.",
+        "La comparaison d’images n’est pas disponible sur cet appareil.", "Der Bildvergleich ist auf diesem Gerät nicht verfügbar.", "La comparación de imágenes no está disponible en este dispositivo.", "A comparação de imagens não está disponível neste dispositivo.", "इस डिवाइस पर छवि तुलना उपलब्ध नहीं है।"}},
+    {UIStringWideId::ReplaceCompareImage, {"替换当前对比图", "替換目前比較圖", "Replace selected image", "選択した画像を置き換え", "선택한 이미지 바꾸기", "Заменить выбранное изображение",
+        "Remplacer l’image sélectionnée", "Ausgewähltes Bild ersetzen", "Reemplazar imagen seleccionada", "Substituir imagem selecionada", "चुनी हुई छवि बदलें"}},
 };
 static_assert(hasEveryIdOnce(UIStringWideEntries, static_cast<size_t>(UIStringWideId::Count)),
               "UIStringWideId IDs must be unique and complete");

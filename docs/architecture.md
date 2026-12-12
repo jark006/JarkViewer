@@ -11,6 +11,7 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 | 场景 | 主路径 | 详细说明 |
 | --- | --- | --- |
 | 看图 | 目录列表 → 异步 `ImageAssetCache` → `ImageDatabase` → `ImageAsset` → GPU 源纹理 / 缩放合成 → D3D11 | [图像链路](image-pipeline.md) |
+| 多图对比 | 独立路径槽 → 共用 `ImageDatabase` / `ImageAssetCache` → 每槽 GPU 画布 → viewport 网格绘制 → D3D11 | [多图对比](ui.md#多图对比) |
 | 独立音视频 | `MappedFileReader` → `VideoPlayback` → `MediaPlayer` → 两路解码 / XAudio2 → 适应窗口绘制 | [媒体播放](media-playback.md) |
 | 实况照片 | 图片解码得到静态图和 `VideoSource` → 查看器播放一次 → 回到静态图 | [图像链路](image-pipeline.md#实况照片) |
 | 应用内弹窗 / 模态工具窗口 | `DrawUi()` → `DialogService` 或 `UiHost::beginModalWindow()` → ImGui Popup / Win32 独立 HWND，与主窗口共用界面线程 | [界面与交互](ui.md) |
@@ -21,6 +22,10 @@ JarkViewer 是 Windows 10/11 x64 原生应用，使用 C++23、Win32、Direct3D 
 设备创建依次尝试硬件 D3D11 与 WARP；软件适配器默认选择 CPU 画布，D3D11/WARP 负责最终呈现及 ImGui。软解视频按显示矩形预采样，解码帧保持原始尺寸；软件设备不创建 D3D11VA 上下文，临时模拟参数不写入设置。验证与参数见 [无图形硬件模拟](testing.md#无图形硬件模拟)。
 
 `D3D11App` 分开输入消息处理与绘制：`FramePacer` 按当前显示器的纳秒周期管理期限，鼠标消息立即消费，未到期限不重绘。动画/播放返回0表示跟随显示节拍；非0仅控制没有变化时的业务轮询，不能作为固定帧率上限。刷新率查询失败时不假定60Hz，实际帧率受硬件、内容与输入频率影响。
+
+多图对比是同一查看器窗口中的临时模式，不重建普通浏览的 `curPar` 或目录列表。最多四个路径槽各自持有缓存 `ImageAsset`，D3D11App 为每个槽保留独立 `GpuCanvasRenderer`，用不同 viewport 顺序绘入同一 backbuffer。进入时释放普通画布的 GPU 源纹理，避免当前大图在对比渲染器中重复占用显存；退出时清空各比较槽的源纹理，普通视图按需重新上传。两张图横向各占一格，三至四张按 2×2 网格占位。`comparisonLayout()` 与 `comparisonViewState()` 集中布局和视图几何，`--compare-test` 覆盖格子、旋转尺寸、相对适配倍率与归一化中心。比较状态共享倍率和旋转后图像空间的中心点，每格根据自己的适配比例算出 `ViewState`。退出时重新呈现未更改的普通视图。
+
+每格复用现有 GPU SDR / HDR shader 与色彩处理数据。比较模式要求可初始化独立 shader 画布；初始化失败时显示说明，普通查看器仍沿用现有 CPU 兼容路径。动图和实况固定显示静态首帧；比较模式不提供逐帧播放、单格旋转和矢量图按倍率重新光栅化。超出设备纹理限制的单格也会提示渲染不可用，不转入低精度的整窗 CPU 合成。
 
 ## 模块定位
 

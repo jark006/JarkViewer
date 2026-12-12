@@ -11,6 +11,7 @@
 | 解码路由、格式、EXIF、方向 | 生成语料的 `--probe --full`；EXIF 编码另跑 `--exif-test`；实开相关格式确认原图接管 |
 | 查看器旋转应用到文件 | `--probe --rotation-save-test --out <TEMP报告>`；`test_rotation_save.py` 覆盖 YES/NO/CANCEL、关闭和 JPEG/PNG/WebP/HEIC/HEIF EXIF 与像素保持 |
 | 几何、旋转、缩放 | `--navigation-test`、`--resample-test`；平滑阈值用 `test_gpu_rendering.py --sampling-only`（GPU 与 CPU/WARP 实际窗口像素，100%、150%、接近 200% 及 200%/250%） |
+| 多图对比布局、适配与同步视图 | `JarkViewer.exe --probe --compare-test --out <TEMP报告.txt>`；GUI 实机仍需检查多选、替换/移除、鼠标同步、HDR、CPU/WARP 和返回普通视图 |
 | WASD 平移、反向设置、方向键缩放锚点 | `test_wasd_pan.py` |
 | 看图快捷键、功能键映射 | `test_viewer_shortcuts.py`（硬件/WARP；加减键中心缩放、方括号翻页、F1 帮助、F2 重命名、F3/F4 无动作），帮助页另跑 `test_help_page.py` |
 | 设置桌面壁纸 / 锁屏背景 | `test_background.py`；`--background-test --out-dir <TEMP新目录>` 自检，均不改系统背景。实际个性化策略、多屏桌面和锁屏外观需人工验收 |
@@ -117,6 +118,7 @@ Get-Content -LiteralPath "$env:TEMP/cache-test.txt" -Encoding utf8
 | `--rotation-save-test` | 方向合成表、JPEG/PNG/WebP 静态容器 EXIF 更新、其它 EXIF 保留、像素不变及重开时的方向应用 |
 | `--print-test` | GDI 方向、颜色、行距及抖动布局；不提交打印作业 |
 | `--navigation-test` | 鸟瞰几何、定位和手势归属 |
+| `--compare-test` | 多图网格区域、旋转适配、相对缩放倍率与归一化中心同步 |
 | `--thumbnail-test --out-dir <目录>` | 持久缓存、LRU、并发、清理 epoch 与本地解码兜底 |
 | `--shell-thumbnail <图片> --out-dir <目录>` | Shell 缩略图提取、方向和透明度 |
 | `--batch-test` | 原子保存、同批输入保护、失败保留、16 位透明图转换 |

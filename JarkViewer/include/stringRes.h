@@ -768,7 +768,13 @@ enum class UIStringWideId : std::uint32_t {
     ApplyRotationBeforeLeaving = 86,
     RotationApplyFailed = 87,
     OpenMediaFile = 88,
-    Count = 89,
+    CompareImages = 89,
+    AddCompareImages = 90,
+    RemoveCompareImage = 91,
+    ExitCompareMode = 92,
+    CompareRendererUnavailable = 93,
+    ReplaceCompareImage = 94,
+    Count = 95,
 };
 
 const char* const getUIString(const uint32_t stringidx = 0);

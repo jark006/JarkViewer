@@ -688,7 +688,7 @@ bool GpuCanvasRenderer::setVideoFrame(const GpuVideoFrame& frame, const ViewStat
     return true;
 }
 
-bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canvasSize) {
+bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canvasSize, cv::Point viewportOrigin) {
     auto& state = *impl_;
     if (!target || !state.imageView || canvasSize.empty()) return false;
     cv::Size sourceSize(state.width, state.height);
@@ -696,7 +696,10 @@ bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canva
     const auto geometry = imageGeometry(state.view, canvasSize, sourceSize);
     if (geometry.scale <= 0) return false;
     Constants values;
-    values.imageRect = { static_cast<float>(geometry.origin.x), static_cast<float>(geometry.origin.y),
+    // SV_Position is relative to the whole render target even when a D3D viewport has a non-zero origin.
+    // Move the local image geometry into render-target coordinates so each comparison tile samples its own image.
+    values.imageRect = { static_cast<float>(geometry.origin.x + viewportOrigin.x),
+        static_cast<float>(geometry.origin.y + viewportOrigin.y),
         static_cast<float>(std::round(geometry.renderedSize.width)), static_cast<float>(std::round(geometry.renderedSize.height)) };
     float rotationOffset = 0.0f;
     if (state.rotationActive) {
@@ -758,7 +761,8 @@ bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canva
     state.context->OMSetBlendState(state.blend.Get(), nullptr, 0xffffffff);
     state.context->OMSetDepthStencilState(state.depth.Get(), 0);
     state.context->RSSetState(state.rasterizer.Get());
-    D3D11_VIEWPORT viewport{ 0, 0, static_cast<float>(canvasSize.width), static_cast<float>(canvasSize.height), 0, 1 };
+    D3D11_VIEWPORT viewport{ static_cast<float>(viewportOrigin.x), static_cast<float>(viewportOrigin.y),
+        static_cast<float>(canvasSize.width), static_cast<float>(canvasSize.height), 0, 1 };
     state.context->RSSetViewports(1, &viewport);
     state.context->IASetInputLayout(nullptr);
     state.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -905,6 +909,12 @@ bool GpuCanvasRenderer::draw(ID3D11RenderTargetView* target, cv::Size canvasSize
     ID3D11ShaderResourceView* empty[]{ nullptr, nullptr };
     state.context->PSSetShaderResources(0, 2, empty);
     return true;
+}
+
+bool GpuCanvasRenderer::drawViewport(ID3D11RenderTargetView* target, cv::Size viewportSize, cv::Point viewportOrigin) {
+    if (viewportSize.empty())
+        return false;
+    return drawImage(target, viewportSize, viewportOrigin);
 }
 
 bool GpuCanvasRenderer::compositeSdrOverlay(ID3D11RenderTargetView* target, ID3D11ShaderResourceView* overlay,

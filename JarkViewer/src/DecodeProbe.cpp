@@ -837,6 +837,85 @@ namespace {
         return report;
     }
 
+    std::string runComparisonTest() {
+        std::string report;
+        int passed = 0, failed = 0;
+        const auto check = [&](bool ok, std::string_view name) {
+            ok ? ++passed : ++failed;
+            report += std::format("[{}] {}\n", ok ? "ok" : "FAIL", name);
+        };
+        const cv::Size client(1281, 801);
+        for (const size_t count : { size_t(2), size_t(3), size_t(4) }) {
+            const auto rects = comparisonLayout(client, count);
+            int64_t area = 0;
+            for (const auto& rect : rects)
+                area += rect.area();
+            const int64_t fullArea = int64_t(client.width) * client.height;
+            const bool expectedArea = count == 3
+                ? area + comparisonLayout(client, 4).back().area() == fullArea
+                : area == fullArea;
+            check(rects.size() == count && expectedArea,
+                std::format("{} 张图按两列或 2×2 网格分配区域", count));
+            check(std::all_of(rects.begin(), rects.end(), [](const cv::Rect& rect) { return !rect.empty(); }),
+                std::format("{} 张图的每个比较格均非空", count));
+        }
+        check(comparisonLayout(client, 1).empty() && comparisonLayout(client, 5).empty(),
+            "比较布局只接受 2–4 张图");
+
+        for (int rotation = 0; rotation < 4; ++rotation) {
+            const cv::Size imageSize(1200, 800);
+            const cv::Size viewport(601, 399);
+            const auto fitted = comparisonViewState(imageSize, rotation, viewport, 1.0, { 0.5, 0.5 });
+            const auto fitGeometry = imageGeometry(fitted, viewport);
+            check(fitted.rotation == rotation && std::abs(fitGeometry.visible.x) < 0.002 &&
+                std::abs(fitGeometry.visible.y) < 0.002 && fitGeometry.visible.width > 0.998 &&
+                fitGeometry.visible.height > 0.998,
+                std::format("旋转 {} 的独立适配完整显示图像", rotation));
+
+            const auto zoomed = comparisonViewState(imageSize, rotation, viewport, 2.0, { 0.35, 0.72 });
+            const auto geometry = imageGeometry(zoomed, viewport);
+            const double halfX = viewport.width / geometry.renderedSize.width / 2.0;
+            const double halfY = viewport.height / geometry.renderedSize.height / 2.0;
+            const double expectedX = geometry.renderedSize.width <= viewport.width
+                ? 0.5 : std::clamp(0.35, halfX, 1.0 - halfX);
+            const double expectedY = geometry.renderedSize.height <= viewport.height
+                ? 0.5 : std::clamp(0.72, halfY, 1.0 - halfY);
+            check(std::abs(zoomed.zoom / static_cast<double>(fitted.zoom) - 2.0) < 0.001 &&
+                std::abs(geometry.visible.x + geometry.visible.width / 2.0 - expectedX) < 0.002 &&
+                std::abs(geometry.visible.y + geometry.visible.height / 2.0 - expectedY) < 0.002,
+                std::format("旋转 {} 的相对倍率与归一化中心保持一致", rotation));
+        }
+        const auto clamped = comparisonViewState({ 800, 600 }, 0, { 400, 300 }, 2.0, { -2.0, 3.0 });
+        const auto clampedGeometry = imageGeometry(clamped, { 400, 300 });
+        check(std::abs(clampedGeometry.visible.x) < 0.002 &&
+            std::abs(clampedGeometry.visible.y - 0.5) < 0.002,
+            "归一化视图中心超出图像时夹回边界");
+
+        const cv::Size panImage(1200, 800);
+        const cv::Size panViewport(600, 400);
+        const auto leftEdge = comparisonPanCenter({ 0.5, 0.5 }, panImage, 0, panViewport, 3.0, { 100000, 0 });
+        const auto leftEdgeView = comparisonViewState(panImage, 0, panViewport, 3.0, leftEdge);
+        const auto leftEdgeGeometry = imageGeometry(leftEdgeView, panViewport);
+        const auto movedBackFromLeft = comparisonPanCenter(leftEdge, panImage, 0, panViewport, 3.0, { -1, 0 });
+        check(std::abs(leftEdge.x - panViewport.width / (2.0 * leftEdgeGeometry.renderedSize.width)) < 0.002 &&
+            movedBackFromLeft.x > leftEdge.x,
+            "平移到左边界后反向拖动立即移动");
+
+        const auto rightEdge = comparisonPanCenter({ 0.5, 0.5 }, panImage, 1, panViewport, 3.0, { -100000, 0 });
+        const auto rightEdgeView = comparisonViewState(panImage, 1, panViewport, 3.0, rightEdge);
+        const auto rightEdgeGeometry = imageGeometry(rightEdgeView, panViewport);
+        const auto movedBackFromRight = comparisonPanCenter(rightEdge, panImage, 1, panViewport, 3.0, { 1, 0 });
+        check(std::abs(rightEdge.x - (1.0 - panViewport.width / (2.0 * rightEdgeGeometry.renderedSize.width))) < 0.002 &&
+            movedBackFromRight.x < rightEdge.x,
+            "旋转后平移到右边界再反拖立即移动");
+
+        const auto fittedCenter = comparisonPanCenter({ 0.1, 0.9 }, { 400, 200 }, 0,
+            { 800, 600 }, 1.0, { 40, -40 });
+        check(std::abs(fittedCenter.x - 0.5) < 0.001 && std::abs(fittedCenter.y - 0.5) < 0.001,
+            "未超出视口的图像轴保持居中");
+        return std::format("---- comparison: {} ok, {} failed ----\n", passed, failed) + report;
+    }
+
     std::string runNavigationTest() {
         std::string report;
         int passed = 0, failed = 0;
@@ -4350,6 +4429,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     int updateSource = -1;
     bool annotateTest = false;
     bool navigationTest = false;
+    bool comparisonTest = false;
     bool colorTest = false;
     bool hdrTest = false;
     bool resampleTest = false;
@@ -4420,6 +4500,10 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         }
         if (argv[i] == L"--navigation-test") {
             navigationTest = true;
+            continue;
+        }
+        if (argv[i] == L"--compare-test") {
+            comparisonTest = true;
             continue;
         }
         if (argv[i] == L"--color-test") {
@@ -4584,7 +4668,9 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
 
     // 合成类自检不需要输入文件（用合成底图/纯逻辑断言），用真实图片只是额外输出可视化结果
-    if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest && !languageTest && !navigationTest && !colorTest && !hdrTest && !resampleTest && !spectrumTest && !thumbnailTest && !vectorTest && !sortTest && !exifTest && !rotationSaveTest && !printTest && !cacheTest && thumbnailWriter < 0) {
+    if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest &&
+        !languageTest && !navigationTest && !comparisonTest && !colorTest && !hdrTest && !resampleTest && !spectrumTest &&
+        !thumbnailTest && !vectorTest && !sortTest && !exifTest && !rotationSaveTest && !printTest && !cacheTest && thumbnailWriter < 0) {
         std::println("usage: JarkViewer.exe --probe <file> [<file>...] [--out <report>]");
         return 2;
     }
@@ -4618,6 +4704,11 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
     if (navigationTest) {
         const auto text = runNavigationTest();
+        emit(text);
+        return text.find("FAIL") == std::string::npos ? 0 : 1;
+    }
+    if (comparisonTest) {
+        const auto text = runComparisonTest();
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }

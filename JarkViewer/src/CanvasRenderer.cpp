@@ -3,6 +3,8 @@
 
 #include "jarkUtils.h"
 
+#include <algorithm>
+#include <cmath>
 #include <ppl.h>
 
 namespace jark {
@@ -44,6 +46,69 @@ cv::Point navigationSlide(const CanvasGeometry& geometry, cv::Size canvasSize, c
     };
     return { slide(geometry.renderedSize.width, canvasSize.width, center.x),
         slide(geometry.renderedSize.height, canvasSize.height, center.y) };
+}
+
+std::vector<cv::Rect> comparisonLayout(cv::Size clientSize, std::size_t imageCount) {
+    if (clientSize.empty() || imageCount < 2 || imageCount > 4)
+        return {};
+    const int columns = 2;
+    const int rows = imageCount == 2 ? 1 : 2;
+    const int cellWidth = clientSize.width / columns;
+    const int cellHeight = clientSize.height / rows;
+    std::vector<cv::Rect> result;
+    result.reserve(imageCount);
+    for (std::size_t index = 0; index < imageCount; ++index) {
+        const int column = static_cast<int>(index) % columns;
+        const int row = static_cast<int>(index) / columns;
+        const int left = column * cellWidth;
+        const int top = row * cellHeight;
+        const int right = column == columns - 1 ? clientSize.width : (column + 1) * cellWidth;
+        const int bottom = row == rows - 1 ? clientSize.height : (row + 1) * cellHeight;
+        result.emplace_back(left, top, right - left, bottom - top);
+    }
+    return result;
+}
+
+ViewState comparisonViewState(cv::Size imageSize, int rotation, cv::Size viewportSize,
+    double fitRelativeZoom, cv::Point2d center) {
+    ViewState view;
+    view.imageWidth = imageSize.width;
+    view.imageHeight = imageSize.height;
+    view.rotation = ((rotation % 4) + 4) % 4;
+    view.border = false;
+    if (imageSize.empty() || viewportSize.empty() || !std::isfinite(fitRelativeZoom) || fitRelativeZoom <= 0.0)
+        return view;
+    cv::Size rotated = imageSize;
+    if (view.rotation & 1)
+        std::swap(rotated.width, rotated.height);
+    const double fit = (std::min)(viewportSize.width / static_cast<double>(rotated.width),
+        viewportSize.height / static_cast<double>(rotated.height));
+    view.zoom = static_cast<int64_t>(std::llround((std::max)(1.0e-5, fit * std::clamp(fitRelativeZoom, 0.05, 64.0)) * view.zoomBase));
+    const auto geometry = imageGeometry(view, viewportSize);
+    const auto slide = navigationSlide(geometry, viewportSize,
+        { std::clamp(center.x, 0.0, 1.0), std::clamp(center.y, 0.0, 1.0) });
+    view.slideX = slide.x;
+    view.slideY = slide.y;
+    return view;
+}
+
+cv::Point2d comparisonPanCenter(cv::Point2d center, cv::Size imageSize, int rotation,
+    cv::Size viewportSize, double fitRelativeZoom, cv::Point delta) {
+    if (imageSize.empty() || viewportSize.empty())
+        return { 0.5, 0.5 };
+
+    const auto view = comparisonViewState(imageSize, rotation, viewportSize, fitRelativeZoom, center);
+    const auto geometry = imageGeometry(view, viewportSize);
+    const auto panAxis = [](double position, int movement, double rendered, int viewport) {
+        if (rendered <= viewport)
+            return 0.5;
+        const double halfVisible = viewport / (2.0 * rendered);
+        return std::clamp(position - movement / rendered, halfVisible, 1.0 - halfVisible);
+    };
+    return {
+        panAxis(center.x, delta.x, geometry.renderedSize.width, viewportSize.width),
+        panAxis(center.y, delta.y, geometry.renderedSize.height, viewportSize.height)
+    };
 }
 
 namespace {
