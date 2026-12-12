@@ -1322,6 +1322,7 @@ public:
 
             case 'R': { // Ctrl + R 重命名当前图片
                 operateQueue.push({ ActionENUM::renameImage });
+                ctrlIsPressing = false; // 重命名窗口会接管焦点，主窗口收不到 CTRL 释放消息。
             }break;
 
             default: {

@@ -1139,6 +1139,28 @@ bool MediaDecoder::seek(int64_t ms) {
 
     // 解码器内部还留着旧位置的帧与解析状态（B 帧还要靠它们），必须冲掉；
     // 解复用器侧的 EOF / "已冲空解码器"标记同理，否则 seek 之后读不出新数据
+    // 部分 D3D11VA HEVC 解码器在向前解到末尾再回跳时，flush 后仍会先交出末尾 DPB 帧，
+    // 播放器暂停在目标位置就会一直等不到落点。硬解已实际出帧时重建视频解码器以清空硬件 DPB，
+    // 保留解复用器已定位的位置；重建失败则 openStream 会自动退回软件解码。
+    const bool restartHardwareDecoder = impl.videoCodec && impl.hardwareRequested && impl.hardwareDecoding;
+    if (restartHardwareDecoder) {
+        if (impl.decodeFrame) av_frame_unref(impl.decodeFrame.get());
+        if (impl.cpuFrame) av_frame_unref(impl.cpuFrame.get());
+        impl.videoCodec.reset();
+        impl.videoCodec = impl.openStream(impl.videoStreamIndex, true);
+        if (!impl.videoCodec) {
+            JARK_LOG("seek 后重建 D3D11VA 解码器失败");
+            return false;
+        }
+        if (!impl.hardwareRequested) {
+            impl.hardwareFallback = true;
+            JARK_LOG("seek 后 D3D11VA 重开失败，改用软件解码");
+        }
+        else {
+            JARK_LOG("seek 后重建 D3D11VA 解码器以清空硬件帧队列");
+        }
+    }
+
     if (impl.videoCodec) avcodec_flush_buffers(impl.videoCodec.get());
     if (impl.audioCodec) avcodec_flush_buffers(impl.audioCodec.get());
     av_packet_unref(impl.packet.get());

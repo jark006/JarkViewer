@@ -125,10 +125,10 @@ def main():
         check(np.count_nonzero(inside[:, :, 2] - inside[:, :, 0] > 40) > 3,
               f"{kind} 选中标记可见")
 
-    # 常规页的单选行依次是切图、排序、幻灯片、主题、语言，主题行是倒数第二行。
+    # 常规页的单选行依次是切图、排序、幻灯片、主题、语言；当前语言行折成两行。
     row_ys = sorted(set(box[1] for box in circles))
-    check(len(row_ys) == 5, "主题单选行定位有效", rows=len(row_ys))
-    dark_box = max((box for box in circles if box[1] == row_ys[-2]), key=lambda box: box[0])
+    check(len(row_ys) == 6, "主题单选行定位有效", rows=len(row_ys))
+    dark_box = max((box for box in circles if box[1] == row_ys[-3]), key=lambda box: box[0])
     dark_center = dark_box[0] + dark_box[2]//2, dark_box[1] + dark_box[3]//2
     switched_dark = capture("light-to-dark", click=dark_center)
     direct_dark = capture("dark", mode=2)

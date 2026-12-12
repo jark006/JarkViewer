@@ -270,6 +270,8 @@ def main():
                 directions(hwnd, "disabled", False)
             else:
                 directions(hwnd, "invalid-default", False)
+            if phase == "restart":
+                key("Q")  # 撤销本轮用于方向测试的 E 旋转，避免退出时留下待确认状态。
             user.PostMessageW(hwnd, 0x10, 0, 0)
             check(process.wait(timeout=15) == 0, "正常退出")
             verify_settings(1 if phase == "initial" else 0)

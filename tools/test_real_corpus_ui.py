@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -45,10 +46,15 @@ def export_images(root, records):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path)
     parser.add_argument("--only", help="只复测逗号分隔的报告 index，结果合并回原报告")
     parser.add_argument("--export-only", action="store_true", help="将已通过的窗口样本另存为 PNG 并完整性校验，原图不写入")
+    parser.add_argument("--close-timeout", type=float, default=5,
+                        help="每个窗口等待正常关闭的秒数，超时会记录并终止测试副本")
     args = parser.parse_args()
     root = args.reports.resolve(strict=True)
     rows = json.loads((root / "results.json").read_text(encoding="utf-8"))
@@ -228,6 +234,7 @@ def main():
                 key(ord("Q"))
                 key(0x26)  # Up 放大
                 capture(hwnd, output / "05-rotate-zoom.png")
+                key(ord("E"))  # 撤销测试旋转，避免关窗时弹出方向写入确认。
             row["ok"] = standalone or re.search(r"\d+x\d+", row["title"]) is not None
             if item.get("frames", 0) > 1 and row["frame_change"] <= 0.01:
                 row["ok"] = False
@@ -237,16 +244,19 @@ def main():
             row["error"] = str(error)
         finally:
             if process.poll() is None:
+                close_started = time.monotonic()
                 user.PostMessageW(hwnd, 0x10, 0, 0) if hwnd else None
                 try:
-                    code = process.wait(timeout=5)
+                    code = process.wait(timeout=args.close_timeout)
+                    row["close_seconds"] = round(time.monotonic() - close_started, 2)
                     row["exit"] = code
                     if code != 0:
                         row["ok"] = False
                 except subprocess.TimeoutExpired:
-                    # 看图器退出会等待邻图预读；WP2 所在目录可能让短超时触发，明确留痕。
+                    # 退出要回收当前进行中的邻图预读，超时单独留痕，不能当成正常关闭。
                     process.kill()
                     process.wait()
+                    row["close_seconds"] = round(time.monotonic() - close_started, 2)
                     row["close_timeout"] = True
                     row["ok"] = False
                     row["error"] = "normal window close timed out while waiting for background work"

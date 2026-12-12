@@ -22,7 +22,7 @@ from PIL import Image
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gui_modal import capture_client, close_modal_window, require_foreground, wait_modal_window
-from test_gpu_rendering import Session, resize, user
+from test_gpu_rendering import Session, focus_window, resize, user
 
 
 def press(hwnd, code, ctrl=False, alt=False):
@@ -108,8 +108,24 @@ def save_as(session, editor, path, png=False):
                       "save dialog missing")
     process = wt.DWORD()
     user.GetWindowThreadProcessId(dialog, ct.byref(process))
+    owner = user.GetWindow(dialog, 4)
+    owner_process = wt.DWORD()
+    if owner:
+        user.GetWindowThreadProcessId(owner, ct.byref(owner_process))
     if process.value != session.proc.pid or user.IsWindowEnabled(editor):
-        raise RuntimeError("save dialog is not owned by the test editor")
+        title = ct.create_unicode_buffer(256)
+        class_name = ct.create_unicode_buffer(128)
+        user.GetWindowTextW(dialog, title, len(title))
+        user.GetClassNameW(dialog, class_name, len(class_name))
+        # RustyFiles may host the system save dialog in its own process. Its modal
+        # window remains valid when it is owned by and disables this editor.
+        if owner != editor or owner_process.value != session.proc.pid or user.IsWindowEnabled(editor):
+            raise RuntimeError(
+                f"save dialog ownership mismatch: dialog_pid={process.value}, expected={session.proc.pid}, "
+                f"owner_pid={owner_process.value}, owner_hwnd={int(owner or 0)}, "
+                f"editor_enabled={bool(user.IsWindowEnabled(editor))}, "
+                f"title={title.value!r}, class={class_name.value!r}"
+            )
     time.sleep(0.5)  # Win32 common dialog 建窗后仍会延迟创建文件名控件。
     # Windows 中英文保存对话框均以 Alt+N 聚焦文件名，避免混淆地址栏/搜索框。
     press(dialog, ord("N"), alt=True)
@@ -124,17 +140,44 @@ def save_as(session, editor, path, png=False):
     edit = info.focus
     require_foreground(dialog)
     filename = ct.create_unicode_buffer(str(path))
-    user.SendMessageW(edit, 0x000C, 0, ct.addressof(filename))
+    if process.value == session.proc.pid:
+        user.SendMessageW(edit, 0x000C, 0, ct.addressof(filename))
+    else:
+        # RustyFiles hosts the modal save window outside the app. Its custom
+        # filename field does not implement the native EDIT WM_SETTEXT contract.
+        press(dialog, ord("A"), ctrl=True)
+        for char in str(path):
+            require_foreground(dialog)
+            user.PostMessageW(edit, 0x0102, ord(char), 0)
+            time.sleep(0.005)
     if png:
         rect = wt.RECT()
         user.GetClientRect(dialog, ct.byref(rect))
         scale = user.GetDpiForWindow(dialog) / 96
-        click(dialog, rect.right - 20 * scale, rect.bottom - 118 * scale)
-        press(dialog, 0x24)  # JPG
-        press(dialog, 0x28)  # PNG
-        press(dialog, 0x0D)
+        if process.value == session.proc.pid:
+            click(dialog, rect.right - 20 * scale, rect.bottom - 118 * scale)
+            press(dialog, 0x24)  # JPG
+            press(dialog, 0x28)  # PNG
+            press(dialog, 0x0D)
+        else:
+            # RustyFiles uses a custom bottom-row type selector instead of the
+            # standard common-dialog control placement.
+            click(dialog, rect.right * 0.43, rect.bottom * 0.92)
+            selector = user.GetForegroundWindow()
+            selector_process = wt.DWORD()
+            user.GetWindowThreadProcessId(selector, ct.byref(selector_process))
+            if selector_process.value != process.value:
+                raise RuntimeError("RustyFiles file-type selector is not owned by its save window")
+            press(selector, 0x24)  # JPG
+            press(selector, 0x28)  # PNG
+            press(selector, 0x0D)
     capture_client(dialog, session.directory / (path.stem + "-dialog.png"))
-    press(dialog, 0x0D)
+    if png and process.value != session.proc.pid:
+        rect = wt.RECT()
+        user.GetClientRect(dialog, ct.byref(rect))
+        click(dialog, rect.right * 0.715, rect.bottom * 0.92)  # RustyFiles 保存按钮
+    else:
+        press(dialog, 0x0D)
     wait_for(lambda: path.exists() and user.GetForegroundWindow() == editor, f"save failed: {path}")
 
 
@@ -173,6 +216,8 @@ def main():
 
     def open_tool(session, code):
         owner = session.hwnd
+        if user.GetForegroundWindow() != owner and not focus_window(owner):
+            raise RuntimeError("cannot reacquire the isolated viewer before opening the editor")
         press(owner, ord(code), ctrl=True)
         child = wait_modal_window(session.proc.pid, owner)
         session.hwnd = child
@@ -310,9 +355,30 @@ def test_editor(exe, source, root, pixels, image, inputs, check, open_tool):
         user.ClientToScreen(editor, ct.byref(point))
         user.SetCursorPos(point.x, point.y)
         require_foreground(editor)
-        user.mouse_event(0x0800, 0, 0, ct.c_uint32(-1200).value, 0)
-        time.sleep(0.3)
-        minimum = quality_slider(editor, session.directory, "editor-minimum", sidebar=True)
+        minimum = None
+        last_error = None
+        # Touchpad/system settings may reverse wheel direction. Try both ways
+        # to bring the bottom output controls into the visible sidebar region.
+        for delta in (-1200, 1200):
+            require_foreground(editor)
+            user.mouse_event(0x0800, 0, 0, ct.c_uint32(delta).value, 0)
+            time.sleep(0.3)
+            try:
+                minimum = quality_slider(editor, session.directory, "editor-minimum", sidebar=True)
+                break
+            except RuntimeError as exc:
+                last_error = exc
+        if minimum is None:
+            # A scrollbar page click is independent of the system's natural-wheel direction.
+            rect = wt.RECT()
+            user.GetClientRect(editor, ct.byref(rect))
+            click(editor, rect.right - 18 * location[2], rect.bottom - 35 * location[2])
+            try:
+                minimum = quality_slider(editor, session.directory, "editor-minimum", sidebar=True)
+            except RuntimeError as exc:
+                last_error = exc
+        if minimum is None:
+            raise last_error
         set_quality(editor, minimum, 60)
         minimum_file = session.directory / "minimum.jpg"
         save_as(session, editor, minimum_file)
@@ -330,13 +396,31 @@ def test_editor(exe, source, root, pixels, image, inputs, check, open_tool):
         click(editor, location[0], location[1] + 108 * location[2])
         confirm = wait_for(lambda: user.GetForegroundWindow() if user.GetForegroundWindow() != editor else None,
                            "overwrite confirmation missing")
+        capture_client(confirm, session.directory / "overwrite-confirm.png")
         process = wt.DWORD()
         user.GetWindowThreadProcessId(confirm, ct.byref(process))
-        if process.value != session.proc.pid or user.IsWindowEnabled(editor):
-            raise RuntimeError("overwrite confirmation is not owned by the test editor")
+        dialog_owner = user.GetWindow(confirm, 4)
+        class_name = ct.create_unicode_buffer(128)
+        user.GetClassNameW(confirm, class_name, len(class_name))
+        if process.value != session.proc.pid or dialog_owner not in (editor, owner):
+            raise RuntimeError(
+                f"overwrite confirmation ownership mismatch: dialog_pid={process.value}, expected={session.proc.pid}, "
+                f"owner_hwnd={int(dialog_owner or 0)}, editor_hwnd={int(editor)}, main_hwnd={int(owner)}, "
+                f"editor_enabled={bool(user.IsWindowEnabled(editor))}, "
+                f"class={class_name.value!r}"
+            )
         require_foreground(confirm)
-        user.SendMessageW(confirm, 0x0111, 6, 0)  # IDYES，仅确认生成的图片副本。
-        wait_for(lambda: user.GetForegroundWindow() == editor, "overwrite did not finish")
+        if class_name.value == "ImGui Platform":
+            rect = wt.RECT()
+            user.GetClientRect(confirm, ct.byref(rect))
+            click(confirm, rect.right * 0.5, rect.bottom * 0.70)  # 第一个按钮“是”，只确认生成副本。
+        else:
+            if user.IsWindowEnabled(editor):
+                raise RuntimeError("native overwrite dialog did not disable its editor owner")
+            user.SendMessageW(confirm, 0x0111, 6, 0)  # IDYES，仅确认生成的图片副本。
+        wait_for(lambda: user.GetForegroundWindow() in (editor, owner), "overwrite confirmation did not close")
+        if user.GetForegroundWindow() != editor and not focus_window(editor):
+            raise RuntimeError("cannot restore the editor after overwrite confirmation")
         wait_for(lambda: jpeg_details(overwrite)["tables"] == expected_tables(40), "overwrite bytes not ready")
         check(jpeg_details(overwrite)["tables"] == expected_tables(40), "覆盖原文件使用所选 JPEG 质量")
         close_modal_window(editor, owner)

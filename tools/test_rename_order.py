@@ -21,7 +21,7 @@ from PIL import Image
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gui_modal import capture_client, close_modal_window, require_foreground, wait_modal_window
-from test_gpu_rendering import Session, key, title, user
+from test_gpu_rendering import Session, focus_window, key, title, user
 
 
 def press(hwnd, code, ctrl=False):
@@ -71,16 +71,38 @@ def rename(session, path):
     wait_for(lambda: user.GetForegroundWindow() == owner and path.exists(), f"rename failed: {path}")
     session.hwnd = owner
     wait_for(lambda: path.name in title(owner), "renamed filename missing from title")
+    if not focus_window(owner):
+        raise RuntimeError("viewer did not regain foreground after rename")
     time.sleep(0.2)
 
 
 def reopen(session, path):
     owner = session.hwnd
     press(owner, ord("O"), ctrl=True)
-    dialog = wait_modal_window(session.proc.pid, owner)
+    wait_for(lambda: user.GetForegroundWindow() not in (None, 0, owner), "open dialog missing")
+    dialog = user.GetForegroundWindow()
+    dialog_process = wt.DWORD()
+    user.GetWindowThreadProcessId(dialog, ct.byref(dialog_process))
+    dialog_owner = user.GetWindow(dialog, 4)
+    if dialog_process.value == session.proc.pid:
+        if dialog_owner != owner or user.IsWindowEnabled(owner):
+            raise RuntimeError("native open dialog is not owned by the viewer")
+    elif dialog_owner != owner:
+        title_buffer, class_buffer = ct.create_unicode_buffer(256), ct.create_unicode_buffer(128)
+        user.GetWindowTextW(dialog, title_buffer, len(title_buffer))
+        user.GetClassNameW(dialog, class_buffer, len(class_buffer))
+        owner_process = wt.DWORD()
+        if dialog_owner:
+            user.GetWindowThreadProcessId(dialog_owner, ct.byref(owner_process))
+        raise RuntimeError(
+            f"external file manager open dialog owner mismatch: dialog_hwnd={int(dialog)}, "
+            f"is_window={bool(user.IsWindow(dialog))}, dialog_pid={dialog_process.value}, "
+            f"owner_hwnd={int(dialog_owner or 0)}, owner_pid={owner_process.value}, "
+            f"expected_owner={int(owner)}, title={title_buffer.value!r}, class={class_buffer.value!r}"
+        )
     session.hwnd = dialog
     time.sleep(0.4)
-    # 标准文件对话框的 Alt+N 聚焦文件名，给已聚焦控件发送字符串。
+    # 标准/ RustyFiles 对话框均可用 Alt+N 聚焦文件名。
     require_foreground(dialog)
     user.keybd_event(0x12, 0, 0, 0)
     user.keybd_event(ord("N"), 0, 0, 0)
@@ -96,8 +118,15 @@ def reopen(session, path):
     info = GuiThreadInfo(size=ct.sizeof(GuiThreadInfo))
     if not user.GetGUIThreadInfo(0, ct.byref(info)) or not info.focus:
         raise RuntimeError("open filename focus missing")
-    filename = ct.create_unicode_buffer(str(path))
-    user.SendMessageW(info.focus, 0x000C, 0, ct.addressof(filename))
+    if dialog_process.value == session.proc.pid:
+        filename = ct.create_unicode_buffer(str(path))
+        user.SendMessageW(info.focus, 0x000C, 0, ct.addressof(filename))
+    else:
+        press(dialog, ord("A"), ctrl=True)
+        for char in str(path):
+            require_foreground(dialog)
+            user.PostMessageW(info.focus, 0x0102, ord(char), 0)
+            time.sleep(0.005)
     press(dialog, 0x0D)
     wait_for(lambda: user.GetForegroundWindow() == owner and path.name in title(owner), "reopen failed")
     session.hwnd = owner
@@ -173,7 +202,11 @@ def main():
                 check(after_log.count("GPU 画布：上传源图") == before_uploads and "retained=true pending=false" in after_log,
                       f"{pipeline}: 改名复用当前图和 GPU 纹理")
 
+                # 撤销用于视图保持断言的临时旋转；导航会先询问是否应用方向。
+                key(owner, ord("E"))
                 # 不额外补 Ctrl，直接验证弹窗关闭后的方向键，防止隐藏按键状态回归。
+                if not focus_window(owner):
+                    raise RuntimeError("viewer did not regain keyboard focus after rename")
                 press(owner, 0x27)
                 expect_current(session, "002.png", 2)
                 rename(session, inputs / "000.png")
