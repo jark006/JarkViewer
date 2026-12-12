@@ -1817,20 +1817,8 @@ public:
             copyOrMoveCurrentImage(true);
         }break;
 
-        case ContextMenu::chooseTargetDir: {
-            const std::wstring chosen = jarkUtils::SelectFolder(m_hWnd);
-            if (!chosen.empty())
-                GlobalVar::settingParameter.copyTargetDir = chosen;
-        }break;
-
         case ContextMenu::openWithEditor: {
             openWithExternalEditor();
-        }break;
-
-        case ContextMenu::chooseEditor: {
-            const std::wstring chosen = jarkUtils::SelectFile(m_hWnd);
-            if (!chosen.empty())
-                GlobalVar::settingParameter.externalEditor = chosen;
         }break;
 
         case ContextMenu::deleteImage: {
@@ -3053,7 +3041,7 @@ public:
             return;
 
         if (GlobalVar::settingParameter.externalEditor.empty()) {
-            const std::wstring chosen = jarkUtils::SelectFile(m_hWnd);
+            const std::wstring chosen = jarkUtils::SelectFile(m_hWnd, UIStringWideId::ChooseExternalEditor);
             if (chosen.empty())
                 return;
             GlobalVar::settingParameter.externalEditor = chosen;
@@ -3464,28 +3452,6 @@ public:
                 imColor(GlobalVar::currentTheme.FG_DEEP, 0.35f), 8.0f * scale);
         }
 
-        // 右上角收起按钮：常态只有一枚灰 ✕，悬停时用红色底色并加亮，和鸟瞰控件保持一致。
-        if (!exifPanelClose_.empty()) {
-            if (exifPanelCloseHovered_)
-                drawList->AddRectFilled(uiPos(exifPanelClose_.x, exifPanelClose_.y),
-                    uiPos(exifPanelClose_.x + exifPanelClose_.width,
-                        exifPanelClose_.y + exifPanelClose_.height),
-                    IM_COL32(200, 55, 55, 230), 5.0f * scale);
-            const float inset = 5.0f * scale;
-            const ImU32 closeColor = exifPanelCloseHovered_
-                ? ImGui::GetColorU32(ImGuiCol_Text)
-                : ImGui::GetColorU32(ImGuiCol_TextDisabled);
-            drawList->AddLine(uiPos(exifPanelClose_.x + inset, exifPanelClose_.y + inset),
-                uiPos(exifPanelClose_.x + exifPanelClose_.width - inset,
-                    exifPanelClose_.y + exifPanelClose_.height - inset),
-                closeColor, 1.5f * scale);
-            drawList->AddLine(uiPos(exifPanelClose_.x + exifPanelClose_.width - inset,
-                    exifPanelClose_.y + inset),
-                uiPos(exifPanelClose_.x + inset,
-                    exifPanelClose_.y + exifPanelClose_.height - inset),
-                closeColor, 1.5f * scale);
-        }
-
         const float contentLeft = padding + dp(10);
         const float contentRight = padding + panelWidth - dp(10);
         float contentTop = padding + dp(8);
@@ -3555,6 +3521,28 @@ public:
                 uiPos(contentRight + dp(4), textBottom), imColor(GlobalVar::currentTheme.FG, 0.15f));
             drawList->AddRectFilled(uiPos(contentRight + dp(2), thumbTop),
                 uiPos(contentRight + dp(4), thumbTop + thumbHeight), imColor(GlobalVar::currentTheme.FG, 0.45f));
+        }
+
+        // 最后绘制关闭按钮，确保头部直方图和滚动内容不会覆盖它。
+        if (!exifPanelClose_.empty()) {
+            if (exifPanelCloseHovered_)
+                drawList->AddRectFilled(uiPos(exifPanelClose_.x, exifPanelClose_.y),
+                    uiPos(exifPanelClose_.x + exifPanelClose_.width,
+                        exifPanelClose_.y + exifPanelClose_.height),
+                    IM_COL32(200, 55, 55, 230), 5.0f * scale);
+            const float inset = 5.0f * scale;
+            const ImU32 closeColor = exifPanelCloseHovered_
+                ? ImGui::GetColorU32(ImGuiCol_Text)
+                : ImGui::GetColorU32(ImGuiCol_TextDisabled);
+            drawList->AddLine(uiPos(exifPanelClose_.x + inset, exifPanelClose_.y + inset),
+                uiPos(exifPanelClose_.x + exifPanelClose_.width - inset,
+                    exifPanelClose_.y + exifPanelClose_.height - inset),
+                closeColor, 1.5f * scale);
+            drawList->AddLine(uiPos(exifPanelClose_.x + exifPanelClose_.width - inset,
+                    exifPanelClose_.y + inset),
+                uiPos(exifPanelClose_.x + inset,
+                    exifPanelClose_.y + exifPanelClose_.height - inset),
+                closeColor, 1.5f * scale);
         }
     }
 

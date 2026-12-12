@@ -1252,15 +1252,14 @@ void D3D11App::drawContextMenu() {
         ImGui::EndPopup();
         return;
     }
-    else {
-        item(UIStringWideId::CompareImages, ContextMenu::compareImages);
-        ImGui::Separator();
-    }
     item(UIStringWideId::OpenNewImage, ContextMenu::openNewImage);
     ImGui::Separator();
-    item(UIStringWideId::CopyEXIFInfo, ContextMenu::copyImageInfo);
-    item(UIStringWideId::CopyFilePath, ContextMenu::copyImagePath);
-    item(UIStringWideId::CopyImageData, ContextMenu::copyImageData);
+    if (ImGui::BeginMenu(getUIString(UIStringId::Copy))) {
+        item(UIStringWideId::CopyEXIFInfo, ContextMenu::copyImageInfo);
+        item(UIStringWideId::CopyFilePath, ContextMenu::copyImagePath);
+        item(UIStringWideId::CopyImageData, ContextMenu::copyImageData);
+        ImGui::EndMenu();
+    }
     item(UIStringWideId::ExportVideo, ContextMenu::exportVideo, hasExportableVideo());
     if (ImGui::BeginMenu(jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::SetAsBackground).str()).c_str(), canSetBackground())) {
         item(UIStringWideId::DesktopWallpaper, ContextMenu::setDesktopBackground, canSetBackground());
@@ -1273,15 +1272,14 @@ void D3D11App::drawContextMenu() {
     item(UIStringWideId::Rename, ContextMenu::renameImage);
     item(UIStringWideId::CopyToTargetFolder, ContextMenu::copyToTarget);
     item(UIStringWideId::MoveToTargetFolder, ContextMenu::moveToTarget);
-    item(UIStringWideId::ChooseTargetFolder, ContextMenu::chooseTargetDir);
     item(UIStringWideId::OpenWithExternalEditor, ContextMenu::openWithEditor);
-    item(UIStringWideId::ChooseExternalEditor, ContextMenu::chooseEditor);
     item(UIStringWideId::MoveToRecycleBin, ContextMenu::deleteImage);
     item(UIStringWideId::FileProperties, ContextMenu::openFileProperties);
     item(UIStringWideId::Print1, ContextMenu::printImage);
     item(UIStringWideId::EditAndAnnotate, ContextMenu::editImage);
     item(UIStringWideId::Slideshow, ContextMenu::slideshow);
     item(UIStringWideId::BatchProcess, ContextMenu::batchProcess);
+    item(UIStringWideId::CompareImages, ContextMenu::compareImages);
     ImGui::Separator();
     item(UIStringWideId::Fullscreen, ContextMenu::toggleFullScreen);
     item(UIStringWideId::Settings1, ContextMenu::openSetting);

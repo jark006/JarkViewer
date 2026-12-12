@@ -229,6 +229,36 @@ private:
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(jarkUtils::wstringToUtf8(
+            getUIStringW(UIStringWideId::CopyToTargetFolder).str()).c_str());
+        ImGui::SameLine();
+        if (ImGui::Button(jarkUtils::wstringToUtf8(
+            getUIStringW(UIStringWideId::ChooseTargetFolder).str()).c_str())) {
+            const std::wstring chosen = jarkUtils::SelectFolder(GetActiveWindow());
+            if (!chosen.empty())
+                parameter.copyTargetDir = chosen;
+        }
+        if (!parameter.copyTargetDir.empty())
+            ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(parameter.copyTargetDir).c_str());
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(jarkUtils::wstringToUtf8(
+            getUIStringW(UIStringWideId::OpenWithExternalEditor).str()).c_str());
+        ImGui::SameLine();
+        if (ImGui::Button(jarkUtils::wstringToUtf8(
+            getUIStringW(UIStringWideId::ChooseExternalEditor).str()).c_str())) {
+            const std::wstring chosen = jarkUtils::SelectFile(GetActiveWindow(), UIStringWideId::ChooseExternalEditor);
+            if (!chosen.empty())
+                parameter.externalEditor = chosen;
+        }
+        if (!parameter.externalEditor.empty())
+            ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(parameter.externalEditor).c_str());
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
         auto& thumbnails = jark::ThumbnailService::instance();
         const auto stats = thumbnails.stats();
         ImGui::AlignTextToFramePadding();

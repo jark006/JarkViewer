@@ -327,7 +327,7 @@ enum class ShowExtraUI :int {
 enum class ContextMenu :int {
     openNewImage = 1000, copyImageInfo, copyImagePath, copyImageData, toggleExifDisplay, openContainerFloder, deleteImage,
     openFileProperties, printImage, toggleFullScreen, openSetting, openHelp, aboutSoftware, exitSoftware, batchProcess,
-    editImage, slideshow, renameImage, copyToTarget, moveToTarget, chooseTargetDir, openWithEditor, chooseEditor,
+    editImage, slideshow, renameImage, copyToTarget, moveToTarget, openWithEditor,
     exportVideo, setDesktopBackground, setLockScreenBackground, compareImages, addCompareImages,
     removeCompareImage, exitCompareMode, replaceCompareImage
 };
@@ -566,6 +566,7 @@ public:
 
     // 选取文件
     static std::wstring SelectFile(HWND hWnd);
+    static std::wstring SelectFile(HWND hWnd, UIStringWideId titleId);
     static std::vector<std::wstring> SelectFiles(HWND hWnd);
     static std::wstring SelectMediaFile(HWND hWnd);
     static std::wstring SelectFolder(HWND hWnd); // 选文件夹（复制/移动目标、外部编辑器场景）

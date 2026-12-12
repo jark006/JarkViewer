@@ -761,7 +761,11 @@ std::wstring jarkUtilsSelectFolder(HWND owner) {
 } // namespace
 
 std::wstring jarkUtils::SelectFile(HWND hWnd) {
-    return jarkUtilsSelectFile(hWnd, UIStringWideId::OpenNewImage);
+    return SelectFile(hWnd, UIStringWideId::OpenNewImage);
+}
+
+std::wstring jarkUtils::SelectFile(HWND hWnd, UIStringWideId titleId) {
+    return jarkUtilsSelectFile(hWnd, titleId);
 }
 
 std::vector<std::wstring> jarkUtils::SelectFiles(HWND hWnd) {
