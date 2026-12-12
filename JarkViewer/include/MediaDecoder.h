@@ -18,6 +18,15 @@
 namespace jark {
 
 struct MediaInfo {
+    struct AudioStream {
+        int streamIndex = -1;
+        bool isDefault = false;
+        std::string language;
+        std::string title;
+        std::string codec;
+        int channels = 0;
+    };
+
     bool hasVideo = false;
     bool hasAudio = false;
     int width = 0;             // 编码尺寸（未旋转）
@@ -37,6 +46,8 @@ struct MediaInfo {
     std::string audioCodec;      // 音频编码
     int64_t bitRate = 0;         // 容器总码率（bit/s，0 = 未知）
     int64_t audioBitRate = 0;    // 音轨码率（bit/s，0 = 未知）
+    std::vector<AudioStream> audioStreams;
+    int selectedAudioStreamIndex = -1;
     // 内嵌封面属于元数据，不是可播放的视频轨；只在 Both 信息探测时复制一次。
     std::vector<uint8_t> coverImageData;
 
@@ -66,7 +77,8 @@ public:
     static std::unique_ptr<MediaDecoder> open(std::span<const uint8_t> data,
         StreamFilter filter = StreamFilter::Both,
         VideoDecodeMode videoDecode = VideoDecodeMode::Auto,
-        ID3D11Device* outputDevice = nullptr);
+        ID3D11Device* outputDevice = nullptr,
+        int selectedAudioStreamIndex = -1);
 
     const MediaInfo& info() const noexcept { return info_; }
 

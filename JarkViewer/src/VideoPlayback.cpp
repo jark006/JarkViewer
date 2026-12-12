@@ -28,7 +28,7 @@ VideoPlayback::~VideoPlayback() {
 }
 
 bool VideoPlayback::open(const std::wstring& path, ID3D11Device* outputDevice,
-    bool softwareOnly, bool startPaused) {
+    bool softwareOnly, bool startPaused, int selectedAudioStreamIndex) {
     close();
     outputDevice_ = outputDevice;
     softwareOnly_ = softwareOnly;
@@ -50,7 +50,8 @@ bool VideoPlayback::open(const std::wstring& path, ID3D11Device* outputDevice,
 
     const float volume = static_cast<float>(volumePercent_) / 100.0f;
     auto player = MediaPlayer::create();
-    if (!player || !player->start(mapping_->view(), volume, outputDevice, softwareOnly, startPaused)) {
+    if (!player || !player->start(mapping_->view(), volume, outputDevice, softwareOnly, startPaused,
+            selectedAudioStreamIndex)) {
         JARK_LOG("播放器: 没有可播放的视频流 {}", jarkUtils::wstringToUtf8(path));
         error_ = Error::DecodeFailed;
         mapping_.reset();   // 解码器已经不持指针了，映射可以立即释放
@@ -64,7 +65,7 @@ bool VideoPlayback::open(const std::wstring& path, ID3D11Device* outputDevice,
     hasVideo_ = player_->hasVideo();
     // 只有纯音频画面才需要实时频谱（视频画面被帧占着），别让视频/实况那条路白算 FFT
     player_->setSpectrumEnabled(!hasVideo_);
-    infoText_ = buildInfoText();
+    infoText_ = buildInfoText(selectedAudioStreamIndex);
     atEnd_ = false;
     landingMinPtsMs_ = -1;
     resumeAfterScrub_ = false;
@@ -127,10 +128,11 @@ bool VideoPlayback::fallbackToSoftware() {
     const bool playing = isPlaying();
     const bool scrubbing = scrubbing_;
     const bool resumeAfter = resumeAfterScrub_;
+    const int selectedAudio = selectedAudioStreamIndex();
     const std::wstring path = path_;
     ID3D11Device* device = outputDevice_;
     JARK_LOG("播放器: GPU 呈现不支持此格式/驱动，回退软件解码，位置 {}ms", target);
-    if (!open(path, device, true, true))
+    if (!open(path, device, true, true, selectedAudio))
         return false;
     // 重开时已在线程启动前暂停音频/系统时钟，等实际落点后才恢复。
     player_->seek(target, MediaPlayer::SeekMode::Exact);
@@ -345,14 +347,48 @@ bool VideoPlayback::readSpectrum(std::span<float> out) const noexcept {
     return player_ && player_->readSpectrum(out);
 }
 
+const std::vector<MediaInfo::AudioStream>& VideoPlayback::audioStreams() const noexcept {
+    static const std::vector<MediaInfo::AudioStream> empty;
+    return player_ ? player_->audioStreams() : empty;
+}
+
+int VideoPlayback::selectedAudioStreamIndex() const noexcept {
+    return player_ ? player_->selectedAudioStreamIndex() : -1;
+}
+
+bool VideoPlayback::selectAudioStream(int streamIndex) {
+    if (!player_ || streamIndex == selectedAudioStreamIndex())
+        return false;
+    const bool available = std::any_of(audioStreams().begin(), audioStreams().end(),
+        [streamIndex](const MediaInfo::AudioStream& stream) { return stream.streamIndex == streamIndex; });
+    if (!available)
+        return false;
+
+    const int64_t target = positionMs();
+    const bool wasPlaying = isPlaying();
+    const std::wstring path = path_;
+    ID3D11Device* device = outputDevice_;
+    const bool softwareOnly = softwareOnly_;
+    if (!open(path, device, softwareOnly, true, streamIndex))
+        return false;
+
+    atEnd_ = false;
+    player_->seek(target, MediaPlayer::SeekMode::Exact);
+    resumeAfterScrub_ = wasPlaying;
+    landingMinPtsMs_ = hasVideo_
+        ? (std::max)(int64_t{ 0 }, target - static_cast<int64_t>(player_->frameDurationMs() * 1.5)) : -1;
+    landingWaitStartedMs_ = steadyNowMs();
+    return true;
+}
+
 // 信息面板的文本：用**一次性**的 Both 解码器读一遍容器与两条流的信息
 // （正在播的那两个实例各只解一路，拿不到另一路；Both 只解复用不切换播的那一份）
-std::string VideoPlayback::buildInfoText() {
+std::string VideoPlayback::buildInfoText(int selectedAudioStreamIndex) {
     if (!mapping_)
         return {};
 
     auto decoder = MediaDecoder::open(mapping_->view(), MediaDecoder::StreamFilter::Both,
-        MediaDecoder::VideoDecodeMode::SoftwareOnly);
+        MediaDecoder::VideoDecodeMode::SoftwareOnly, nullptr, selectedAudioStreamIndex);
     if (!decoder)
         return {};
 

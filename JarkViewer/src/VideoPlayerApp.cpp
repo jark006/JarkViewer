@@ -1309,6 +1309,31 @@ void VideoPlayerApp::drawPlayerContextMenu() {
         playerContextMenuOnPlaylist_ = false;
         toggleInfoPanel();
     }
+    const auto& audioStreams = playback_.audioStreams();
+    if (audioStreams.size() > 1 && ImGui::BeginMenu(getUIString(UIStringId::AudioTrack))) {
+        for (size_t i = 0; i < audioStreams.size(); ++i) {
+            const auto& stream = audioStreams[i];
+            std::string label = stream.title.empty()
+                ? std::format("{} {}", getUIString(UIStringId::AudioTrack), i + 1)
+                : stream.title;
+            if (!stream.language.empty())
+                label += std::format(" [{}]", stream.language);
+            if (!stream.codec.empty())
+                label += std::format(" · {}", stream.codec);
+            if (stream.channels > 0)
+                label += std::format(" · {} ch", stream.channels);
+            if (ImGui::MenuItem(label.c_str(), nullptr,
+                    stream.streamIndex == playback_.selectedAudioStreamIndex())) {
+                playerContextMenuOpen_ = false;
+                playerContextMenuOnPlaylist_ = false;
+                if (playback_.selectAudioStream(stream.streamIndex)) {
+                    infoPanelScroll_ = 0.0f;
+                    markPresentRequested();
+                }
+            }
+        }
+        ImGui::EndMenu();
+    }
     if (ImGui::MenuItem(getUIString(UIStringId::CopyMediaPath), nullptr, false, playback_.isOpen())) {
         playerContextMenuOpen_ = false;
         playerContextMenuOnPlaylist_ = false;

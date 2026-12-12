@@ -16,9 +16,11 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <opencv2/opencv.hpp>
 #include "GpuVideoFrame.h"
+#include "MediaDecoder.h"
 
 namespace jark {
 
@@ -42,7 +44,7 @@ public:
 
     // 默认打开即播放（音量默认 50%）；回退重开可 startPaused，先定位再出声。
     bool open(const std::wstring& path, ID3D11Device* outputDevice = nullptr,
-        bool softwareOnly = false, bool startPaused = false);
+        bool softwareOnly = false, bool startPaused = false, int selectedAudioStreamIndex = -1);
     void close();
 
     bool isOpen() const noexcept { return player_ != nullptr && error_ == Error::None; }
@@ -103,6 +105,9 @@ public:
     int videoWidth() const noexcept { return videoWidth_; }
     int videoHeight() const noexcept { return videoHeight_; }
     bool hasAudio() const noexcept { return hasAudio_; }
+    const std::vector<MediaInfo::AudioStream>& audioStreams() const noexcept;
+    int selectedAudioStreamIndex() const noexcept;
+    bool selectAudioStream(int streamIndex);
     // 有没有视频轨：为假时界面画音频占位画面（纯音频文件，或只有音轨的容器）
     bool hasVideo() const noexcept { return hasVideo_; }
 
@@ -123,7 +128,7 @@ private:
 
     void updateAtEnd();
     bool finishFrameUpdate(bool updated);
-    std::string buildInfoText();
+    std::string buildInfoText(int selectedAudioStreamIndex);
 
     std::wstring path_;
     std::wstring fileName_;

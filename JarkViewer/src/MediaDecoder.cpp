@@ -548,7 +548,7 @@ bool MediaDecoder::fallbackToSoftwareDecode() {
 }
 
 std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, StreamFilter filter,
-    VideoDecodeMode videoDecode, ID3D11Device* outputDevice) {
+    VideoDecodeMode videoDecode, ID3D11Device* outputDevice, int selectedAudioStreamIndex) {
     if (data.empty() || data.size() > static_cast<size_t>((std::numeric_limits<int64_t>::max)()))
         return nullptr;
 
@@ -607,6 +607,31 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
 
     impl.videoStreamIndex = av_find_best_stream(impl.formatContext.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     impl.audioStreamIndex = av_find_best_stream(impl.formatContext.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    for (unsigned i = 0; i < impl.formatContext->nb_streams; ++i) {
+        const AVStream* stream = impl.formatContext->streams[i];
+        if (stream->codecpar->codec_type != AVMEDIA_TYPE_AUDIO)
+            continue;
+        MediaInfo::AudioStream audioStream;
+        audioStream.streamIndex = static_cast<int>(i);
+        audioStream.isDefault = (stream->disposition & AV_DISPOSITION_DEFAULT) != 0;
+        if (const AVDictionaryEntry* entry = av_dict_get(stream->metadata, "language", nullptr, 0))
+            audioStream.language = entry->value;
+        if (const AVDictionaryEntry* entry = av_dict_get(stream->metadata, "title", nullptr, 0))
+            audioStream.title = entry->value;
+        if (const char* name = avcodec_get_name(stream->codecpar->codec_id))
+            audioStream.codec = name;
+        audioStream.channels = stream->codecpar->ch_layout.nb_channels;
+        decoder->info_.audioStreams.push_back(std::move(audioStream));
+    }
+    if (selectedAudioStreamIndex >= 0) {
+        const bool isAudioStream = std::any_of(decoder->info_.audioStreams.begin(), decoder->info_.audioStreams.end(),
+            [selectedAudioStreamIndex](const MediaInfo::AudioStream& stream) {
+                return stream.streamIndex == selectedAudioStreamIndex;
+            });
+        if (isAudioStream)
+            impl.audioStreamIndex = selectedAudioStreamIndex;
+    }
+    decoder->info_.selectedAudioStreamIndex = impl.audioStreamIndex;
 
     // FFmpeg 把 APIC/FLAC/M4A 封面也列为 video。它只有一帧，不能参与播放、EOF 或
     // seek 落位，否则音乐会隐藏条带、关闭频谱，并等待一个永远不会到达的落点帧。
@@ -685,6 +710,7 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
         JARK_LOG("no usable audio decoder, ignoring audio stream");
         impl.audioStreamIndex = -1;
     }
+    decoder->info_.selectedAudioStreamIndex = impl.audioStreamIndex;
     if (impl.videoStreamIndex < 0 && impl.audioStreamIndex < 0)
         return nullptr;
 

@@ -675,7 +675,8 @@ enum class UIStringId : std::uint32_t {
     PlaybackMode = 665,
     PlayerMediaInformation = 666,
     CopyMediaPath = 667,
-    Count = 668,
+    AudioTrack = 668,
+    Count = 669,
 };
 
 enum class UIStringWideId : std::uint32_t {

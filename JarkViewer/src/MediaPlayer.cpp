@@ -482,7 +482,7 @@ std::unique_ptr<MediaPlayer> MediaPlayer::create() {
 }
 
 bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
-    ID3D11Device* outputDevice, bool softwareOnly, bool startPaused) {
+    ID3D11Device* outputDevice, bool softwareOnly, bool startPaused, int selectedAudioStreamIndex) {
     stop();
 
     // 视频与音频各自探测：**有哪一路就播哪一路**。纯音频文件（mp3/flac/wav…或只有音轨的
@@ -494,7 +494,8 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
     if (!videoDecoder || !videoDecoder->info().hasVideo)
         videoDecoder.reset();
 
-    auto audioDecoder = MediaDecoder::open(data, MediaDecoder::StreamFilter::AudioOnly);
+    auto audioDecoder = MediaDecoder::open(data, MediaDecoder::StreamFilter::AudioOnly,
+        MediaDecoder::VideoDecodeMode::Auto, nullptr, selectedAudioStreamIndex);
     if (!audioDecoder || !audioDecoder->info().hasAudio)
         audioDecoder.reset();
 
@@ -663,6 +664,19 @@ bool MediaPlayer::getVideoSize(int& width, int& height) const noexcept {
 
 bool MediaPlayer::hasAudio() const noexcept {
     return impl_->hasAudio;
+}
+
+const std::vector<MediaInfo::AudioStream>& MediaPlayer::audioStreams() const noexcept {
+    static const std::vector<MediaInfo::AudioStream> empty;
+    if (impl_->audioDecoder)
+        return impl_->audioDecoder->info().audioStreams;
+    if (impl_->videoDecoder)
+        return impl_->videoDecoder->info().audioStreams;
+    return empty;
+}
+
+int MediaPlayer::selectedAudioStreamIndex() const noexcept {
+    return impl_->audioDecoder ? impl_->audioDecoder->info().selectedAudioStreamIndex : -1;
 }
 
 bool MediaPlayer::acquireFrame(cv::Mat& frame) {

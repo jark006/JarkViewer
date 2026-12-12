@@ -90,7 +90,10 @@ def run_ffmpeg(out_dir, name, args, source="testsrc=size=480x360:rate=25:duratio
     # 视频需大于 MIN_VIDEO_BUFF_SIZE(64KiB) 才会被解码，故生成足够长的素材
     cmd = [FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i", source]
     if audio:
-        cmd += ["-f", "lavfi", "-i", audio, "-shortest"]
+        audio_sources = audio if isinstance(audio, (list, tuple)) else [audio]
+        for source_audio in audio_sources:
+            cmd += ["-f", "lavfi", "-i", source_audio]
+        cmd += ["-shortest"]
     cmd += args + [path]
     try:
         subprocess.run(cmd, check=True, capture_output=True)
@@ -328,6 +331,13 @@ def main():
     run_ffmpeg(out_dir, "sound.webm", ["-c:v", "libvpx-vp9", "-b:v", "2000k",
                                        "-c:a", "libopus", "-b:a", "96k"],
                audio="sine=frequency=660:sample_rate=48000:duration=3")
+    run_ffmpeg(out_dir, "multi_audio.mp4", ["-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
+                                             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-b:v", "1200k",
+                                             "-c:a", "aac", "-b:a", "96k",
+                                             "-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=English",
+                                             "-metadata:s:a:1", "language=fra", "-metadata:s:a:1", "title=French"],
+               audio=["sine=frequency=440:sample_rate=48000:duration=3",
+                      "sine=frequency=660:sample_rate=48000:duration=3"])
 
     # 实况照片：Android MotionPhoto（JPEG+尾部MP4）与 iOS LIVP（zip 内含 jpg+mov）
     sound_path = os.path.join(out_dir, "sound.mp4")

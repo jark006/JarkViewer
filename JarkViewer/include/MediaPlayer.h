@@ -12,10 +12,9 @@
 
 #include <opencv2/opencv.hpp>
 #include "GpuVideoFrame.h"
+#include "MediaDecoder.h"
 
 namespace jark {
-
-struct MediaInfo;
 
 // 内存中的视频源（实况照片提取出的视频、或直接打开的视频文件）
 // 单独定义便于 ImageAsset 只持有 shared_ptr 而不依赖 ffmpeg 头文件。
@@ -40,7 +39,8 @@ public:
     // 提供渲染设备时保留原始分辨率，硬解帧不回读 CPU；默认用于 CPU 探针/提帧。
     // startPaused 在启动线程前暂停声卡/时钟，供回退重开先定位再恢复。
     bool start(std::span<const uint8_t> data, float volume = 1.0f,
-        ID3D11Device* outputDevice = nullptr, bool softwareOnly = false, bool startPaused = false);
+        ID3D11Device* outputDevice = nullptr, bool softwareOnly = false, bool startPaused = false,
+        int selectedAudioStreamIndex = -1);
 
     void stop();
 
@@ -51,6 +51,8 @@ public:
     bool getVideoSize(int& width, int& height) const noexcept;
 
     bool hasAudio() const noexcept;
+    const std::vector<MediaInfo::AudioStream>& audioStreams() const noexcept;
+    int selectedAudioStreamIndex() const noexcept;
 
     // 取当前应当显示的最新帧；返回 false 表示沿用上一帧
     bool acquireFrame(cv::Mat& frame);

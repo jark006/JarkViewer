@@ -155,7 +155,7 @@ PSD/PSB 专项回归（Pillow / numpy）：生成不同位深、颜色模式、�
 python -I tools/test_psd_decode.py --real-corpus D:/Downloads/test/psd
 ```
 
-媒体改动还应覆盖带/无音轨、短音轨、纯音频、竖拍旋转、长 GOP、4K、大于 256 MiB 文件及截断输入。`--video-test` 的 seek 是异步的，先 pump 再采样基准；短片恢复断言的下界按媒体时长夹取，不能把自然播完当失败。
+媒体改动还应覆盖带/无音轨、短音轨、纯音频、竖拍旋转、长 GOP、4K、大于 256 MiB 文件及截断输入。音轨选择使用 `python -I tools/gen_testdata.py <TEMP语料目录>` 生成的 `multi_audio.mp4`，`--video-test` 会检查枚举、切换、播放状态及位置保持。`--video-test` 的 seek 是异步的，先 pump 再采样基准；短片恢复断言的下界按媒体时长夹取，不能把自然播完当失败。
 
 ## 专项 GUI 命令
 

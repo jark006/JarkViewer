@@ -1489,6 +1489,8 @@ constexpr LocalizedEntry<UIStringId> UIStringEntries[] = {
         "Informations sur le média", "Medieninformationen", "Información multimedia", "Informações da mídia", "मीडिया जानकारी"}},
     {UIStringId::CopyMediaPath, {"复制媒体路径", "複製媒體路徑", "Copy media path", "メディアのパスをコピー", "미디어 경로 복사", "Копировать путь к медиа",
         "Copier le chemin du média", "Medienpfad kopieren", "Copiar ruta del medio", "Copiar caminho da mídia", "मीडिया पथ कॉपी करें"}},
+    {UIStringId::AudioTrack, {"音轨", "音軌", "Audio track", "音声トラック", "오디오 트랙", "Аудиодорожка",
+        "Piste audio", "Audiospur", "Pista de audio", "Faixa de áudio", "ऑडियो ट्रैक"}},
 };
 static_assert(hasEveryIdOnce(UIStringEntries, static_cast<size_t>(UIStringId::Count)),
               "UIStringId IDs must be unique and complete");

@@ -1674,6 +1674,53 @@ namespace {
                     check(infoText.find("fps") != std::string::npos, "信息面板：视频行带帧率");
             }
 
+            if (player->audioStreams().size() > 1) {
+                VideoPlayback trackPlayback;
+                const bool opened = trackPlayback.open(path, nullptr, true);
+                check(opened, "多音轨：播放器可打开媒体");
+                if (opened) {
+                    trackPlayback.adjustVolume(-100);
+                    const auto& tracks = trackPlayback.audioStreams();
+                    const auto alternate = std::find_if(tracks.begin(), tracks.end(), [&](const MediaInfo::AudioStream& track) {
+                        return track.streamIndex != trackPlayback.selectedAudioStreamIndex();
+                    });
+                    check(alternate != tracks.end(), "多音轨：存在可选的非当前音轨");
+                    if (alternate != tracks.end()) {
+                        const int originalIndex = trackPlayback.selectedAudioStreamIndex();
+                        const int selectedIndex = alternate->streamIndex;
+                        const int64_t target = trackPlayback.positionMs() + 500;
+                        const bool selected = trackPlayback.selectAudioStream(selectedIndex);
+                        check(selected && trackPlayback.selectedAudioStreamIndex() == selectedIndex,
+                            "多音轨：切换到指定流");
+
+                        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                        cv::Mat frame;
+                        while (std::chrono::steady_clock::now() < deadline &&
+                            (trackPlayback.waitingForFrame() || !trackPlayback.isPlaying())) {
+                            trackPlayback.takeFrame(frame);
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        }
+                        check(trackPlayback.isPlaying(), "多音轨：切换后恢复播放");
+                        check(abs64(trackPlayback.positionMs() - target) < 1000,
+                            "多音轨：切换后保留当前位置");
+
+                        trackPlayback.pause();
+                        const int64_t pausedTarget = trackPlayback.positionMs() + 250;
+                        const bool switchedWhilePaused = trackPlayback.selectAudioStream(originalIndex);
+                        const auto pausedDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                        while (switchedWhilePaused && trackPlayback.waitingForFrame() &&
+                            std::chrono::steady_clock::now() < pausedDeadline) {
+                            trackPlayback.takeFrame(frame);
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        }
+                        check(switchedWhilePaused && trackPlayback.isPaused(),
+                            "多音轨：切换后保留暂停状态");
+                        check(abs64(trackPlayback.positionMs() - pausedTarget) < 1000,
+                            "多音轨：暂停切换后保留当前位置");
+                    }
+                }
+            }
+
             // —— 纯音频文件（mp3/flac/wav…）：没有视频轨，一帧都取不到 ——
             // 下面那套视频断言（落点帧、单帧步进、拖动预览只交一帧）在这里无从谈起，
             // 但"时钟按 1 倍速推进 / 暂停真的停 / 精确 seek 落在目标上 / 播完要停住 / 从头重播"
