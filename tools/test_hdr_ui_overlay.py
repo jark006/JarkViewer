@@ -12,6 +12,9 @@ import tempfile
 import time
 import zlib
 
+from PIL import Image
+import numpy as np
+
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_gpu_rendering import Session, key, resize, title, user
@@ -62,6 +65,21 @@ def patch_brightness(image, bounds):
     return float(patch.mean())
 
 
+def transparent_sprite_sample(alpha, x, y, width, height):
+    """Pick a clear 3x3 source-pixel patch near the sprite center."""
+    sprite = alpha[y:y + height, x:x + width]
+    candidates = []
+    for source_y in range(1, height - 1):
+        for source_x in range(1, width - 1):
+            if np.all(sprite[source_y - 1:source_y + 2, source_x - 1:source_x + 2] == 0):
+                distance = (source_x - width / 2) ** 2 + (source_y - height / 2) ** 2
+                candidates.append((distance, source_x, source_y))
+    if not candidates:
+        raise AssertionError(f"sprite has no transparent sample area: {(x, y, width, height)}")
+    _, source_x, source_y = min(candidates)
+    return source_x, source_y
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, default=Path("x64/Release/JarkViewer.exe"))
@@ -81,11 +99,22 @@ def main():
         write_pq_png(images / f"bright-{index}.png", nits)
 
     report = dict(checks=[])
+    resource = Path(__file__).resolve().parents[1] / "JarkViewer/file/mainRes.png"
+    with Image.open(resource) as sheet:
+        sprite_alpha = np.asarray(sheet.convert("RGBA"))[:, :, 3]
 
     def check(name, image, baseline, bounds, baseline_bounds=None):
         value = patch_brightness(image, bounds)
         background = patch_brightness(baseline, baseline_bounds or bounds)
         passed = background > 210 and value < 115
+        report["checks"].append(dict(name=name, passed=passed, overlay=round(value, 2),
+                                     canvas=round(background, 2)))
+        print(f"{'PASS' if passed else 'FAIL'} {name}: overlay={value:.1f}, canvas={background:.1f}", flush=True)
+
+    def check_transparent(name, image, baseline, bounds):
+        value = patch_brightness(image, bounds)
+        background = patch_brightness(baseline, bounds)
+        passed = background > 210 and abs(value - background) < 24
         report["checks"].append(dict(name=name, passed=passed, overlay=round(value, 2),
                                      canvas=round(background, 2)))
         print(f"{'PASS' if passed else 'FAIL'} {name}: overlay={value:.1f}, canvas={background:.1f}", flush=True)
@@ -122,18 +151,32 @@ def main():
             move(session, width // 2, height // 2)
             idle = session.shot("idle")
 
-            for name, x in (("previous", 5), ("next", width - 5)):
-                move(session, x, height // 2)
+            edge_buttons = (
+                ("rotate-left", 5, height // 8, False, 0, 0, 50, 50),
+                ("previous", 5, height // 2, False, 100, 0, 50, 100),
+                ("printer", 5, height * 7 // 8, False, 0, 50, 50, 50),
+                ("settings", width - 5, height * 7 // 8, True, 50, 50, 50, 50),
+                ("next", width - 5, height // 2, True, 150, 0, 50, 100),
+                ("rotate-right", width - 5, height // 8, True, 50, 0, 50, 50),
+            )
+            for name, x, center_y, right_edge, sprite_x, sprite_y, sprite_w, sprite_h in edge_buttons:
+                move(session, x, center_y)
                 shown = session.shot(name)
-                icon_width = round(50 * scale)
-                icon_x = 0 if x < width // 2 else width - icon_width
-                sample_x = icon_x + round(10 * scale)
-                sample_y = round(height / 2 - 40 * scale)
-                check(f"{name} button isolates the HDR image", shown, idle,
-                      (sample_x, sample_y, sample_x + 5, sample_y + 5))
-                icon_region = shown[sample_y:height - sample_y, icon_x:icon_x + icon_width]
-                if int(icon_region.max()) - int(icon_region.min()) < 70:
-                    raise AssertionError(f"{name} icon lost contrast")
+                icon_width = round(sprite_w * scale)
+                icon_height = round(sprite_h * scale)
+                icon_x = width - icon_width if right_edge else 0
+                icon_y = round(center_y - sprite_h * scale * 0.5)
+                source_x, source_y = transparent_sprite_sample(
+                    sprite_alpha, sprite_x, sprite_y, sprite_w, sprite_h)
+                sample_x = round(icon_x + (source_x + 0.5) * scale)
+                sample_y = round(icon_y + (source_y + 0.5) * scale)
+                check_transparent(f"{name} button leaves the HDR image visible", shown, idle,
+                                  (sample_x - 1, sample_y - 1, sample_x + 2, sample_y + 2))
+                icon = shown[icon_y:icon_y + icon_height, icon_x:icon_x + icon_width]
+                idle_icon = idle[icon_y:icon_y + icon_height, icon_x:icon_x + icon_width]
+                changed_pixels = int(np.count_nonzero(np.any(icon != idle_icon, axis=2)))
+                if changed_pixels < 20:
+                    raise AssertionError(f"{name} icon was not visibly drawn ({changed_pixels} changed pixels)")
                 move(session, width // 2, height // 2)
 
             strip_x = round(64 * scale)

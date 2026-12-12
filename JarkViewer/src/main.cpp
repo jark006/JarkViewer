@@ -2918,13 +2918,13 @@ public:
     }
 
     // 把一块资源切片贴到客户区坐标 (x, y)：尺寸按 DPI 缩放，与热区保持一致
-    void drawOverlayIcon(const OverlayIcons::Slice& slice, float x, float y) {
+    void drawOverlayIcon(const OverlayIcons::Slice& slice, float x, float y, bool hdrOpaqueBackdrop) {
         const ImTextureID texture = overlayIcons.texture();
         if (texture == 0)
             return;
 
         const float scale = uiScale();
-        if (m_hdrSwapChainActive) {
+        if (m_hdrSwapChainActive && hdrOpaqueBackdrop) {
             const ImVec2 min = uiPos(x, y);
             const ImVec2 max = uiPos(x + slice.w * scale, y + slice.h * scale);
             const float radius = 7.0f * scale;
@@ -2948,7 +2948,7 @@ public:
         // 左右边缘的图标：水平贴边，垂直居中于给定的中心线
         auto drawEdgeIcon = [&](const OverlayIcons::Slice& slice, bool rightEdge, float centerY) {
             const float x = rightEdge ? winW - slice.w * scale : 0.0f;
-            drawOverlayIcon(slice, x, centerY - slice.h * scale * 0.5f);
+            drawOverlayIcon(slice, x, centerY - slice.h * scale * 0.5f, false);
         };
 
         switch (extraUIFlag) {
@@ -2980,7 +2980,7 @@ public:
             // 整条 200x50：上一帧 / 暂停继续 / 下一帧 / 保存当前帧（热区按 4 段 50 宽切分）
             const OverlayIcons::Slice& bar = curPar.isAnimationPause
                 ? OverlayIcons::barPaused : OverlayIcons::barPlaying;
-            drawOverlayIcon(bar, (winW - bar.w * scale) * 0.5f, 0.0f);
+            drawOverlayIcon(bar, (winW - bar.w * scale) * 0.5f, 0.0f, true);
         } break;
         }
     }
