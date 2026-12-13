@@ -70,6 +70,7 @@ private:
 
     // 打开/换成另一个媒体文件（位置归零、音量保持不变）
     void startFile(const std::wstring& path);
+    void adjustPlaybackVolume(int deltaPercent);
     // 拖入/选中的文件按内容决定去向：视频与音频换片、图片交接给看图窗口
     void dispatchPath(const std::wstring& path);
     void updateWindowCaption();
@@ -102,6 +103,7 @@ private:
     void togglePlaylist();
     void drawPlaylist();
     void drawPlayerContextMenu();
+    void drawSubtitle();
     void ensurePlaylistItemVisible(int index);
     float playlistWidth() const;
     cv::Rect2f playlistRect() const;
@@ -188,6 +190,7 @@ private:
     bool playButtonHovered_ = false;
     bool barShown_ = false;          // 上一帧条带是否可见（用来判断"该重画了"）
     bool windowReady_ = false;
+    bool subtitleLoadWasPending_ = false;
     POINT lastCursorScreenPosition_{};
     int64_t cursorLastMovedMs_ = 0;
     bool cursorPositionValid_ = false;

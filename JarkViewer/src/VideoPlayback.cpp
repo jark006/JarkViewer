@@ -58,6 +58,7 @@ bool VideoPlayback::open(const std::wstring& path, ID3D11Device* outputDevice,
         return false;
     }
     player_ = std::move(player);
+    subtitles_.load(std::filesystem::path(path));
 
     player_->getVideoSize(videoWidth_, videoHeight_);
     durationMs_ = player_->durationMs();
@@ -79,6 +80,7 @@ bool VideoPlayback::open(const std::wstring& path, ID3D11Device* outputDevice,
 }
 
 void VideoPlayback::close() {
+    subtitles_.clear();
     if (player_)
         player_->stop();
     player_.reset();
@@ -324,11 +326,14 @@ void VideoPlayback::endScrub(int64_t ms) {
     // 拖动前是暂停的：保持暂停，只把画面换到目标位置
 }
 
-void VideoPlayback::adjustVolume(int deltaPercent) {
-    const int before = volumePercent_;
-    volumePercent_ = std::clamp(volumePercent_ + deltaPercent, 0, 100);
-    if (player_ && volumePercent_ != before)
+void VideoPlayback::setVolumePercent(int percent) {
+    volumePercent_ = std::clamp(percent, 0, 100);
+    if (player_)
         player_->setVolume(static_cast<float>(volumePercent_) / 100.0f);
+}
+
+void VideoPlayback::adjustVolume(int deltaPercent) {
+    setVolumePercent(volumePercent_ + deltaPercent);
 }
 
 int64_t VideoPlayback::positionMs() const noexcept {

@@ -93,6 +93,7 @@ def main():
     run_app(exe)
     check("fresh defaults stored as XML in JarkViewer.db", switches(values()) == ("true", "true", "true"))
     check("HDR display enabled by default", values()["enableHdrDisplay"] == "true")
+    check("player volume defaults to 50 percent", values()["playerVolumePercent"] == "50")
 
     for flags in ((0, 1, 0), (1, 0, 1)):
         legacy_bytes = legacy_fixture(flags)
@@ -101,6 +102,7 @@ def main():
         loaded = values()
         check(f"2.0 switch choices {flags}", switches(loaded) == tuple("false" if flag else "true" for flag in flags))
         check("2.0 migration applies the HDR default", loaded["enableHdrDisplay"] == "true")
+        check("2.0 migration applies the player-volume default", loaded["playerVolumePercent"] == "50")
         check("2.0 file replaced in place by XML",
               config.read_bytes().startswith(b"<?xml") and not (root / "JarkViewer.xml").exists())
         check("2.0 paths round-trip Unicode and ampersands", loaded["copyTargetDir"] == COPY_DIR and
@@ -116,13 +118,15 @@ def main():
     long_path = "D:\\数据 & data\\" + "a" * 250 + "\\图像"
     write_settings(config, showNavigator=False, futurePreference="kept",
                    reverseWasdPan="9", printerBrightness="12junk", printerContrast="-1",
-                   allowVideoHardwareDecode="maybe", copyTargetDir=long_path, extCheckedListStr="")
+                   allowVideoHardwareDecode="maybe", playerVolumePercent="101",
+                   copyTargetDir=long_path, extCheckedListStr="")
     run_app(exe)
     loaded = values()
     check("XML uses positive flags and defaults missing fields", switches(loaded) == ("false", "true", "true"))
     check("XML without HDR preference uses the enabled default", loaded["enableHdrDisplay"] == "true")
     check("invalid values fall back", loaded["printerBrightness"] == "100" and
-          loaded["printerContrast"] == "100" and loaded["reverseWasdPan"] == "0")
+          loaded["printerContrast"] == "100" and loaded["reverseWasdPan"] == "0" and
+          loaded["playerVolumePercent"] == "50")
     check("unknown fields, empty selections and long paths round-trip",
           loaded["futurePreference"] == "kept" and loaded["extCheckedListStr"] == "" and
           loaded["copyTargetDir"] == long_path)
@@ -134,6 +138,11 @@ def main():
     write_settings(config, UI_LANG="10")
     run_app(exe)
     check("new Hindi language index persists across restarts", values()["UI_LANG"] == "10")
+
+    write_settings(config, playerVolumePercent="35")
+    run_app(exe)
+    check("player volume preference survives settings load and save",
+          values()["playerVolumePercent"] == "35")
 
     for original in (b'<JarkViewerSettings version="9"/>',
                      b'<JarkViewerSettings version="1"><showNavigator',

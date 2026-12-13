@@ -34,7 +34,7 @@
 - **Image comparison**: view up to four images at once, with synchronized zooming and panning.
 - **Color and metadata**: ICC color management, HDR display, EXIF, and AI generation prompts and workflows. HDR display is on by default and can be disabled in Settings. It supports Ultra HDR JPEG, PQ-encoded PNG / AVIF / HEIC / JPEG XL / TIFF still images, and linear Radiance HDR / OpenEXR.
 - **Editing and batch processing**: crop, annotate, convert formats, resize, rotate and rename.
-- **Media playback**: same-folder playlists, automatic sequential playback, seek previews and an audio spectrum display.
+- **Media playback**: same-folder playlists, automatic sequential playback, seek previews, an audio spectrum display, and embedded or matching SRT, ASS and SSA subtitles.
 
 ![JarkViewer main window showing EXIF information, folder thumbnails and the navigator](images/preview.png)
 
@@ -141,6 +141,7 @@ The Help page in Settings (`F1`) also provides a shortcut reference.
 Drag in a video or audio file, or select one with `Ctrl + O`, to open the player.
 
 Press `Space` to play / pause, use the wheel for volume, or drag the progress bar to seek with video previews.
+The player remembers the last volume setting.
 The cursor hides after 3 seconds of inactivity inside the player window and reappears when you move it.
 Open the playlist to drag its right-side scrollbar. The button beside Next cycles through forward, reverse, repeat-all and random playback.
 Right-click in the player window for quick access to playback, file navigation, playback mode, playlist and media information. When a file has multiple audio tracks, choose one from the Audio track submenu.

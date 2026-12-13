@@ -164,6 +164,7 @@ struct SettingParameter {
     bool enableZoomSmoothing = true;        // 仅控制 200% 及以上的放大插值
     bool allowVideoHardwareDecode = true;   // D3D11VA 不可用时回退软解
     uint32_t reverseWasdPan = 0;
+    uint32_t playerVolumePercent = 50;      // 播放器音量：0 ~ 100
 };
 
 struct rcFileInfo {

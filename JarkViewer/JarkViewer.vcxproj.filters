@@ -462,6 +462,9 @@
     <ClCompile Include="src\MediaPlayer.cpp">
       <Filter>Media</Filter>
     </ClCompile>
+    <ClCompile Include="src\SubtitleTrack.cpp">
+      <Filter>Media</Filter>
+    </ClCompile>
     <ClCompile Include="src\VideoPlayback.cpp">
       <Filter>Media</Filter>
     </ClCompile>
@@ -627,6 +630,9 @@
       <Filter>Media</Filter>
     </ClInclude>
     <ClInclude Include="include\MediaPlayer.h">
+      <Filter>Media</Filter>
+    </ClInclude>
+    <ClInclude Include="include\SubtitleTrack.h">
       <Filter>Media</Filter>
     </ClInclude>
     <ClInclude Include="include\VideoPlayback.h">

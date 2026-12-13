@@ -70,13 +70,22 @@ HRESULT VideoPlayerApp::Initialize(HINSTANCE hInstance) {
 }
 
 void VideoPlayerApp::OnDeviceCreated() {
+    playback_.setVolumePercent(static_cast<int>(GlobalVar::settingParameter.playerVolumePercent));
     if (!startupPath_.empty())
         dispatchPath(startupPath_);
+}
+
+void VideoPlayerApp::adjustPlaybackVolume(int deltaPercent) {
+    playback_.adjustVolume(deltaPercent);
+    GlobalVar::settingParameter.playerVolumePercent =
+        static_cast<uint32_t>(playback_.volumePercent());
 }
 
 DWORD VideoPlayerApp::frameWaitMilliseconds() const {
     if (hasVisibleWindows() || pendingAutoIndex_ >= 0 || playback_.waitingForFrame() || playback_.isScrubbing())
         return 0;
+    if (playback_.subtitles().isLoading())
+        return 50;
     if (playback_.isPlaying())
         return 0;
     return 50; // 消息会提前唤醒；暂停画面没有轮询或持续呈现的必要
@@ -102,6 +111,7 @@ void VideoPlayerApp::startFile(const std::wstring& path) {
 
     // 换片：关掉旧播放器、位置归零（音量保持不变）
     playback_.open(path, m_pD3DDevice);
+    subtitleLoadWasPending_ = playback_.subtitles().isLoading();
     videoFramesPresented_ = 0;
     playingTimeMs_ = 0;
     pausedTimeMs_ = 0;
@@ -317,6 +327,10 @@ void VideoPlayerApp::DrawScene() {
     bool canvasChanged = false;
     bool newVideoFrame = false;
     const int64_t now = steadyNowMs();
+    const bool subtitlesLoading = playback_.subtitles().isLoading();
+    if (subtitleLoadWasPending_ && !subtitlesLoading)
+        markPresentRequested();
+    subtitleLoadWasPending_ = subtitlesLoading;
     updateCursorVisibility(now);
     recordPlaybackTime(now);
     // ImGui menus receive input here instead of the player handlers; redraw while open so
@@ -504,10 +518,71 @@ void VideoPlayerApp::drawAudioCover() {
     draw->AddCircle(center, radius, IM_COL32(95, 97, 102, 95), 0, uiScale());
 }
 
+void VideoPlayerApp::drawSubtitle() {
+    if (!playback_.isOpen() || !playback_.hasVideo())
+        return;
+    const auto cue = playback_.subtitles().cueAt(playback_.positionMs());
+    if (!cue || cue->text.empty())
+        return;
+
+    auto* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+    const ImVec2 viewport = ImGui::GetMainViewport()->Pos;
+    const auto geometry = jark::imageGeometry(view_, { winWidth, winHeight }, frame_.size());
+    if (geometry.renderedSize.width <= 0.0 || geometry.renderedSize.height <= 0.0)
+        return;
+
+    const float dpiScale = uiScale();
+    // Movie subtitles are commonly about 5% of the displayed picture height.
+    // Keep a readable floor for small windows and cap the size for unusually large displays.
+    float fontSize = std::clamp(static_cast<float>(geometry.renderedSize.height) * 0.052f,
+        24.0f * dpiScale, 64.0f * dpiScale);
+    // Use nearly the entire image width. A fixed percentage here can wrap a line
+    // that visually has room, especially at lower video scales and subtitle sizes.
+    const float outline = 1.5f * dpiScale;
+    const float maxWidth = (std::max)(1.0f,
+        static_cast<float>(geometry.renderedSize.width) - 2.0f * outline);
+    ImVec2 unwrappedSize = ImGui::GetFont()->CalcTextSizeA(fontSize, FLT_MAX, 0.0f,
+        cue->text.c_str(), nullptr);
+    // When a line only misses the available width by a small amount, reduce the
+    // font slightly before wrapping. The readable minimum still bounds this fit.
+    const float fittedFontSize = unwrappedSize.x > 0.0f
+        ? fontSize * maxWidth / unwrappedSize.x : fontSize;
+    if (unwrappedSize.x > maxWidth && fittedFontSize >= 24.0f * dpiScale) {
+        fontSize = fittedFontSize;
+        unwrappedSize = ImGui::GetFont()->CalcTextSizeA(fontSize, FLT_MAX, 0.0f,
+            cue->text.c_str(), nullptr);
+    }
+    const bool wrapText = unwrappedSize.x > maxWidth;
+    const ImVec2 textSize = wrapText
+        ? ImGui::GetFont()->CalcTextSizeA(fontSize, FLT_MAX, maxWidth, cue->text.c_str(), nullptr)
+        : unwrappedSize;
+    const float wrapWidth = wrapText ? maxWidth : 0.0f;
+    const float x = viewport.x + static_cast<float>(geometry.origin.x) +
+        (static_cast<float>(geometry.renderedSize.width) - textSize.x) * 0.5f;
+    const float margin = static_cast<float>(geometry.renderedSize.height) * 0.04f;
+    const float imageBottom = static_cast<float>(geometry.origin.y + geometry.renderedSize.height);
+    const float y = viewport.y + imageBottom - textSize.y - margin;
+
+    // Draw a compact black outline around white text for legibility over bright scenes.
+    constexpr ImVec2 offsets[] = {
+        {-1.0f, -1.0f}, {0.0f, -1.0f}, {1.0f, -1.0f},
+        {-1.0f,  0.0f},                    {1.0f,  0.0f},
+        {-1.0f,  1.0f}, {0.0f,  1.0f}, {1.0f,  1.0f},
+    };
+    for (const ImVec2 offset : offsets) {
+        draw->AddText(ImGui::GetFont(), fontSize,
+            ImVec2(x + offset.x * outline, y + offset.y * outline),
+            IM_COL32(0, 0, 0, 255), cue->text.c_str(), nullptr, wrapWidth);
+    }
+    draw->AddText(ImGui::GetFont(), fontSize, ImVec2(x, y),
+        IM_COL32(255, 255, 255, 255), cue->text.c_str(), nullptr, wrapWidth);
+}
+
 void VideoPlayerApp::DrawUi() {
     jark::ui::UiHost::instance().setUiVisible(true);
     drawAudioSpectrum();
     drawAudioCover();
+    drawSubtitle();
 
     drawPlaylist(); // 失败文件也保留选片入口
     drawPlayerContextMenu();
@@ -1334,6 +1409,23 @@ void VideoPlayerApp::drawPlayerContextMenu() {
         }
         ImGui::EndMenu();
     }
+    const auto& subtitleTracks = playback_.subtitles().tracks();
+    if (ImGui::BeginMenu("字幕 / Subtitles", playback_.isOpen())) {
+        if (ImGui::MenuItem("关闭 / Off", nullptr, playback_.subtitles().selected() < 0)) {
+            playback_.subtitles().select(-1);
+            markPresentRequested();
+        }
+        for (size_t i = 0; i < subtitleTracks.size(); ++i) {
+            const auto& track = subtitleTracks[i];
+            const std::string label = track.external ? std::format("外置 {}", track.format) : track.name;
+            if (ImGui::MenuItem(label.c_str(), nullptr,
+                    playback_.subtitles().selected() == static_cast<int>(i))) {
+                playback_.subtitles().select(static_cast<int>(i));
+                markPresentRequested();
+            }
+        }
+        ImGui::EndMenu();
+    }
     if (ImGui::MenuItem(getUIString(UIStringId::CopyMediaPath), nullptr, false, playback_.isOpen())) {
         playerContextMenuOpen_ = false;
         playerContextMenuOnPlaylist_ = false;
@@ -1659,7 +1751,7 @@ void VideoPlayerApp::OnMouseWheel(UINT nFlags, short zDelta, int x, int y) {
 
     // 滚轮调音量，与 W/S 同一个步进（5%）
     const int notches = zDelta == 0 ? 0 : (zDelta > 0 ? 1 : -1) * (std::max)(1, std::abs(zDelta) / WHEEL_DELTA);
-    playback_.adjustVolume(notches * jark::VideoPlayback::kVolumeStepPercent);
+    adjustPlaybackVolume(notches * jark::VideoPlayback::kVolumeStepPercent);
     volumeOsdUntilMs_ = steadyNowMs() + kVolumeOsdDurationMs;
     markPresentRequested();
 }
@@ -1751,14 +1843,14 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
 
     case VK_UP:
     case 'W':
-        playback_.adjustVolume(jark::VideoPlayback::kVolumeStepPercent);
+        adjustPlaybackVolume(jark::VideoPlayback::kVolumeStepPercent);
         volumeOsdUntilMs_ = steadyNowMs() + kVolumeOsdDurationMs;
         markPresentRequested();
         break;
 
     case VK_DOWN:
     case 'S':
-        playback_.adjustVolume(-jark::VideoPlayback::kVolumeStepPercent);
+        adjustPlaybackVolume(-jark::VideoPlayback::kVolumeStepPercent);
         volumeOsdUntilMs_ = steadyNowMs() + kVolumeOsdDurationMs;
         markPresentRequested();
         break;

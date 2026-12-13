@@ -21,6 +21,7 @@
 #include <opencv2/opencv.hpp>
 #include "GpuVideoFrame.h"
 #include "MediaDecoder.h"
+#include "SubtitleTrack.h"
 
 namespace jark {
 
@@ -91,8 +92,9 @@ public:
     // 拖动中把手该停在哪（没在拖动时就是播放位置）
     int64_t scrubTargetMs() const noexcept { return scrubbing_ ? scrubTargetMs_ : positionMs(); }
 
-    // —— 音量：0~100，5 一档，初始 50。不落盘（每次启动都是 50）——
+    // —— 音量：0~100，5 一档，默认 50；播放器窗口保存该值供下次启动恢复 ——
     int volumePercent() const noexcept { return volumePercent_; }
+    void setVolumePercent(int percent);
     void adjustVolume(int deltaPercent);
 
     // —— 只读信息（条带绘制用）——
@@ -110,6 +112,8 @@ public:
     bool selectAudioStream(int streamIndex);
     // 有没有视频轨：为假时界面画音频占位画面（纯音频文件，或只有音轨的容器）
     bool hasVideo() const noexcept { return hasVideo_; }
+    SubtitleTrack& subtitles() noexcept { return subtitles_; }
+    const SubtitleTrack& subtitles() const noexcept { return subtitles_; }
 
     // —— 实时频谱（音频画面那列跳动的条）——
     // 打开纯音频文件时自动开启；取的是"当前播放位置处"的那一帧，不是最新算出来的
@@ -136,6 +140,7 @@ private:
     cv::Mat coverImage_; // 一次性解码的内嵌封面，不进入视频队列或 seek 状态机
     std::shared_ptr<MappedFileReader> mapping_;   // 必须活得比 player_ 久（解码器只持指针）
     std::unique_ptr<MediaPlayer> player_;
+    SubtitleTrack subtitles_;
     ID3D11Device* outputDevice_ = nullptr; // 窗口拥有，解码器另外持有 COM 引用
     bool softwareOnly_ = false;
     Error error_ = Error::None;

@@ -39,7 +39,7 @@ OWN_GROUPS = {
               "ImageAdjust", "ColorManager", "HdrImage", "PsdDecoder", "blpDecoder", "videoDecoder",
               "AdditionalImageFormats", "ImageBinaryReader", "LayerCompositor", "TextureContainers", "XcfDecoder", "AsepriteDecoder"},
     "Media": {"MediaDecoder", "MediaPlayer", "GpuVideoFrame", "AudioOutput", "VideoPlayback",
-              "AudioSpectrumAnalyzer"},
+              "AudioSpectrumAnalyzer", "SubtitleTrack"},
     "Metadata": {"exifParse", "AiPrompt"},
     "Core": {"jarkUtils", "Localization", "stringRes", "LRU", "ThumbnailService",
              "FileAssociationManager", "FileAssociationNaming", "ThumbnailRegistrar",

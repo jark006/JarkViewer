@@ -104,6 +104,7 @@ void visitPreferences(const auto& visit) {
     visit("enableZoomSmoothing", &SettingParameter::enableZoomSmoothing);
     visit("allowVideoHardwareDecode", &SettingParameter::allowVideoHardwareDecode);
     visit("reverseWasdPan", &SettingParameter::reverseWasdPan);
+    visit("playerVolumePercent", &SettingParameter::playerVolumePercent);
     visit("extCheckedListStr", &SettingParameter::extCheckedListStr);
 }
 
@@ -246,6 +247,7 @@ void validateSettings(SettingParameter& settings) {
         settings.UI_LANG = static_cast<uint32_t>(kSimplifiedChineseIndex);
     if (settings.sortMode > 2) settings.sortMode = 0;
     if (settings.reverseWasdPan > 1) settings.reverseWasdPan = 0;
+    if (settings.playerVolumePercent > 100) settings.playerVolumePercent = 50;
 }
 
 }

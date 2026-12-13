@@ -193,6 +193,7 @@
     <ClCompile Include="src\AudioSpectrumAnalyzer.cpp" />
     <ClCompile Include="src\MediaDecoder.cpp" />
     <ClCompile Include="src\MediaPlayer.cpp" />
+    <ClCompile Include="src\SubtitleTrack.cpp" />
     <ClCompile Include="src\VideoPlayback.cpp" />
     <ClCompile Include="src\AiPrompt.cpp" />
     <ClCompile Include="src\exifParse.cpp" />
@@ -250,6 +251,7 @@
     <ClInclude Include="include\GpuVideoFrame.h" />
     <ClInclude Include="include\MediaDecoder.h" />
     <ClInclude Include="include\MediaPlayer.h" />
+    <ClInclude Include="include\SubtitleTrack.h" />
     <ClInclude Include="include\VideoPlayback.h" />
     <ClInclude Include="include\AiPrompt.h" />
     <ClInclude Include="include\exifParse.h" />

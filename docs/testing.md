@@ -23,6 +23,7 @@
 | HDR 浮层对比度 | `python -I tools/test_hdr_ui_overlay.py --exe x64/Release/JarkViewer.exe`，覆盖边缘按钮、EXIF、鸟瞰图和预览带 |
 | 缩略图服务、Shell 链路 | `--thumbnail-test`、`--shell-thumbnail`、导航 GUI 回归 |
 | MediaPlayer / MediaDecoder / VideoPlayback / AudioOutput | `--video-test`（含纯音频）、`--playback-test`、`--audio-test`、`--hw-test` |
+| SRT / ASS / SSA 字幕文本解析 | `python -I tools/check_subtitle_text.py --exe x64/Release/JarkViewer.exe --folder <媒体目录> --out <TEMP报告.txt>`；输出实际解析后的每条显示文字，并检查空字幕、时间轴、ASS 字段泄漏和同名配对 |
 | 非零时间轴、共同前导空段 | `--timeline-test`、`test_player_timeline.py`（零/正起点、单流、音画先后、跳转和 EOF，Matroska/WebM 用包时间戳核对终点，并在硬件/WARP 下实测 MKV 连播。`--real-media` 只读验证真实文件） |
 | 音频频谱 | `--spectrum-test`，实开音频确认按播放位置显示 |
 | 播放器列表、右键菜单、切片、播放模式 | `test_player_playlist.py`（硬件/WARP、播放器右键播放/暂停、可拖动滚动条、顺序/逆序边界、循环回绕、随机续播、坏文件、刷新、焦点与布局） |

@@ -26,6 +26,7 @@
 #include "MediaPlayer.h"
 #include "VectorImage.h"
 #include "VideoPlayback.h"
+#include "SubtitleTrack.h"
 #include "jarkUtils.h"
 
 #include <algorithm>
@@ -4467,6 +4468,9 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     bool playbackTest = false;
     bool hardwareTest = false;
     bool videoTest = false;
+    bool subtitleDump = false;
+    bool subtitleMediaTargets = false;
+    std::vector<std::wstring> subtitleMediaPaths;
     bool timelineTest = false;
     bool languageTest = false;
     bool batchTest = false;
@@ -4519,6 +4523,16 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         }
         if (argv[i] == L"--video-test") {
             videoTest = true;
+            continue;
+        }
+        if (argv[i] == L"--subtitle-dump") {
+            subtitleDump = true;
+            subtitleMediaTargets = false;
+            continue;
+        }
+        if (argv[i] == L"--subtitle-dump-media") {
+            subtitleDump = true;
+            subtitleMediaTargets = true;
             continue;
         }
         if (argv[i] == L"--lang-test") {
@@ -4711,13 +4725,14 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
             reportPath = argv[++i];
             continue;
         }
-        targets.push_back(argv[i]);
+        (subtitleMediaTargets ? subtitleMediaPaths : targets).push_back(argv[i]);
     }
 
     // 合成类自检不需要输入文件（用合成底图/纯逻辑断言），用真实图片只是额外输出可视化结果
     if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest &&
         !languageTest && !navigationTest && !comparisonTest && !colorTest && !hdrTest && !resampleTest && !spectrumTest &&
-        !thumbnailTest && !vectorTest && !sortTest && !exifTest && !rotationSaveTest && !printTest && !cacheTest && thumbnailWriter < 0) {
+        !thumbnailTest && !vectorTest && !sortTest && !exifTest && !rotationSaveTest && !printTest && !cacheTest &&
+        !subtitleDump && thumbnailWriter < 0) {
         std::println("usage: JarkViewer.exe --probe <file> [<file>...] [--out <report>]");
         return 2;
     }
@@ -4893,6 +4908,59 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         const auto text = runVideoTest(targets);
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
+    }
+
+    if (subtitleDump) {
+        if (targets.empty() && subtitleMediaPaths.empty()) {
+            std::println("usage: JarkViewer.exe --probe --subtitle-dump <subtitle-file...> --subtitle-dump-media <video-file...> --out <report>");
+            return 2;
+        }
+        std::string text;
+        const auto appendTrack = [&](size_t trackIndex, bool selected,
+            const jark::SubtitleTrack::Track& track) {
+            text += std::format("TRACK\t{}\t{}\t{}\t{}\n",
+                trackIndex, selected ? 1 : 0, track.name, track.cues.size());
+            for (const auto& cue : track.cues) {
+                std::string cueText = cue.text;
+                std::replace(cueText.begin(), cueText.end(), '\t', ' ');
+                std::string escaped;
+                escaped.reserve(cueText.size());
+                for (char ch : cueText) {
+                    if (ch == '\n') escaped += "\\n";
+                    else if (ch != '\r') escaped.push_back(ch);
+                }
+                text += std::format("CUE\t{}\t{}\t{}\t{}\n",
+                    trackIndex, cue.startMs, cue.endMs, escaped);
+            }
+        };
+        for (const auto& path : targets) {
+            jark::SubtitleTrack::Track track;
+            const bool parsed = jark::SubtitleTrack::parseFile(std::filesystem::path(path), track);
+            text += std::format("FILE\t{}\n", utf8(path));
+            if (!parsed) {
+                text += "ERROR\tNo displayable cues parsed\nEND\t0\n";
+                continue;
+            }
+            appendTrack(0, true, track);
+            text += std::format("END\t{}\n", track.cues.size());
+        }
+        for (const auto& path : subtitleMediaPaths) {
+            text += std::format("FILE\t{}\n", utf8(path));
+            jark::SubtitleTrack subtitles;
+            subtitles.load(std::filesystem::path(path));
+            while (subtitles.isLoading())
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const auto tracks = subtitles.tracks();
+            if (tracks.empty()) {
+                text += "ERROR\tNo embedded or matching sidecar subtitles\nEND\t0\n";
+                continue;
+            }
+            for (size_t i = 0; i < tracks.size(); ++i)
+                appendTrack(i, static_cast<int>(i) == subtitles.selected(), tracks[i]);
+            text += std::format("END\t{}\n", tracks.size());
+        }
+        emit(text);
+        return text.find("ERROR\t") == std::string::npos ? 0 : 1;
     }
 
     ImageDatabase imageDatabase;
