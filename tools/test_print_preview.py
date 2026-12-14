@@ -260,11 +260,11 @@ def main():
                 if process.wait(timeout=15) != 0:
                     raise RuntimeError("abnormal shutdown")
                 settings = read_settings(folder / SETTINGS_NAME)
-                if (settings.find("printerBrightness").get("value"), settings.find("printerContrast").get("value")) != ("81", "101"):
-                    raise RuntimeError("wheel values were not saved as brightness=81, contrast=101")
+                if any(element.tag.startswith("printer") for element in settings.getroot()):
+                    raise RuntimeError("printer preferences were persisted")
                 if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
                     raise RuntimeError("wheel adjustment modified source file")
-                print("PASS wheel: exact saved values 81/101, source preserved", flush=True)
+                print("PASS wheel: no printer preferences saved, source preserved", flush=True)
                 continue
 
             # 调整原生 HWND 客户区，预览必须按新物理像素尺寸重新抖动。
@@ -280,7 +280,6 @@ def main():
                 raise RuntimeError("resize did not change preview dimensions")
             click(hwnd, left + 504 * scale, top + 54 * scale)  # Invert
             verify("inverted", invert=True)
-            click(hwnd, left + 504 * scale, top + 54 * scale)
             click(hwnd, left + 175 * scale, top + 54 * scale)  # Grayscale
             gray = capture(hwnd, folder / "grayscale.png")
             x1, y1, x2, y2 = after[2]
@@ -288,6 +287,8 @@ def main():
             if not np.all((middle > 0) & (middle < 255)):
                 raise RuntimeError("grayscale mode did not restore continuous tones")
             click(hwnd, left + 434 * scale, top + 54 * scale)
+            verify("mode-switch-keeps-invert", invert=True)
+            click(hwnd, left + 504 * scale, top + 54 * scale)
             verify("dither-again")
             close_modal_window(hwnd, owner)
             user.PostMessageW(owner, 0x10, 0, 0)

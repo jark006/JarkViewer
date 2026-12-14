@@ -92,6 +92,7 @@ def main():
 
     run_app(exe)
     check("fresh defaults stored as XML in JarkViewer.db", switches(values()) == ("true", "true", "true"))
+    check("fresh settings omit printer preferences", not any(name.startswith("printer") for name in values()))
     check("HDR display enabled by default", values()["enableHdrDisplay"] == "true")
     check("player volume defaults to 50 percent", values()["playerVolumePercent"] == "50")
 
@@ -100,6 +101,8 @@ def main():
         config.write_bytes(legacy_bytes)
         run_app(exe, "--lang", "2")
         loaded = values()
+        check("2.0 migration drops printer preferences",
+              not any(name.startswith("printer") for name in loaded))
         check(f"2.0 switch choices {flags}", switches(loaded) == tuple("false" if flag else "true" for flag in flags))
         check("2.0 migration applies the HDR default", loaded["enableHdrDisplay"] == "true")
         check("2.0 migration applies the player-volume default", loaded["playerVolumePercent"] == "50")
@@ -124,8 +127,9 @@ def main():
     loaded = values()
     check("XML uses positive flags and defaults missing fields", switches(loaded) == ("false", "true", "true"))
     check("XML without HDR preference uses the enabled default", loaded["enableHdrDisplay"] == "true")
-    check("invalid values fall back", loaded["printerBrightness"] == "100" and
-          loaded["printerContrast"] == "100" and loaded["reverseWasdPan"] == "0" and
+    check("printer preferences are removed when settings are saved",
+          not any(name.startswith("printer") for name in loaded))
+    check("invalid values fall back", loaded["reverseWasdPan"] == "0" and
           loaded["playerVolumePercent"] == "50")
     check("unknown fields, empty selections and long paths round-trip",
           loaded["futurePreference"] == "kept" and loaded["extCheckedListStr"] == "" and
@@ -175,11 +179,10 @@ def main():
 
 
 EXPECTED_LEGACY = {
-    **dict.fromkeys(("printerInvertColors", "printerBalancedBrightness", "isOneToOnePreferred",
+    **dict.fromkeys(("isOneToOnePreferred",
                     "livePhotoAutoPlaySound", "stopAtListEnd", "blackFullscreenBackground"), "true"),
     **dict.fromkeys(("isAllowRotateAnimation", "isAllowZoomAnimation",
                     "enableColorManagement", "isNoteBeforeDelete"), "false"),
-    "printerBrightness": "81", "printerContrast": "102", "printercolorMode": "3",
     "switchImageAnimationMode": "2", "pptOrder": "2", "pptTimeout": "35",
     "UI_Mode": "2", "UI_LANG": "5", "sortMode": "2", "reverseWasdPan": "1",
     "extCheckedListStr": "png,jxl",

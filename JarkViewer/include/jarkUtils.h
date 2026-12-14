@@ -133,12 +133,6 @@ struct SettingParameter {
     uint32_t showCmd = SW_MAXIMIZE;
     std::wstring monitorDevice;            // 最后使用的显示器设备名，空表示未记录
 
-    uint32_t printerBrightness = 100;      // 0 ~ 200
-    uint32_t printerContrast = 100;        // 0 ~ 200
-    uint32_t printercolorMode = 1;         // 0: 彩色，1: 灰度，2: 黑白文档，3: 黑白抖动
-    bool printerInvertColors = false;
-    bool printerBalancedBrightness = false;
-
     bool isOneToOnePreferred = false;
     bool showNavigator = true;
     bool isAllowRotateAnimation = true;

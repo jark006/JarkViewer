@@ -46,12 +46,9 @@ public:
             return;
         }
 
-        // 载入上次使用的参数
-        auto& parameter = GlobalVar::settingParameter;
-        brightness_ = std::clamp<int>(static_cast<int>(parameter.printerBrightness), 0, 200);
-        contrast_ = std::clamp<int>(static_cast<int>(parameter.printerContrast), 0, 200);
-        colorMode_ = std::min<uint32_t>(parameter.printercolorMode, 3);
-        invert_ = parameter.printerInvertColors;
+        colorMode_ = 1;
+        setModeDefaults();
+        invert_ = false;
 
         brightnessWheelRemainder_ = contrastWheelRemainder_ = 0.0f;
         previewDirty_ = true;
@@ -60,9 +57,6 @@ public:
     }
 
     void close() {
-        // 关掉窗口就记住这次的调整参数（原来只在另存/打印时记，调完直接关闭会丢）
-        rememberParameters();
-
         visible_ = false;
         previewTexture_ = 0;
     }
@@ -259,15 +253,7 @@ private:
             const std::string id = std::string(colorModes[index]) + "##colorMode";
             if (ImGui::RadioButton(id.c_str(), colorMode_ == static_cast<uint32_t>(index))) {
                 colorMode_ = static_cast<uint32_t>(index);
-                // 与旧版一致：切到文档/抖动模式时给出建议的亮度对比度
-                if (index == 2) {
-                    brightness_ = 160;
-                    contrast_ = 180;
-                }
-                else if (index == 3) {
-                    brightness_ = 80;
-                    contrast_ = 100;
-                }
+                setModeDefaults();
                 previewDirty_ = true;
             }
         }
@@ -442,9 +428,7 @@ private:
         if (!cv::imencode(isJpg ? ".jpg" : ".png", output, buffer))
             return;
 
-        if (jarkUtils::writeFileAtomically(filePath, buffer)) {
-            rememberParameters();
-        }
+        jarkUtils::writeFileAtomically(filePath, buffer);
     }
 
     void print() {
@@ -482,7 +466,6 @@ private:
         const int pageWidth = GetDeviceCaps(dialog.hDC, HORZRES);
         const int pageHeight = GetDeviceCaps(dialog.hDC, VERTRES);
 
-        bool drew = false;
         try {
             // 留 5% 边距；短边夹到至少 1 像素（极端长宽比按比例算出 0 会让 resize 抛异常）
             const double factor = 0.9 * (std::min)(
@@ -513,16 +496,12 @@ private:
 
                 DeleteDC(memoryDc);
                 DeleteObject(bitmap);
-                drew = true;
             }
         }
         catch (const cv::Exception& e) {
             // 未捕获的异常会让整个进程退出，兜住后照常结束打印作业
             JARK_LOG("print failed: {}", e.what());
         }
-
-        if (drew)
-            rememberParameters();
 
         EndPage(dialog.hDC);
         EndDoc(dialog.hDC);
@@ -558,12 +537,22 @@ private:
         return bitmap;
     }
 
-    void rememberParameters() {
-        auto& parameter = GlobalVar::settingParameter;
-        parameter.printerBrightness = static_cast<uint32_t>(brightness_);
-        parameter.printerContrast = static_cast<uint32_t>(contrast_);
-        parameter.printercolorMode = colorMode_;
-        parameter.printerInvertColors = invert_;
+    void setModeDefaults() {
+        switch (colorMode_) {
+        case 0:
+        case 1:
+            brightness_ = 100;
+            contrast_ = 100;
+            break;
+        case 2:
+            brightness_ = 160;
+            contrast_ = 180;
+            break;
+        case 3:
+            brightness_ = 80;
+            contrast_ = 100;
+            break;
+        }
     }
 
     // 字符串表 ID

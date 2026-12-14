@@ -78,11 +78,6 @@ SettingsFile readSettingsFile(const std::wstring& path, tinyxml2::XMLDocument& d
 
 // 新增持久字段在这里登记一次，XML 的读写使用同一个字段名。
 void visitPreferences(const auto& visit) {
-    visit("printerBrightness", &SettingParameter::printerBrightness);
-    visit("printerContrast", &SettingParameter::printerContrast);
-    visit("printercolorMode", &SettingParameter::printercolorMode);
-    visit("printerInvertColors", &SettingParameter::printerInvertColors);
-    visit("printerBalancedBrightness", &SettingParameter::printerBalancedBrightness);
     visit("isOneToOnePreferred", &SettingParameter::isOneToOnePreferred);
     visit("showNavigator", &SettingParameter::showNavigator);
     visit("isAllowRotateAnimation", &SettingParameter::isAllowRotateAnimation);
@@ -185,11 +180,6 @@ void importLegacy(std::string_view bytes, SettingParameter& settings) {
     };
     settings.rect = { coordinate(32), coordinate(36), coordinate(40), coordinate(44) };
     settings.showCmd = integer(48);
-    settings.printerBrightness = integer(52);
-    settings.printerContrast = integer(56);
-    settings.printercolorMode = integer(60);
-    flag(64, settings.printerInvertColors);
-    flag(65, settings.printerBalancedBrightness);
     flag(66, settings.isOneToOnePreferred);
     flag(67, settings.showNavigator, true);
     flag(68, settings.isAllowRotateAnimation);
@@ -235,9 +225,6 @@ void validateSettings(SettingParameter& settings) {
 
     if (settings.showCmd != SW_NORMAL && settings.showCmd != SW_MAXIMIZE)
         settings.showCmd = SW_MAXIMIZE;
-    if (settings.printerBrightness > 200) settings.printerBrightness = 100;
-    if (settings.printerContrast > 200) settings.printerContrast = 100;
-    if (settings.printercolorMode > 3) settings.printercolorMode = 1;
     if (settings.switchImageAnimationMode > 2) settings.switchImageAnimationMode = 0;
     if (settings.pptOrder > 2) settings.pptOrder = 0;
     if (settings.pptTimeout < 1) settings.pptTimeout = 2;
@@ -308,6 +295,13 @@ bool saveSettings(const std::wstring& path, const SettingParameter& settings) {
         else
             element.SetAttribute("value", value);
     });
+
+    for (auto* element = root->FirstChildElement(); element;) {
+        auto* next = element->NextSiblingElement();
+        if (std::string_view(element->Name()).starts_with("printer"))
+            root->DeleteChild(element);
+        element = next;
+    }
 
     tinyxml2::XMLPrinter output;
     doc.Print(&output);
