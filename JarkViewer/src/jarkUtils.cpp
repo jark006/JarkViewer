@@ -6,6 +6,7 @@
 #include "MediaPlayer.h"  // VideoSource（实况照片/视频源）定义
 #include "VectorImage.h"  // VectorImage 定义
 #include "HdrImage.h"     // HdrImageData 定义
+#include "PackedImage.h"
 
 #include <shlwapi.h>
 #include <shobjidl.h>
@@ -16,6 +17,20 @@
 #include <fstream>
 #include <mutex>
 #include <unordered_set>
+
+cv::Size ImageAsset::imageSize() const noexcept {
+    if (packedImage)
+        return packedImage->size();
+    if (!primaryFrame.empty())
+        return primaryFrame.size();
+    return frames.empty() ? cv::Size{} : frames.front().size();
+}
+
+cv::Mat ImageAsset::materializePrimaryFrame() const {
+    if (packedImage)
+        return packedImage->decodeAll();
+    return primaryFrame;
+}
 
 size_t ImageAsset::memoryBytes() const noexcept {
     size_t total = sizeof(ImageAsset) + iccProfile.capacity() +
@@ -35,6 +50,8 @@ size_t ImageAsset::memoryBytes() const noexcept {
     total += displayPyramid.capacity() * sizeof(cv::Mat);
     for (const auto& level : displayPyramid)
         addMat(level);
+    if (packedImage)
+        total += packedImage->storageBytes() + jark::PackedImage::maxDecodedTileCacheBytes();
     if (vectorSource) {
         total += vectorSource->metafileData.capacity();
         addMat(vectorSource->detailFrame); // lunasvg 的文档内存没法估，不计

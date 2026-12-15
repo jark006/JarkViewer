@@ -36,7 +36,7 @@ OWN_GROUPS = {
            "EditorWindow", "RenameWindow"},
     "Image": {"ImageDatabase", "FormatSniffer", "VectorImage", "SVGPreprocessor",
               "CanvasRenderer", "GpuCanvasRenderer", "ImageResampler", "TextRenderer", "ImageAnnotator",
-              "ImageAdjust", "ColorManager", "HdrImage", "PsdDecoder", "blpDecoder", "videoDecoder",
+              "ImageAdjust", "ColorManager", "HdrImage", "PackedImage", "PsdDecoder", "blpDecoder", "videoDecoder",
               "AdditionalImageFormats", "ImageBinaryReader", "LayerCompositor", "TextureContainers", "XcfDecoder", "AsepriteDecoder"},
     "Media": {"MediaDecoder", "MediaPlayer", "GpuVideoFrame", "AudioOutput", "VideoPlayback",
               "AudioSpectrumAnalyzer", "SubtitleTrack"},

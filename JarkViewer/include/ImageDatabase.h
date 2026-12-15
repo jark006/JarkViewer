@@ -321,7 +321,7 @@ public:
 
     // 缓存预算：物理内存的 50%（下限 512MB）。与"最多 10 张"（ImageAssetCache::CAPACITY）
     // 两个上限先到先算，并保证至少留住 2 张（minEntries）。
-    // 为什么非要有字节这条：按条数留 4 张 43890x38875 的扫描件就是 25GB，32GB 机器直接爆。
+    // 超大图会优先采用无损内存压缩，复杂/带 alpha/HDR 图仍可能保留原始像素，需按字节淘汰。
     static size_t defaultCacheBudgetBytes() noexcept;
 
     ~ImageDatabase() override {

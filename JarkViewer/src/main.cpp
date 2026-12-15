@@ -17,6 +17,7 @@
 #include "TextRenderer.h"
 #include "FormatSniffer.h"
 #include "ImageDatabase.h"
+#include "PackedImage.h"
 #include "MappedFileReader.h"
 #include "PrintWindow.h"
 #include "RenameWindow.h"
@@ -24,6 +25,7 @@
 #include "VideoPlayerApp.h"
 
 #include "D3D11App.h"
+#include <future>
 #include <optional>
 #include <random>
 #include <ppl.h>
@@ -123,8 +125,9 @@ struct CurImageParameter {
                 imageHeight = imageAssetPtr->frames[0].rows;
             }
             else {
-                imageWidth = imageAssetPtr->primaryFrame.cols;
-                imageHeight = imageAssetPtr->primaryFrame.rows;
+                const cv::Size size = imageAssetPtr->imageSize();
+                imageWidth = size.width;
+                imageHeight = size.height;
             }
 
             applyViewForSize(imageWidth, imageHeight, winWidth, winHeight);
@@ -309,6 +312,10 @@ public:
     cv::Size gpuFallbackCanvas_;
     uint64_t gpuFallbackToken_ = 0;
     bool gpuFallbackNative_ = false;
+    bool gpuFallbackPacked_ = false;
+    std::future<cv::Mat> fullImageTask_;
+    std::function<void(const cv::Mat&)> fullImageAction_;
+    std::chrono::steady_clock::time_point fullImageStart_{};
     const ImageAsset* playedAsset = nullptr;        // 已播放过的资源（每张图只自动播一次）
     const ImageAsset* lastSeenAsset = nullptr;      // 用于检测切图
     int lastSeenFileIndex = -1;
@@ -353,6 +360,8 @@ public:
     }
 
     DWORD frameWaitMilliseconds() const override {
+        if (fullImageTask_.valid())
+            return 0;
         if (compareMode_)
             return anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() ? 0 : 50;
         if ((m_gpuCanvas && m_gpuCanvas->transitioning()) || pendingLoad_ || mediaPlayer || curPar.zoomCur != curPar.zoomTarget || curPar.slideCur != curPar.slideTarget ||
@@ -362,6 +371,8 @@ public:
     }
 
     ~JarkViewerApp() {
+        if (fullImageTask_.valid())
+            fullImageTask_.wait();
         backgroundService_.shutdown();
         BatchWindow::instance().shutdown();
         jark::ThumbnailService::instance().shutdown();
@@ -391,7 +402,7 @@ public:
             return false;
 
         const ImageAsset& asset = *curPar.imageAssetPtr;
-        if (asset.format != ImageFormat::Still || asset.primaryFrame.empty() ||
+        if (asset.format != ImageFormat::Still || (asset.primaryFrame.empty() && !asset.packedImage) ||
             !asset.frames.empty() || asset.videoSource || asset.hdrImage || asset.vectorSource ||
             asset.placeholder != PlaceholderKind::None || !asset.canSaveExifRotation)
             return false;
@@ -1304,9 +1315,7 @@ public:
             }break;
 
             case 'C': { // Ctrl + C  复制到剪贴板
-                cv::Mat srcImg = currentSourceImage();
-
-                jarkUtils::copyImageToClipboard(srcImg, imgFileList[curFileIdx]);
+                copyCurrentImage();
                 ctrlIsPressing = false;
             }break;
 
@@ -1673,6 +1682,32 @@ public:
                 : available && slot.asset->format == ImageFormat::Animated && !slot.asset->frames.empty()
                     ? &slot.asset->frames.front()
                     : available ? &slot.asset->primaryFrame : nullptr;
+            cv::Size imageSize = source ? source->size() : cv::Size(1, 1);
+            if (available && slot.asset->vectorSource)
+                imageSize = { slot.asset->vectorSource->intrinsicWidth, slot.asset->vectorSource->intrinsicHeight };
+            if (available && slot.asset->packedImage)
+                imageSize = slot.asset->packedImage->size();
+            auto view = jark::comparisonViewState(imageSize, slot.rotation, rect.size(), compareZoom_, compareCenter_);
+            if (available && slot.asset->packedImage) {
+                const auto& packed = *slot.asset->packedImage;
+                source = jark::selectDisplayLevel(imageSize, slot.asset->displayPyramid,
+                    static_cast<double>(view.zoom) / view.zoomBase);
+                const auto geometry = jark::imageGeometry(view, rect.size(), imageSize);
+                if (geometry.visible.empty()) {
+                    slot.croppedImage.release();
+                    source = &slot.asset->displayPyramid.back();
+                }
+                else {
+                    // 第一层仍可能宽于纹理限制，只提交当前格子实际需要的部分。
+                    const auto crop = visibleImageCrop(source ? source->size() : imageSize, geometry, view);
+                    if (slot.crop != crop || slot.croppedImage.empty() || source != slot.croppedLevel) {
+                        slot.croppedImage = source ? (*source)(crop) : readPackedRegion(packed, crop);
+                        slot.crop = crop;
+                        slot.croppedLevel = source;
+                    }
+                    source = &slot.croppedImage;
+                }
+            }
             if (!source || source->empty()) {
                 const uint32_t color = GlobalVar::currentTheme.BG;
                 compareFallback_[i] = cv::Mat(1, 1, CV_8UC4, cv::Scalar((color >> 16) & 255,
@@ -1683,12 +1718,7 @@ public:
             else {
                 compareSlotUnavailable_[i] = false;
             }
-            cv::Size imageSize(source->cols, source->rows);
-            if (slot.asset && slot.asset->vectorSource && !compareSlotUnavailable_[i])
-                imageSize = { slot.asset->vectorSource->intrinsicWidth, slot.asset->vectorSource->intrinsicHeight };
             compareImageSizes_[i] = imageSize;
-            const jark::ViewState view = jark::comparisonViewState(imageSize, slot.rotation,
-                rect.size(), compareZoom_, compareCenter_);
             const bool hdr = slot.asset && slot.asset->hdrImage && slot.asset->hdrImage->isValid() && !compareSlotUnavailable_[i];
             anyHdr = anyHdr || hdr;
             items.push_back({ source, hdr ? slot.asset->hdrImage.get() : nullptr, view, rect,
@@ -1776,8 +1806,7 @@ public:
         }break;
 
         case ContextMenu::copyImageData: {
-            cv::Mat srcImg = currentSourceImage();
-            jarkUtils::copyImageToClipboard(srcImg, imgFileList[curFileIdx]);
+            copyCurrentImage();
         }break;
 
         case ContextMenu::exportVideo: {
@@ -1925,6 +1954,10 @@ public:
 
     void drawCanvas(const cv::Mat& srcImg, cv::Mat& canvas) const {
         jark::ViewState view = viewState();
+        if (curPar.imageAssetPtr && curPar.imageAssetPtr->packedImage) {
+            drawPackedImage(*curPar.imageAssetPtr, view, canvas);
+            return;
+        }
         // 矢量图放大超过全幅光栅化上限时改用可视区域的高清块（覆盖当前可视区域才用）
         if (const jark::VectorImage* detail = activeVectorDetail(canvas.size())) {
             view.sourcePreRotated = true;
@@ -1954,12 +1987,81 @@ public:
         jark::drawImageToCanvas(samplingSource, canvas, view);
     }
 
+    static cv::Rect visibleImageCrop(cv::Size size, const jark::CanvasGeometry& geometry,
+        jark::ViewState& view) {
+        const int width = view.rotation & 1 ? size.height : size.width;
+        const int height = view.rotation & 1 ? size.width : size.height;
+        const double marginX = (std::max)(8.0, geometry.visible.width * width * 0.25);
+        const double marginY = (std::max)(8.0, geometry.visible.height * height * 0.25);
+        const int left = std::clamp(static_cast<int>(std::floor(geometry.visible.x * width - marginX)), 0, width - 1);
+        const int top = std::clamp(static_cast<int>(std::floor(geometry.visible.y * height - marginY)), 0, height - 1);
+        const int right = std::clamp(static_cast<int>(std::ceil((geometry.visible.x + geometry.visible.width) * width + marginX)), left + 1, width);
+        const int bottom = std::clamp(static_cast<int>(std::ceil((geometry.visible.y + geometry.visible.height) * height + marginY)), top + 1, height);
+        view.sourceLeft = static_cast<double>(left) / width;
+        view.sourceTop = static_cast<double>(top) / height;
+        view.sourceWidth = static_cast<double>(right - left) / width;
+        view.sourceHeight = static_cast<double>(bottom - top) / height;
+
+        switch (view.rotation & 3) {
+        case 1: return { size.width - bottom, left, bottom - top, right - left };
+        case 2: return { size.width - right, size.height - bottom, right - left, bottom - top };
+        case 3: return { top, size.height - right, bottom - top, right - left };
+        default: return { left, top, right - left, bottom - top };
+        }
+    }
+
+    static cv::Mat readPackedRegion(const jark::PackedImage& packed, const cv::Rect& crop) {
+        try {
+            return packed.decodeRegion(crop);
+        }
+        catch (const cv::Exception& error) {
+            JARK_LOG("巨幅位图可视区解压失败：{}", error.what());
+        }
+        catch (const std::bad_alloc&) {
+            JARK_LOG("巨幅位图可视区解压内存不足");
+        }
+        return {};
+    }
+
+    void drawPackedImage(const ImageAsset& asset, const jark::ViewState& view, cv::Mat& canvas) const {
+        const auto& packed = *asset.packedImage;
+        const auto geometry = jark::imageGeometry(view, canvas.size(), packed.size());
+        if (const auto* level = jark::selectDisplayLevel(packed.size(), asset.displayPyramid, geometry.scale)) {
+            jark::drawImageToCanvas(*level, canvas, view);
+            return;
+        }
+        if (jark::useSmoothSampling(view, GlobalVar::settingParameter.enableZoomSmoothing)) {
+            const auto sampled = jark::resampleVisibleRegion(packed, view, canvas.size());
+            if (sampled.valid) {
+                auto sampledView = view;
+                sampledView.sourcePreRotated = true;
+                sampledView.sourceLeft = sampled.left;
+                sampledView.sourceTop = sampled.top;
+                sampledView.sourceWidth = sampled.width;
+                sampledView.sourceHeight = sampled.height;
+                jark::drawImageToCanvas(sampled.image, canvas, sampledView);
+                return;
+            }
+        }
+        if (!geometry.visible.empty()) {
+            auto regionView = view;
+            const cv::Mat region = readPackedRegion(packed, visibleImageCrop(packed.size(), geometry, regionView));
+            if (!region.empty()) {
+                jark::drawImageToCanvas(region, canvas, regionView);
+                return;
+            }
+        }
+        jark::drawImageToCanvas(asset.displayPyramid.back(), canvas, view);
+    }
+
     bool presentLargeImage(const cv::Mat& source, const jark::ViewState& view, cv::Size canvasSize,
-        const jark::HdrImageData* hdr = nullptr) {
-        const auto geometry = jark::imageGeometry(view, canvasSize, source.size());
+        const jark::HdrImageData* hdr = nullptr, const jark::PackedImage* packed = nullptr) {
+        const cv::Size size = packed ? packed->size() : source.size();
+        const auto geometry = jark::imageGeometry(view, canvasSize, size);
         if (geometry.scale <= 0.0 || geometry.visible.empty())
             return false;
-        const bool sameSource = gpuFallbackNative_ && curPar.sourceToken == gpuFallbackToken_ &&
+        const bool sameSource = gpuFallbackNative_ && gpuFallbackPacked_ == (packed != nullptr) &&
+            curPar.sourceToken == gpuFallbackToken_ &&
             source.data == gpuFallbackSource_.data && source.size() == gpuFallbackSource_.size() &&
             source.type() == gpuFallbackSource_.type() && view.rotation == gpuFallbackView_.rotation;
         const auto& region = gpuFallbackView_;
@@ -1978,27 +2080,9 @@ public:
             blockView.sourceHeight = region.sourceHeight;
         }
         else {
-            // 裁原像素，不在 UI 线程做 resize/旋转；余量让连续平移及小幅缩放复用同一纹理。
-            const int rotatedWidth = view.rotation & 1 ? source.rows : source.cols;
-            const int rotatedHeight = view.rotation & 1 ? source.cols : source.rows;
-            const double marginX = (std::max)(8.0, geometry.visible.width * rotatedWidth * 0.25);
-            const double marginY = (std::max)(8.0, geometry.visible.height * rotatedHeight * 0.25);
-            const int left = std::clamp(static_cast<int>(std::floor(geometry.visible.x * rotatedWidth - marginX)), 0, rotatedWidth - 1);
-            const int top = std::clamp(static_cast<int>(std::floor(geometry.visible.y * rotatedHeight - marginY)), 0, rotatedHeight - 1);
-            const int right = std::clamp(static_cast<int>(std::ceil((geometry.visible.x + geometry.visible.width) * rotatedWidth + marginX)), left + 1, rotatedWidth);
-            const int bottom = std::clamp(static_cast<int>(std::ceil((geometry.visible.y + geometry.visible.height) * rotatedHeight + marginY)), top + 1, rotatedHeight);
-            cv::Rect crop(left, top, right - left, bottom - top);
-            switch (view.rotation & 3) {
-            case 1: crop = { source.cols - bottom, left, bottom - top, right - left }; break;
-            case 2: crop = { source.cols - right, source.rows - bottom, right - left, bottom - top }; break;
-            case 3: crop = { top, source.rows - right, bottom - top, right - left }; break;
-            default: break;
-            }
-            blockImage = source(crop);
-            blockView.sourceLeft = static_cast<double>(left) / rotatedWidth;
-            blockView.sourceTop = static_cast<double>(top) / rotatedHeight;
-            blockView.sourceWidth = static_cast<double>(right - left) / rotatedWidth;
-            blockView.sourceHeight = static_cast<double>(bottom - top) / rotatedHeight;
+            // 裁定原像素范围，余量让连续平移及小幅缩放复用同一纹理。
+            const auto crop = visibleImageCrop(size, geometry, blockView);
+            blockImage = packed ? readPackedRegion(*packed, crop) : source(crop);
         }
         const bool presented = hdr ? PresentHdrImage(*hdr, blockImage, blockView, curPar.sourceToken)
             : PresentImage(blockImage, blockView, curPar.sourceToken);
@@ -2009,6 +2093,7 @@ public:
         gpuFallbackImage_ = blockImage;
         gpuFallbackView_ = blockView;
         gpuFallbackToken_ = curPar.sourceToken;
+        gpuFallbackPacked_ = packed != nullptr;
         return true;
     }
 
@@ -2016,6 +2101,22 @@ public:
         if (compareMode_)
             return renderCompareMode();
         jark::ViewState view = viewState();
+        const cv::Size canvasSize(winWidth, winHeight);
+        if (curPar.imageAssetPtr && curPar.imageAssetPtr->packedImage && playbackFrame.empty()) {
+            const auto& asset = *curPar.imageAssetPtr;
+            const auto& packed = *asset.packedImage;
+            ensureSwapChainHdrMode(false);
+            if (m_gpuCanvas) {
+                const auto* level = jark::selectDisplayLevel(packed.size(), asset.displayPyramid,
+                    static_cast<double>(view.zoom) / view.zoomBase);
+                if (level ? presentLargeImage(*level, view, canvasSize)
+                          : presentLargeImage({}, view, canvasSize, nullptr, &packed))
+                    return true;
+            }
+            drawPackedImage(asset, view, mainCanvas);
+            PresentCanvas(mainCanvas.ptr(), mainCanvas.cols, mainCanvas.rows, static_cast<int>(mainCanvas.step));
+            return false;
+        }
         if (gpuPlaybackFrame.texture) {
             if (PresentGpuVideoFrame(gpuPlaybackFrame, view))
                 return true;
@@ -2048,7 +2149,6 @@ public:
             view.sourceWidth = detail->detailWidth;
             view.sourceHeight = detail->detailHeight;
         }
-        const cv::Size canvasSize(winWidth, winHeight);
         const auto* hdr = curPar.imageAssetPtr && source.data == curPar.imageAssetPtr->primaryFrame.data
             ? curPar.imageAssetPtr->hdrImage.get() : nullptr;
         const bool wantHdr = GlobalVar::settingParameter.enableHdrDisplay && hdr &&
@@ -2605,7 +2705,63 @@ public:
         if (curPar.imageAssetPtr->format == ImageFormat::Animated && !curPar.imageAssetPtr->frames.empty())
             return curPar.imageAssetPtr->frames[curPar.curFrameIdx];
 
+        if (curPar.imageAssetPtr->packedImage)
+            return curPar.imageAssetPtr->displayPyramid.back();
+
         return curPar.imageAssetPtr->primaryFrame;
+    }
+
+    void withCurrentImage(std::function<void(const cv::Mat&)> action) {
+        if (fullImageTask_.valid())
+            return;
+        const auto asset = curPar.imageAssetPtr;
+        if (!asset || !asset->packedImage) {
+            action(currentSourceImage());
+            return;
+        }
+
+        // 编辑、打印和剪贴板需要连续像素。后台只还原调用时选中的图，窗口和剪贴板仍由 UI 线程操作。
+        try {
+            fullImageTask_ = std::async(std::launch::async, [asset] { return asset->materializePrimaryFrame(); });
+            fullImageAction_ = std::move(action);
+            fullImageStart_ = std::chrono::steady_clock::now();
+            markPresentRequested();
+        }
+        catch (const std::exception& error) {
+            JARK_LOG("无法启动原尺寸位图还原：{}", error.what());
+            jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
+                getUIString(UIStringId::ImageDecodingFailed));
+        }
+    }
+
+    void finishFullImageAction() {
+        if (!fullImageTask_.valid() ||
+            fullImageTask_.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
+            return;
+
+        auto action = std::exchange(fullImageAction_, {});
+        try {
+            cv::Mat image = fullImageTask_.get();
+            if (!image.empty()) {
+                action(image);
+                markPresentRequested();
+                return;
+            }
+        }
+        catch (const std::exception& error) {
+            JARK_LOG("原尺寸位图还原或使用失败：{}", error.what());
+        }
+        jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
+            getUIString(UIStringId::ImageDecodingFailed));
+        markPresentRequested();
+    }
+
+    void copyCurrentImage() {
+        if (curFileIdx < 0 || curFileIdx >= static_cast<int>(imgFileList.size()))
+            return;
+        withCurrentImage([path = imgFileList[curFileIdx]](const cv::Mat& image) {
+            jarkUtils::copyImageToClipboard(image, path);
+        });
     }
 
     // 实况照片/视频：需要时启动实时播放（含声音），一次播完后回到静态图
@@ -2860,7 +3016,8 @@ public:
             curFileIdx >= 0 && curFileIdx < static_cast<int>(imgFileList.size()) &&
             imgFileList[curFileIdx] != m_wndCaption && curPar.imageAssetPtr &&
             curPar.imageAssetPtr->placeholder == PlaceholderKind::None &&
-            (!curPar.imageAssetPtr->primaryFrame.empty() || !curPar.imageAssetPtr->frames.empty());
+            (!curPar.imageAssetPtr->primaryFrame.empty() || !curPar.imageAssetPtr->frames.empty() ||
+                curPar.imageAssetPtr->packedImage);
     }
 
     jark::BackgroundService backgroundService_;
@@ -3173,6 +3330,9 @@ public:
         std::wstring path;
         std::shared_ptr<ImageAsset> asset;
         int rotation = 0;
+        cv::Rect crop;
+        cv::Mat croppedImage;
+        const cv::Mat* croppedLevel = nullptr;
     };
     bool compareMode_ = false;
     std::vector<CompareSlot> compareSlots_;
@@ -3286,12 +3446,13 @@ public:
     void drawLoadingBadge() {
         // 幻灯片播放中不闪这个浮标：换图时若目标图还没落缓存就会亮一下（通常只亮 0.0s，
         // 但每张都闪，全屏播放里很扎眼）。加载本身照旧进行，只是不画。
-        if (!pendingLoad_ || hidesOverlayUi())
+        if ((!pendingLoad_ && !fullImageTask_.valid()) || hidesOverlayUi())
             return;
 
         const float scale = uiScale();
+        const auto start = pendingLoad_ ? pendingLoadStart_ : fullImageStart_;
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - pendingLoadStart_).count();
+            std::chrono::steady_clock::now() - start).count();
         const std::string label = std::format("{} {:.1f}s", getUIString(UIStringId::Loading2), elapsedMs / 1000.0);
 
         const float padX = 9.0f * scale;
@@ -3593,7 +3754,9 @@ public:
         if (compareMode_) {
             drawComparisonOverlay();
             drawContextMenu();
-            jark::ui::UiHost::instance().setUiVisible(contextMenuVisible());
+            jark::ui::DialogService::instance().draw();
+            jark::ui::UiHost::instance().setUiVisible(contextMenuVisible() ||
+                jark::ui::DialogService::instance().visible());
             return;
         }
         const bool windowVisibleBefore = anyWindowVisible();
@@ -3622,7 +3785,7 @@ public:
 
         auto& uiHost = jark::ui::UiHost::instance();
         uiHost.setUiVisible(hasOverlayUi() || (showExif && !hidesOverlayUi()) || windowVisible ||
-            !backgroundStatus_.empty() || jark::ui::DialogService::instance().visible());
+            !backgroundStatus_.empty() || fullImageTask_.valid() || jark::ui::DialogService::instance().visible());
 
         // 本帧刚被关掉的窗口还画在这一帧的画面里，要再补一帧把它擦掉；
         // 否则主循环直接进空闲分支，屏幕停在旧画面上，看起来就是“点了关闭按钮卡住”。
@@ -3632,6 +3795,7 @@ public:
 
     void DrawScene() {
         updateBackgroundStatus();
+        finishFullImageAction();
         if (!firstSceneDrawn_) {
             firstSceneDrawn_ = true;
             jarkUtils::startupTraceMark("first scene drawn");
@@ -3732,7 +3896,7 @@ public:
                 presentCurrentImage();
                 PresentUiOnly();
             }
-            else if (anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() || presentRequested || pendingLoad_ ||
+            else if (anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() || presentRequested || pendingLoad_ || fullImageTask_.valid() ||
                 (m_gpuCanvasActive && m_gpuCanvas->transitioning()))
                 PresentUiOnly();
 
@@ -3755,20 +3919,22 @@ public:
         }
 
         if (operateAction.action == ActionENUM::editImage) {
-            cv::Mat srcImg = currentSourceImage();
-            if (!srcImg.empty()) {
-                const std::wstring path = (curFileIdx >= 0 && curFileIdx < (int)imgFileList.size())
-                    ? imgFileList[curFileIdx] : std::wstring();
-                EditorWindow::instance().open(path, srcImg);
-                operateQueue.push({ ActionENUM::refresh });
-            }
+            const std::wstring path = (curFileIdx >= 0 && curFileIdx < (int)imgFileList.size())
+                ? imgFileList[curFileIdx] : std::wstring();
+            withCurrentImage([this, path](const cv::Mat& image) {
+                if (!image.empty()) {
+                    EditorWindow::instance().open(path, image);
+                    operateQueue.push({ ActionENUM::refresh });
+                }
+            });
             return;
         }
 
         if (operateAction.action == ActionENUM::printImage) {
-            cv::Mat srcImg = currentSourceImage();
-            if (!srcImg.empty())
-                PrintWindow::instance().open(srcImg, curPar.rotation);
+            withCurrentImage([rotation = curPar.rotation](const cv::Mat& image) {
+                if (!image.empty())
+                    PrintWindow::instance().open(image, rotation);
+            });
             return;
         }
 

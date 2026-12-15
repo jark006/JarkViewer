@@ -14,6 +14,7 @@
 #include "BackgroundService.h"
 #include "CanvasRenderer.h"
 #include "ImageResampler.h"
+#include "PackedImage.h"
 #include "InfoScreen.h"
 #include "NavigationOverlay.h"
 #include "PrintWindow.h"
@@ -280,18 +281,18 @@ namespace {
         result.elapsedMs = std::chrono::duration<double, std::milli>(end - begin).count();
 
         result.decodeOk = imageAsset.format != ImageFormat::None &&
-            (!imageAsset.primaryFrame.empty() || !imageAsset.frames.empty());
+            (!imageAsset.primaryFrame.empty() || !imageAsset.frames.empty() || imageAsset.packedImage);
 
         const bool isAnimated = imageAsset.format == ImageFormat::Animated;
         result.kind = isAnimated ? "Animated" : "Still";
 
-        const cv::Mat& ref = imageAsset.primaryFrame.empty()
-            ? (imageAsset.frames.empty() ? cv::Mat() : imageAsset.frames.front())
-            : imageAsset.primaryFrame;
-        result.width = ref.empty() ? 0 : ref.cols;
-        result.height = ref.empty() ? 0 : ref.rows;
+        const cv::Size size = imageAsset.imageSize();
+        result.width = size.width;
+        result.height = size.height;
 
-        result.frameCount = imageAsset.frames.empty() ? (imageAsset.primaryFrame.empty() ? 0 : 1) : imageAsset.frames.size();
+        result.frameCount = imageAsset.frames.empty()
+            ? (imageAsset.primaryFrame.empty() && !imageAsset.packedImage ? 0 : 1)
+            : imageAsset.frames.size();
         for (const auto duration : imageAsset.frameDurations)
             result.frameDurationMs += duration;
 
@@ -2803,6 +2804,78 @@ namespace {
         return report;
     }
 
+    std::string runPackedImageTest() {
+        std::string report;
+        int passed = 0, failed = 0;
+        const auto check = [&](bool ok, std::string_view name) {
+            ok ? ++passed : ++failed;
+            report += std::format("[{}] {}\n", ok ? "ok" : "FAIL", name);
+        };
+
+        cv::Mat source(517, 529, CV_8UC3);
+        for (int y = 0; y < source.rows; ++y) {
+            auto* row = source.ptr<cv::Vec3b>(y);
+            for (int x = 0; x < source.cols; ++x) {
+                row[x] = cv::Vec3b(static_cast<uint8_t>((x / 11 + y / 7) & 0xFF),
+                    static_cast<uint8_t>((x / 5 + y / 19) & 0xFF),
+                    static_cast<uint8_t>((x / 23 + y / 3) & 0xFF));
+            }
+        }
+
+        const cv::Mat original = source.clone();
+        const auto packed = jark::PackedImage::compress(source);
+        check(packed && packed->size() == source.size(), "边缘瓦片：压缩后保留原图尺寸");
+        if (packed) {
+            const size_t packedBytes = packed->storageBytes();
+            check(packedBytes < source.total() * source.elemSize(),
+                "缓存估算：可压缩图像低于解码像素尺寸");
+            const cv::Mat restored = packed->decodeAll();
+            check(!restored.empty() && restored.type() == CV_8UC3 &&
+                cv::norm(original, restored, cv::NORM_INF) == 0,
+                "全图：压缩与还原逐像素无损");
+
+            const cv::Rect area(199, 173, 319, 331);
+            const cv::Mat region = packed->decodeRegion(area);
+            check(!region.empty() && cv::norm(original(area), region, cv::NORM_INF) == 0,
+                "跨瓦片区域：裁剪坐标和边缘像素逐字节一致");
+            ImageAsset asset{ ImageFormat::Still };
+            asset.packedImage = packed;
+            check(asset.memoryBytes() == sizeof(ImageAsset) + asset.iccProfile.capacity() +
+                asset.exifInfo.capacity() + asset.placeholderDetail.capacity() * sizeof(wchar_t) +
+                packedBytes + jark::PackedImage::maxDecodedTileCacheBytes(),
+                "整图缓存预算包含热点瓦片上限");
+            for (int rotation = 0; rotation < 4; ++rotation) {
+                for (const int64_t zoom : { ZOOM_BASE / 2, ZOOM_BASE * 3 / 2, ZOOM_BASE * 4 }) {
+                    jark::ViewState view;
+                    view.imageWidth = source.cols;
+                    view.imageHeight = source.rows;
+                    view.zoom = zoom;
+                    view.rotation = rotation;
+                    view.slideX = 27;
+                    view.slideY = -19;
+                    const cv::Size canvas(259, 193);
+                    const auto raw = jark::resampleVisibleRegion(original, view, canvas);
+                    const auto restoredView = jark::resampleVisibleRegion(*packed, view, canvas);
+                    check(raw.valid && restoredView.valid && raw.left == restoredView.left &&
+                        raw.top == restoredView.top && raw.width == restoredView.width &&
+                        raw.height == restoredView.height && raw.image.size() == restoredView.image.size() &&
+                        cv::norm(raw.image, restoredView.image, cv::NORM_INF) == 0,
+                        std::format("软件重采样：旋转 {}，缩放 {}% 逐像素相同",
+                            rotation * 90, 100 * zoom / ZOOM_BASE));
+                }
+            }
+        }
+
+        cv::Mat noise(256, 256, CV_8UC3);
+        cv::RNG random(0x4A41524B);
+        random.fill(noise, cv::RNG::UNIFORM, 0, 256);
+        check(!jark::PackedImage::compress(noise), "高熵图像：收益不足时保留原解码缓存");
+        check(cv::norm(source, original, cv::NORM_INF) == 0, "压缩过程不修改输入像素");
+
+        return std::format("---- 巨幅位图内存压缩自检：{} 通过, {} 失败 ----\n{}",
+            passed, failed, report);
+    }
+
     // 图像缓存自检：容量是"条数 + 总字节"双重约束，字节那条是给大图兜底的——一张
     // 43890x38875 的扫描件解码后 6.36GB，按条数留 4 张就是 25GB（32GB 机器直接爆）。
     // 这里直接继承生产用的 ImageAssetCache，loader 造 1KB 的小真图（量的是同一套
@@ -4484,6 +4557,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     bool colorTest = false;
     bool hdrTest = false;
     bool resampleTest = false;
+    bool packedImageTest = false;
     bool cacheTest = false;
     bool spectrumTest = false;
     bool thumbnailTest = false;
@@ -4577,6 +4651,10 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         }
         if (argv[i] == L"--resample-test") {
             resampleTest = true;
+            continue;
+        }
+        if (argv[i] == L"--packed-image-test") {
+            packedImageTest = true;
             continue;
         }
         if (argv[i] == L"--cache-test") {
@@ -4730,7 +4808,8 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
 
     // 合成类自检不需要输入文件（用合成底图/纯逻辑断言），用真实图片只是额外输出可视化结果
     if (targets.empty() && !updateTest && !updateCheck && !backgroundTest && !batchRegressionTest && !annotateTest &&
-        !languageTest && !navigationTest && !comparisonTest && !colorTest && !hdrTest && !resampleTest && !spectrumTest &&
+        !languageTest && !navigationTest && !comparisonTest && !colorTest && !hdrTest && !resampleTest &&
+        !packedImageTest && !spectrumTest &&
         !thumbnailTest && !vectorTest && !sortTest && !exifTest && !rotationSaveTest && !printTest && !cacheTest &&
         !subtitleDump && thumbnailWriter < 0) {
         std::println("usage: JarkViewer.exe --probe <file> [<file>...] [--out <report>]");
@@ -4786,6 +4865,11 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
     if (resampleTest) {
         const auto text = runResampleTest();
+        emit(text);
+        return text.find("FAIL") == std::string::npos ? 0 : 1;
+    }
+    if (packedImageTest) {
+        const auto text = runPackedImageTest();
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }

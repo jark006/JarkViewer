@@ -273,7 +273,7 @@ Press the middle mouse button, `TAB` or `I` to open the EXIF panel and view prom
 
 ### 🧠 Why do large images take time to open and use more memory?
 
-Large images need more loading time and memory. The application automatically clears image cache entries that are no longer needed. Press `TAB` or the middle mouse button to see cache usage at the top of the EXIF panel.
+Very large static images still need full-resolution decoding. Some images larger than 16384 pixels on their longest edge are stored losslessly in compressed memory. Zooming and panning restore the original pixels near the viewport from memory. Images with little compression benefit use the regular cache. The application automatically clears image cache entries that are no longer needed. Press `TAB` or the middle mouse button to see cache usage at the top of the EXIF panel.
 
 ## 🛠️ Project resources
 

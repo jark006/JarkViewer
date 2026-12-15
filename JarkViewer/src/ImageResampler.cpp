@@ -1,5 +1,6 @@
 #include "ImageResampler.h"
 
+#include "PackedImage.h"
 #include "jarkUtils.h"
 
 #include <algorithm>
@@ -113,31 +114,38 @@ std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source, int maxEdge) {
 
 const cv::Mat& selectDisplaySource(const cv::Mat& source, const std::vector<cv::Mat>& pyramid,
     double scale) {
-    const cv::Mat* selected = &source;
-    if (source.empty() || scale <= 0.0 || scale >= 1.0)
-        return *selected;
+    const cv::Mat* level = selectDisplayLevel(source.size(), pyramid, scale);
+    return source.empty() || !level ? source : *level;
+}
+
+const cv::Mat* selectDisplayLevel(cv::Size sourceSize, const std::vector<cv::Mat>& pyramid,
+    double scale) {
+    if (sourceSize.empty() || scale <= 0.0 || scale >= 1.0)
+        return nullptr;
+    const cv::Mat* selected = nullptr;
     for (const auto& level : pyramid) {
         if (level.empty())
             continue;
         // 使用实际尺寸比，奇数尺寸/超长薄图的最后几行也不能在选层时过早丢失细节。
-        const double density = (std::max)(static_cast<double>(source.cols) / level.cols,
-            static_cast<double>(source.rows) / level.rows) * scale;
+        const double density = (std::max)(static_cast<double>(sourceSize.width) / level.cols,
+            static_cast<double>(sourceSize.height) / level.rows) * scale;
         if (density > 1.0)
             break;
         selected = &level;
     }
-    return *selected;
+    return selected;
 }
 
-ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view,
-    cv::Size canvasSize, double margin) {
+template<typename ReadRegion>
+static ResampledView resampleRegion(cv::Size sourceSize, const ReadRegion& readRegion,
+    const ViewState& view, cv::Size canvasSize, double margin) {
     ResampledView result;
-    if (source.empty() || source.depth() != CV_8U || canvasSize.empty())
+    if (sourceSize.empty() || canvasSize.empty())
         return result;
     if (!shouldResample(view))
         return result;
 
-    const CanvasGeometry geometry = imageGeometry(view, canvasSize, source.size());
+    const CanvasGeometry geometry = imageGeometry(view, canvasSize, sourceSize);
     if (geometry.scale <= 0.0 || geometry.nominalSize.empty())
         return result;
 
@@ -171,8 +179,8 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
     if (blockW < 1 || blockH < 1)
         return result;
 
-    const int srcCols = source.cols;
-    const int srcRows = source.rows;
+    const int srcCols = sourceSize.width;
+    const int srcRows = sourceSize.height;
     const int rotation = view.rotation & 3;
     const PointMapper toSource{ rotation, static_cast<double>(srcCols), static_cast<double>(srcRows) };
     const double invScale = 1.0 / scale;
@@ -218,7 +226,9 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
             const int cropY = std::clamp(static_cast<int>(std::floor(top)) - PAD, 0, srcRows - 1);
             const int cropRight = std::clamp(static_cast<int>(std::ceil(right)) + PAD + 1, cropX + 1, srcCols);
             const int cropBottom = std::clamp(static_cast<int>(std::ceil(bottom)) + PAD + 1, cropY + 1, srcRows);
-            const cv::Mat crop = premultiplyForSampling(source(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
+            const cv::Mat crop = premultiplyForSampling(readRegion(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
+            if (crop.empty())
+                return result;
 
             // 不用 cv::Mat_ 的逗号初始化：Mat/Mat_ 从 MatCommaInitializer_ 构造已被标记弃用（C4996），
             // Matx 一样能直接喂给 warpAffine（_InputArray 有 Matx 重载）。
@@ -252,7 +262,9 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
             const int cropY = std::clamp(static_cast<int>(std::floor(top)), 0, srcRows - 1);
             const int cropRight = std::clamp(static_cast<int>(std::ceil(right)), cropX + 1, srcCols);
             const int cropBottom = std::clamp(static_cast<int>(std::ceil(bottom)), cropY + 1, srcRows);
-            const cv::Mat crop = premultiplyForSampling(source(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
+            const cv::Mat crop = premultiplyForSampling(readRegion(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
+            if (crop.empty())
+                return result;
 
             // 旋转会交换宽高，先缩到"旋转前"的目标尺寸再转
             const bool swapAxes = (rotation == 1 || rotation == 3);
@@ -269,6 +281,10 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
         JARK_LOG("重采样失败，退回逐帧采样：{}", e.what());
         return result;
     }
+    catch (const std::bad_alloc&) {
+        JARK_LOG("可视区重采样内存不足");
+        return result;
+    }
 
     if (block.empty() || block.cols != blockW || block.rows != blockH)
         return result;
@@ -281,6 +297,20 @@ ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view
     result.height = static_cast<double>(result.image.rows) / (nominalH * scale);
     result.valid = true;
     return result;
+}
+
+ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view,
+    cv::Size canvasSize, double margin) {
+    if (source.empty() || source.depth() != CV_8U)
+        return {};
+    return resampleRegion(source.size(), [&](const cv::Rect& region) { return source(region); },
+        view, canvasSize, margin);
+}
+
+ResampledView resampleVisibleRegion(const PackedImage& source, const ViewState& view,
+    cv::Size canvasSize, double margin) {
+    return resampleRegion(source.size(), [&](const cv::Rect& region) { return source.decodeRegion(region); },
+        view, canvasSize, margin);
 }
 
 } // namespace jark

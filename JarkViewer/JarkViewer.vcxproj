@@ -183,6 +183,7 @@
     <ClCompile Include="src\ImageAnnotator.cpp" />
     <ClCompile Include="src\ImageDatabase.cpp" />
     <ClCompile Include="src\ImageResampler.cpp" />
+    <ClCompile Include="src\PackedImage.cpp" />
     <ClCompile Include="src\PsdDecoder.cpp" />
     <ClCompile Include="src\TextRenderer.cpp" />
     <ClCompile Include="src\TextureContainers.cpp" />
@@ -241,6 +242,7 @@
     <ClInclude Include="include\ImageDatabase.h" />
     <ClInclude Include="include\ImageResampler.h" />
     <ClInclude Include="include\LayerCompositor.h" />
+    <ClInclude Include="include\PackedImage.h" />
     <ClInclude Include="include\PsdDecoder.h" />
     <ClInclude Include="include\SVGPreprocessor.h" />
     <ClInclude Include="include\TextRenderer.h" />

@@ -13,6 +13,8 @@
 
 namespace jark {
 
+class PackedImage;
+
 // 重采样结果：一块**已按 rotation 预旋转**的名义空间位图 + 它覆盖的归一化区域。
 // 交给 CanvasRenderer 时配 sourcePreRotated=true 与这组 left/top/width/height：
 // 采样密度会自动算成 1:1（位图像素与画布像素一一对应）。
@@ -47,11 +49,15 @@ std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source, int maxEdge = 16
 // 选择仍保留至少一个源像素/屏幕像素的最小层级；100% 及以上始终返回原图。
 const cv::Mat& selectDisplaySource(const cv::Mat& source, const std::vector<cv::Mat>& pyramid,
     double scale);
+const cv::Mat* selectDisplayLevel(cv::Size sourceSize, const std::vector<cv::Mat>& pyramid,
+    double scale);
 
 // source：**未旋转**的整幅位图（8 位，CV_8UC1/3/4）；view：视图参数；
 // margin：可视区域外多留的余量比例（便于视图微动时复用）。
 // 失败（尺寸不合法、位图类型不支持等）时返回 valid=false。
 ResampledView resampleVisibleRegion(const cv::Mat& source, const ViewState& view,
+    cv::Size canvasSize, double margin = 0.25);
+ResampledView resampleVisibleRegion(const PackedImage& source, const ViewState& view,
     cv::Size canvasSize, double margin = 0.25);
 
 } // namespace jark

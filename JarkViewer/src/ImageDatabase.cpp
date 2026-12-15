@@ -20,6 +20,7 @@
 #include "AdditionalImageFormats.h"
 #include "HdrImage.h"
 #include "ImageResampler.h"
+#include "PackedImage.h"
 #include "VectorImage.h"
 
 #include <intrin.h>
@@ -2046,7 +2047,7 @@ static std::string parseImageAssetInfo(wstring_view path, ImageAsset& imageAsset
 
     auto& image = imageAsset.primaryFrame;
 
-    if (image.empty() && imageAsset.frames.empty() && imageAsset.exifInfo.empty()) {
+    if (image.empty() && imageAsset.frames.empty() && !imageAsset.packedImage && imageAsset.exifInfo.empty()) {
         oss << "图像为空，无法解析信息";
         return oss.str();
     }
@@ -2108,6 +2109,16 @@ static std::string parseImageAssetInfo(wstring_view path, ImageAsset& imageAsset
         if (depth == CV_8U) {
             oss << "注：通常由 imread 读取的图像为8位无符号整数\n";
         }
+    }
+    else if (imageAsset.packedImage) {
+        const cv::Size size = imageAsset.imageSize();
+        oss << "====== 主图信息 ======\n";
+        oss << "宽度：" << size.width << '\n';
+        oss << "高度：" << size.height << '\n';
+        oss << "通道：3（无损分块压缩）\n";
+        oss << "位深度：8U (8位无符号)\n";
+        oss << "总像素数：" << (static_cast<int64_t>(size.height) * size.width) << '\n';
+        oss << "压缩图像内存：" << imageAsset.packedImage->storageBytes() << " 字节\n";
     }
 
     if (!imageAsset.frames.empty()) {
@@ -3234,27 +3245,20 @@ namespace {
         return ext;
     }
 
-    // EXIF 宽高信息使用的参考帧（静态图取首帧，动图取第一帧）
-    const cv::Mat& referenceFrameOf(const ImageAsset& imageAsset) {
-        static const cv::Mat emptyFrame;
-        if (!imageAsset.primaryFrame.empty())
-            return imageAsset.primaryFrame;
-        return imageAsset.frames.empty() ? emptyFrame : imageAsset.frames.front();
-    }
 }
 
 bool ImageDatabase::isDecodeFailed(const ImageAsset& imageAsset) noexcept {
     return imageAsset.format == ImageFormat::None ||
-        (imageAsset.primaryFrame.empty() && imageAsset.frames.empty());
+        (imageAsset.primaryFrame.empty() && imageAsset.frames.empty() && !imageAsset.packedImage);
 }
 
 void ImageDatabase::applyExifInfo(ImageAsset& imageAsset, const wstring& path, std::span<const uint8_t> buf, ExifPolicy policy) {
     if (policy == ExifPolicy::None)
         return;
 
-    const cv::Mat& ref = referenceFrameOf(imageAsset);
-    const int width = ref.empty() ? 0 : ref.cols;
-    const int height = ref.empty() ? 0 : ref.rows;
+    const cv::Size size = imageAsset.imageSize();
+    const int width = size.width;
+    const int height = size.height;
 
     imageAsset.exifInfo = ExifParse::getSimpleInfo(path, width, height, buf.data(), buf.size());
 
@@ -4153,7 +4157,6 @@ std::vector<uint8_t> ImageDatabase::readIccProfile(const std::wstring& path) {
 
 ImageAsset ImageDatabase::loader(const wstring& path) {
     auto imageAsset = myLoader(path);
-    JARK_LOG("{}", parseImageAssetInfo(path, imageAsset));
 
     if (imageAsset.format == ImageFormat::Still && !imageAsset.primaryFrame.empty() &&
         imageAsset.frames.empty() && !imageAsset.videoSource && !imageAsset.hdrImage &&
@@ -4204,6 +4207,37 @@ ImageAsset ImageDatabase::loader(const wstring& path) {
             JARK_LOG("巨幅显示层级：{} 层，准备 {} ms", imageAsset.displayPyramid.size(),
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
     }
+
+    // ICC 转换和显示层级准备完成后再无损压缩，视口和全图操作都使用同一份像素。
+    if (imageAsset.format == ImageFormat::Still && imageAsset.frames.empty() &&
+        imageAsset.primaryFrame.type() == CV_8UC3 && !imageAsset.displayPyramid.empty() &&
+        !imageAsset.vectorSource && !imageAsset.videoSource && !imageAsset.hdrImage &&
+        imageAsset.placeholder == PlaceholderKind::None &&
+        imageAsset.primaryFrame.total() >= (size_t(64) << 20)) {
+        const cv::Size size = imageAsset.primaryFrame.size();
+        const auto begin = std::chrono::steady_clock::now();
+        try {
+            imageAsset.packedImage = jark::PackedImage::compress(imageAsset.primaryFrame);
+        }
+        catch (const cv::Exception& error) {
+            JARK_LOG("巨幅图内存压缩失败，保留解码像素：{}", error.what());
+        }
+        catch (const std::bad_alloc&) {
+            JARK_LOG("巨幅图内存压缩内存不足，保留解码像素");
+        }
+        if (imageAsset.packedImage) {
+            imageAsset.primaryFrame.release();
+            JARK_LOG("巨幅位图：无损内存压缩 {}x{}，{} MiB，耗时 {} ms",
+                size.width, size.height, imageAsset.packedImage->storageBytes() / (1024 * 1024),
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - begin).count());
+        }
+        else {
+            JARK_LOG("巨幅位图：无损压缩收益不足或失败，保留解码像素 {}x{}", size.width, size.height);
+        }
+    }
+
+    JARK_LOG("{}", parseImageAssetInfo(path, imageAsset));
 
     return imageAsset;
 }

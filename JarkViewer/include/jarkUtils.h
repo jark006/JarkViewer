@@ -253,6 +253,7 @@ namespace jark {
     struct VectorImage;  // 矢量图源，定义见 VectorImage.h
     struct VideoSource;  // 内存中的视频源，定义见 MediaPlayer.h
     struct HdrImageData; // HDR 增益图或线性浮点源，定义见 HdrImage.h
+    class PackedImage;    // 巨幅静态图的无损内存压缩像素，定义见 PackedImage.h
 }
 
 enum class ImageFormat {
@@ -295,13 +296,16 @@ struct ImageAsset {
     std::wstring placeholderDetail;          // 展示用补充信息（文件路径或扩展名）
     uint64_t placeholderStamp = 0;           // 生成 primaryFrame 时的 jark::infoScreenStamp
 
-    // 巨幅不透明位图的显示层级，后台完成颜色转换后生成；原图仍供 100%/编辑/导出使用。
+    // 巨幅不透明位图的显示层级，后台完成颜色转换后生成；压缩像素可按视口还原或在完整图像操作时展开。
     std::vector<cv::Mat> displayPyramid;
 
     // 常驻内存的估算（字节）：图像缓存按它做预算淘汰（见 ImageAssetCache；大图只按条数
     // 留缓存会爆内存）。同一块像素被多个成员共享（实况/动图的 primaryFrame 与 frames[0]
     // 是浅拷贝）时只算一次；只统计这个 asset 自己持有的部分——编辑器/打印窗口里的副本、
-    // 缩略图服务的位图不在这里。实现见 jarkUtils.cpp（要用到 VectorImage/VideoSource）。
+    // 缩略图服务的位图不在这里。实现见 jarkUtils.cpp。
+    std::shared_ptr<jark::PackedImage> packedImage;
+    cv::Size imageSize() const noexcept;
+    cv::Mat materializePrimaryFrame() const;
     size_t memoryBytes() const noexcept;
 };
 
