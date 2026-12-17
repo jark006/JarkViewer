@@ -10,7 +10,9 @@
 // 主题、字体、DPI 缩放都在这里统一处理：高 DPI 下按比例放大字号与控件尺寸，
 // 深浅色跟随 GlobalVar::isCurrentUIDarkMode。
 
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -117,6 +119,14 @@ namespace jark::ui {
         bool uiVisible() const { return uiVisible_; }
         void setUiVisible(bool visible) { uiVisible_ = visible; }
 
+        // 打开/关闭模态窗口、收到交互消息或异步状态变化后，安排少量稳定帧供 ImGui 完成布局与视口生命周期。
+        static constexpr int kDefaultUiSettleFrames = 4;
+        void requestUiFrames(int frames = kDefaultUiSettleFrames);
+        bool hasPendingUiFrames() const { return initialized_ && pendingUiFrames_ > 0; }
+        bool wantsContinuousUiFrames() const;
+        bool pollPeriodicUiRefresh();
+        static bool isRedrawMessage(UINT msg);
+
         // —— 每帧 ——
         void newFrame();          // 开始一帧（自动处理 DPI/主题变化）
         void renderDrawData();    // 提交绘制命令（不 Present）
@@ -169,6 +179,9 @@ namespace jark::ui {
             int frame = -1;
             bool autoResize = false;
             bool platformResizable = true;
+            bool sizing = false;
+            std::optional<bool> appliedDark;
+            std::optional<bool> erasedDark;
         };
 
         struct TextureEntry {
@@ -188,6 +201,8 @@ namespace jark::ui {
         bool initialized_ = false;
         int language_ = -1;
         bool uiVisible_ = false;
+        int pendingUiFrames_ = 0;
+        std::chrono::steady_clock::time_point nextCaretRefresh_{};
         std::unordered_map<int, TextureEntry> textures_;
         std::unordered_map<ImGuiID, ModalWindow> modalWindows_;
         void (*platformCreateWindow_)(ImGuiViewport*) = nullptr;

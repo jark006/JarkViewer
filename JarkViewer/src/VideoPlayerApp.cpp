@@ -59,6 +59,12 @@ bool VideoPlayerApp::hasVisibleWindows() const {
     return contextMenuVisible() || playerContextMenuOpen_ || SettingWindow::instance().visible();
 }
 
+bool VideoPlayerApp::needsUiFrame() const {
+    auto& ui = jark::ui::UiHost::instance();
+    return contextMenuVisible() || playerContextMenuOpen_ ||
+        ui.hasPendingUiFrames() || ui.wantsContinuousUiFrames();
+}
+
 VideoPlayerApp::~VideoPlayerApp() {
     logPlaybackStatistics();
 }
@@ -82,7 +88,7 @@ void VideoPlayerApp::adjustPlaybackVolume(int deltaPercent) {
 }
 
 DWORD VideoPlayerApp::frameWaitMilliseconds() const {
-    if (hasVisibleWindows() || pendingAutoIndex_ >= 0 || playback_.waitingForFrame() || playback_.isScrubbing())
+    if (needsUiFrame() || pendingAutoIndex_ >= 0 || playback_.waitingForFrame() || playback_.isScrubbing())
         return 0;
     if (playback_.subtitles().isLoading())
         return 50;
@@ -333,9 +339,11 @@ void VideoPlayerApp::DrawScene() {
     subtitleLoadWasPending_ = subtitlesLoading;
     updateCursorVisibility(now);
     recordPlaybackTime(now);
-    // ImGui menus receive input here instead of the player handlers; redraw while open so
-    // keyboard and hover changes are reflected even when playback is paused.
-    if (hasVisibleWindows())
+    if (SettingWindow::instance().pollAsyncChange())
+        jark::ui::UiHost::instance().requestUiFrames();
+    jark::ui::UiHost::instance().pollPeriodicUiRefresh();
+    // 右键菜单或待处理的模态工具窗事件按需驱动出帧；静止的设置窗口不再在暂停时持续空刷。
+    if (needsUiFrame())
         markPresentRequested();
 
     // 每个显示节拍最多尝试一个文件，坏文件串不会在一帧中形成重开循环。
@@ -1318,6 +1326,7 @@ void VideoPlayerApp::drawPlayerContextMenu() {
         // A stale ImGui popup-stack entry must not keep the main window input-blocked.
         playerContextMenuOpen_ = false;
         playerContextMenuOnPlaylist_ = false;
+        jark::ui::UiHost::instance().requestUiFrames();
         return;
     }
     const auto localizedLabel = [](UIStringWideId id) {

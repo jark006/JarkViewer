@@ -41,6 +41,19 @@ namespace {
         return { a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t };
     }
 
+    // 与 imgui_impl_win32 保持一致：仅在 PMv2 窗口按显示器 DPI 计算非客户区，PMv1 沿用系统 DPI。
+    void adjustWindowRectForHwnd(HWND hwnd, RECT& rect, DWORD style, DWORD exStyle) {
+        if (hwnd) {
+            const DPI_AWARENESS_CONTEXT context = ::GetWindowDpiAwarenessContext(hwnd);
+            if (context && ::AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+                const UINT dpi = ::GetDpiForWindow(hwnd);
+                if (dpi != 0 && ::AdjustWindowRectExForDpi(&rect, style, FALSE, exStyle, dpi))
+                    return;
+            }
+        }
+        ::AdjustWindowRectEx(&rect, style, FALSE, exStyle);
+    }
+
 } // namespace
 
 UiHost& UiHost::instance() {
@@ -150,6 +163,8 @@ void UiHost::shutdown() {
     imeContext_ = nullptr;
     initialized_ = false;
     language_ = -1;
+    pendingUiFrames_ = 0;
+    nextCaretRefresh_ = {};
 }
 
 void UiHost::updateLocalization() {
@@ -446,11 +461,102 @@ ImVec2 jark::ui::fitWindowSizeToMonitorWorkArea(const ImVec2& desired) {
     if (!::GetMonitorInfoW(::MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor))
         return desired;
     RECT frame{};
-    ::AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_APPWINDOW, ::GetDpiForWindow(owner));
+    adjustWindowRectForHwnd(owner, frame, WS_OVERLAPPEDWINDOW, WS_EX_APPWINDOW);
     const float margin = 8.0f * UiHost::instance().scale();
     const float limitX = (std::max)(64.0f, monitor.rcWork.right - monitor.rcWork.left - (frame.right - frame.left) - margin);
     const float limitY = (std::max)(64.0f, monitor.rcWork.bottom - monitor.rcWork.top - (frame.bottom - frame.top) - margin);
     return { (std::min)(desired.x, limitX), (std::min)(desired.y, limitY) };
+}
+
+void UiHost::requestUiFrames(int frames) {
+    static const bool skipUi = ::getenv("JARKVIEWER_NO_UI") != nullptr;
+    if (skipUi || !initialized_ || frames <= 0)
+        return;
+    if (frames > pendingUiFrames_)
+        pendingUiFrames_ = frames;
+}
+
+bool UiHost::wantsContinuousUiFrames() const {
+    if (!initialized_ || ImGui::GetCurrentContext() == nullptr)
+        return false;
+    // 鼠标按住控件拖动（滑块、滚动条、画布标注等）期间保持连续出帧。
+    return ImGui::IsAnyMouseDown();
+}
+
+bool UiHost::pollPeriodicUiRefresh() {
+    if (!initialized_ || ImGui::GetCurrentContext() == nullptr)
+        return false;
+    // 文本框聚焦时按低频刷新光标闪烁，无需在静止页面上以显示刷新率持续空刷。
+    if (ImGui::GetIO().WantTextInput) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= nextCaretRefresh_) {
+            nextCaretRefresh_ = now + std::chrono::milliseconds(250);
+            requestUiFrames(1);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool UiHost::isRedrawMessage(UINT msg) {
+    switch (msg) {
+    case WM_MOUSEMOVE:
+    case WM_NCMOUSEMOVE:
+    case WM_MOUSELEAVE:
+    case WM_NCMOUSELEAVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_MBUTTONDBLCLK:
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONUP:
+    case WM_XBUTTONDBLCLK:
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL:
+    case WM_CAPTURECHANGED:
+    case WM_CONTEXTMENU:
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP:
+    case WM_CHAR:
+    case WM_SYSCHAR:
+    case WM_UNICHAR:
+    case WM_IME_STARTCOMPOSITION:
+    case WM_IME_COMPOSITION:
+    case WM_IME_ENDCOMPOSITION:
+    case WM_IME_CHAR:
+    case WM_IME_NOTIFY:
+    case WM_INPUTLANGCHANGE:
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+    case WM_ACTIVATE:
+    case WM_ACTIVATEAPP:
+    case WM_NCACTIVATE:
+    case WM_SHOWWINDOW:
+    case WM_MOVE:
+    case WM_SIZE:
+    case WM_SIZING:
+    case WM_MOVING:
+    case WM_ENTERSIZEMOVE:
+    case WM_EXITSIZEMOVE:
+    case WM_PAINT:
+    case WM_CLOSE:
+    case WM_SYSCOMMAND:
+    case WM_DPICHANGED:
+    case WM_DPICHANGED_AFTERPARENT:
+    case WM_DISPLAYCHANGE:
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+        return true;
+    default:
+        return false;
+    }
 }
 
 bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
@@ -466,12 +572,13 @@ bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
     const bool draw = ImGui::Begin(title, open, flags | ImGuiWindowFlags_NoTitleBar |
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking);
     if (ImGui::IsWindowAppearing()) {
+        requestUiFrames();
         MONITORINFO monitor{ sizeof(monitor) };
         if (::GetMonitorInfoW(::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor)) {
             const ImVec2 size = ImGui::GetWindowSize();
             const ImVec2 position = ImGui::GetWindowPos();
             RECT frame{};
-            ::AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_APPWINDOW, ::GetDpiForWindow(hwnd_));
+            adjustWindowRectForHwnd(hwnd_, frame, WS_OVERLAPPEDWINDOW, WS_EX_APPWINDOW);
             const ImVec2 clamped{
                 std::clamp(position.x, static_cast<float>(monitor.rcWork.left - frame.left),
                     (std::max)(static_cast<float>(monitor.rcWork.left - frame.left), monitor.rcWork.right - size.x - frame.right)),
@@ -511,8 +618,11 @@ bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
 }
 
 void UiHost::endModalWindow(bool visible) {
-    if (!visible)
+    if (!visible) {
         modalWindows_[ImGui::GetWindowViewport()->ID].frame = -1;
+        // 关闭后安排稳定帧，确保 ImGui 在后续帧中完整销毁隐藏的平台窗口与视口。
+        requestUiFrames();
+    }
     ImGui::End();
     ImGui::PopStyleVar(2);
 }
@@ -554,6 +664,9 @@ void UiHost::createModalPlatformWindow(ImGuiViewport* viewport) {
     }
     const BOOL dark = host.dark_;
     ::DwmSetWindowAttribute(window.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    window.appliedDark = host.dark_;
+    window.erasedDark.reset();
+    window.sizing = false;
 }
 
 LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -562,8 +675,19 @@ LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         [hwnd](const auto& item) { return item.second.hwnd == hwnd; });
     if (found == host.modalWindows_.end() || !found->second.previousProc)
         return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+    if (msg == WM_SIZING)
+        found->second.sizing = true;
+    else if (msg == WM_EXITSIZEMOVE)
+        found->second.sizing = false;
+    if (isRedrawMessage(msg))
+        host.requestUiFrames();
     if (msg == WM_ERASEBKGND) {
-        // 缩放时 DWM 可能短暂露出交换链下方的窗口背景，用客户区主题色填充这层背景。
+        // 首次显示/主题切换后仅预填一次重定向背景，以及在边框缩放期间更新背景色，
+        // 避免缩小时交换链下方短暂露出未初始化的黑白色块；静止与普通交互期间不再做 GDI 擦除，
+        // 防止在部分 Win10 驱动下与 DXGI 翻转模型争抢合成表面而闪烁。
+        const bool needsThemePrime = !found->second.erasedDark.has_value() || *found->second.erasedDark != host.dark_;
+        if (!found->second.sizing && !needsThemePrime)
+            return 1;
         const ImVec4& background = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
         const COLORREF color = RGB(std::lround(background.x * 255.0f),
             std::lround(background.y * 255.0f), std::lround(background.z * 255.0f));
@@ -573,6 +697,8 @@ LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         const COLORREF previous = ::SetDCBrushColor(dc, color);
         const int painted = ::FillRect(dc, &client, static_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
         ::SetDCBrushColor(dc, previous);
+        if (painted)
+            found->second.erasedDark = host.dark_;
         return painted;
     }
     if (msg == WM_PAINT) {
@@ -586,8 +712,8 @@ LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     switch (msg) {
     case WM_GETMINMAXINFO: {
         RECT frame{ 0, 0, static_cast<LONG>(std::ceil(minimum.x)), static_cast<LONG>(std::ceil(minimum.y)) };
-        ::AdjustWindowRectExForDpi(&frame, ::GetWindowLongW(hwnd, GWL_STYLE), FALSE,
-            ::GetWindowLongW(hwnd, GWL_EXSTYLE), ::GetDpiForWindow(hwnd));
+        adjustWindowRectForHwnd(hwnd, frame, ::GetWindowLongW(hwnd, GWL_STYLE),
+            ::GetWindowLongW(hwnd, GWL_EXSTYLE));
         auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
         MONITORINFO monitor{ sizeof(monitor) };
         if (::GetMonitorInfoW(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
@@ -610,6 +736,9 @@ LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     case WM_NCDESTROY:
         found->second.hwnd = nullptr;
         found->second.previousProc = nullptr;
+        found->second.sizing = false;
+        found->second.appliedDark.reset();
+        found->second.erasedDark.reset();
         break;
     }
     return result;
@@ -624,8 +753,12 @@ void UiHost::updateModalWindows() {
         visible |= active;
         if (!window.hwnd)
             continue;
-        const BOOL dark = dark_;
-        ::DwmSetWindowAttribute(window.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+        // 仅在主题实际变化时更新 DWM 标题栏属性，避免每帧触发非客户区/DWM 重合成导致部分 Win10 驱动闪烁。
+        if (!window.appliedDark.has_value() || *window.appliedDark != dark_) {
+            const BOOL dark = dark_;
+            ::DwmSetWindowAttribute(window.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+            window.appliedDark = dark_;
+        }
         if (active && !::IsWindowVisible(window.hwnd)) {
             // DialogService may immediately replace one queued prompt with another
             // on the same ImGui viewport; a viewport hidden while the prior prompt
@@ -710,6 +843,9 @@ void UiHost::newFrame() {
     if (!initialized_)
         return;
 
+    if (pendingUiFrames_ > 0)
+        --pendingUiFrames_;
+
     const UINT dpi = ::GetDpiForWindow(hwnd_);
     refreshScale(dpi >= 48 ? static_cast<float>(dpi) / 96.0f : 1.0f, false);
 
@@ -717,6 +853,7 @@ void UiHost::newFrame() {
     if (dark_ != GlobalVar::isCurrentUIDarkMode) {
         dark_ = GlobalVar::isCurrentUIDarkMode;
         applyTheme();
+        requestUiFrames();
     }
 
     ImGui_ImplDX11_NewFrame();

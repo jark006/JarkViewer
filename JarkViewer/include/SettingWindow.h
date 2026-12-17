@@ -44,14 +44,39 @@ public:
         lastUiMode_ = GlobalVar::settingParameter.UI_Mode;
         lastSortMode_ = GlobalVar::settingParameter.sortMode;
         lastLanguage_ = GlobalVar::settingParameter.UI_LANG;
+        syncAsyncSnapshot();
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
     void close() {
         visible_ = false;
         finishAssociateTab();
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
     bool visible() const { return visible_; }
+
+    bool pollAsyncChange() {
+        if (!visible_)
+            return false;
+        const uint64_t updateRevision = jark::UpdateService::instance().revision();
+        const auto stats = jark::ThumbnailService::instance().stats();
+        const bool changed = updateRevision != lastPolledUpdateRevision_ ||
+            stats.entries != lastPolledThumbEntries_ ||
+            stats.bytes != lastPolledThumbBytes_ ||
+            stats.diskAvailable != lastPolledThumbDiskAvailable_ ||
+            stats.clearState != lastPolledThumbClearState_ ||
+            stats.clearVersion != lastPolledThumbClearVersion_;
+        if (changed) {
+            lastPolledUpdateRevision_ = updateRevision;
+            lastPolledThumbEntries_ = stats.entries;
+            lastPolledThumbBytes_ = stats.bytes;
+            lastPolledThumbDiskAvailable_ = stats.diskAvailable;
+            lastPolledThumbClearState_ = stats.clearState;
+            lastPolledThumbClearVersion_ = stats.clearVersion;
+        }
+        return changed;
+    }
 
     void draw() {
         if (!visible_)
@@ -125,21 +150,25 @@ private:
 
     void applySideEffects() {
         auto& parameter = GlobalVar::settingParameter;
+        bool changed = false;
 
         if (parameter.UI_LANG != lastLanguage_) {
             lastLanguage_ = parameter.UI_LANG;
             // EXIF 文本在解码时生成，切换语言后复用现有异步重载路径更新当前图和缓存。
             GlobalVar::isNeedReloadImageCache = true;
+            changed = true;
         }
 
         if (parameter.sortMode != lastSortMode_) {
             lastSortMode_ = parameter.sortMode;
             GlobalVar::isNeedSortFileList = true; // 主窗口下一帧重排文件列表（当前图片跟着走）
+            changed = true;
         }
 
         if (parameter.enableColorManagement != lastColorManagement_) {
             lastColorManagement_ = parameter.enableColorManagement;
             GlobalVar::isNeedReloadImageCache = true;
+            changed = true;
         }
 
         if (parameter.UI_Mode != lastUiMode_) {
@@ -148,7 +177,21 @@ private:
                 GlobalVar::isSystemDarkMode : (parameter.UI_Mode == 2);
             GlobalVar::currentTheme = GlobalVar::isCurrentUIDarkMode ? deepTheme : lightTheme;
             GlobalVar::isNeedUpdateTheme = true;
+            changed = true;
         }
+
+        if (changed)
+            jark::ui::UiHost::instance().requestUiFrames();
+    }
+
+    void syncAsyncSnapshot() {
+        lastPolledUpdateRevision_ = jark::UpdateService::instance().revision();
+        const auto stats = jark::ThumbnailService::instance().stats();
+        lastPolledThumbEntries_ = stats.entries;
+        lastPolledThumbBytes_ = stats.bytes;
+        lastPolledThumbDiskAvailable_ = stats.diskAvailable;
+        lastPolledThumbClearState_ = stats.clearState;
+        lastPolledThumbClearVersion_ = stats.clearVersion;
     }
 
     // —— 常规 ——
@@ -768,4 +811,10 @@ private:
     bool aboutIconTried_ = false;
     bool updateBrowserFailed_ = false;
     std::string updateTestState_, updateTestTabs_;
+    uint64_t lastPolledUpdateRevision_ = 0;
+    size_t lastPolledThumbEntries_ = 0;
+    uint64_t lastPolledThumbBytes_ = 0;
+    bool lastPolledThumbDiskAvailable_ = true;
+    jark::ClearState lastPolledThumbClearState_ = jark::ClearState::Idle;
+    uint64_t lastPolledThumbClearVersion_ = 0;
 };

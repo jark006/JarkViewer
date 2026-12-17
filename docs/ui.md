@@ -28,13 +28,13 @@ vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和
 - Ctrl 快捷键打开工具窗时清理自己的 Ctrl 状态，避免释放消息被工具窗接走后卡住。
 - `OnMouseRelease` 在 UI 捕获判断之前收尾已有手势，`OnPointerCancel` 处理失焦/取消/异常失捕获。正常抬起时后端 `ReleaseCapture()` 会同步重入，`m_processingMouseRelease` 区分这种情况。
 - 客户区负坐标使用有符号 `GET_X_LPARAM` / `GET_Y_LPARAM`；滚轮 lParam 是屏幕坐标，先 `ScreenToClient`。`openContextMenu()` 接收客户区坐标并转换为主题化 ImGui Popup 的屏幕位置。
-- 空闲分支也为显示中的工具窗出帧；关闭工具窗后补一次 Present 擦除旧画面。切图排入 refresh，切换幻灯片显隐也主动请求出帧。
+- 模态工具窗按事件与异步状态变化驱动出帧（输入、焦点、尺寸变化、窗口开关与异步完成时请求 `UiHost::kDefaultUiSettleFrames` 帧稳定窗口，静止后停止空刷，文本框聚焦时按低频刷新光标）；关闭工具窗后补帧确保平台视口与主画布清理完成。切图排入 refresh，切换幻灯片显隐也主动请求出帧。
 - 边缘按钮/动图控制条的悬停显隐直接 `markPresentRequested()`，不只排入画布 refresh。静态图与暂停动图的源纹理不变时，GPU 会跳过画布更新；首次显示不能依赖上一帧的 `uiVisible()`，移开也须呈现一帧擦除浮层。
 - 主窗口消费操作指令时统一请求呈现，包含只改变EXIF等界面状态的动作。不能仅以图像纹理是否变化判断要不要绘制；TAB/I/滚轮中键显隐、面板滚动和画布缩放无需其它事件补刷，实际呈现仍等待当前显示器期限。
 - 音乐的底部播放/进度条常驻，内嵌封面在频谱上方显示为缓慢旋转的圆形唱片，无封面时用同尺寸的模拟唱片；暂停冻结频谱与旋转。封面不是视频轨，只有视频画面的条带自动隐藏。播放器按钮、条带拖动与画面点击互斥，取消/失捕获时清除手势归属。
 - 主画面 ESC 在全屏时先回到窗口模式，窗口模式下才退出软件；全屏幻灯片同时停止。Ctrl+W 保持直接退出。已聚焦工具窗口的 ESC 关闭行为保留；主画面忽略 ESC 自动重复消息，避免一次长按执行退出全屏后又退出软件。
 
-主窗口与 ImGui 次级视口均使用 `DXGI_SWAP_EFFECT_FLIP_DISCARD` 双缓冲。次级视口通过 `CreateSwapChainForHwnd` 指定 `DXGI_SCALING_NONE`，旧帧以原像素大小贴齐客户区左上角，新增区域用主题背景色填充。原生工具窗的 `WM_ERASEBKGND` 使用同一个主题背景色绘制 Win32 客户区背景，避免缩小时交换链下方短暂露出黑白色块。尺寸变化和 `WM_PAINT` 请求重新呈现。用 `test_native_modal_windows.py --geometry-only` 检查黑帧和像素大小，用 `--resize-edges` 检查深浅主题的右侧和底部内边缘。
+主窗口与 ImGui 次级视口均使用 `DXGI_SWAP_EFFECT_FLIP_DISCARD` 双缓冲。次级视口通过 `CreateSwapChainForHwnd` 指定 `DXGI_SCALING_NONE`，旧帧以原像素大小贴齐客户区左上角，新增区域用主题背景色填充。原生工具窗仅在创建及主题实际变化时调用 `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)`；`WM_ERASEBKGND` 仅在按当前主题首次预填充重定向背景及边框缩放期间（`WM_SIZING` 至 `WM_EXITSIZEMOVE`）用客户区主题色绘制，避免缩小时交换链下方短暂露出黑白色块，其余静止与普通交互期间直接返回 `1` 不做 GDI 擦除（避免与 DXGI 翻转模型争抢合成表面）。非客户区尺寸换算与 `imgui_impl_win32` 一致，仅在 PMv2 窗口使用 `AdjustWindowRectExForDpi`。尺寸变化和 `WM_PAINT` 请求重新呈现。用 `test_native_modal_windows.py --geometry-only` 检查黑帧和像素大小，用 `--resize-edges` 检查深浅主题的右侧和底部内边缘。
 
 `FramePacer` 以纳秒期限跟随窗口所在显示器的实际刷新率，优先使用 DisplayConfig 有理数频率，保留 59.94/119.88Hz 精度；跨屏、显示模式/DPI变化时重新查询。60Hz约16.667ms，320Hz为3.125ms，不设固定60/120fps上限。高轮询鼠标可立即处理消息、合并操作，但不能绕过下一次绘制期限；所有 Present 调用（含resize）共用节拍。绘制超时立即继续，静止仍按需呈现，最小化保留100ms后台轮询。
 

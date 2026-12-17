@@ -121,6 +121,7 @@ void DialogService::show(DialogRequest request) {
     request.owner = IsWindow(callbackOwner_) ? callbackOwner_ : UiHost::instance().dialogOwner();
     pending_.push_back(std::move(request));
     UiHost::instance().setUiVisible(true);
+    UiHost::instance().requestUiFrames();
 }
 
 void DialogService::information(std::string title, std::string message, std::string details) {

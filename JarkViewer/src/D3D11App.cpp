@@ -908,7 +908,7 @@ void D3D11App::armModalFrameTimer() {
     // 单次等待由 UI 线程按同一个显示期限重新预约，不用最短 10ms 的 WM_TIMER。
     // 待呈现内容立即补帧；暂停且尺寸不变时仍保留空闲轮询，避免持续空转。
     const auto delay = m_framePacer.wait(jark::FramePacer::Clock::now(),
-        m_presentRequested ? 0 : frameWaitMilliseconds());
+        (m_presentRequested || jark::ui::UiHost::instance().hasPendingUiFrames()) ? 0 : frameWaitMilliseconds());
     LARGE_INTEGER due{};
     due.QuadPart = -(std::max)(int64_t{ 1 }, (delay.count() + 99) / 100);
     SetThreadpoolWait(m_modalFrameWait, m_modalFrameTimer, nullptr);
@@ -944,6 +944,8 @@ void D3D11App::Run() {
                 m_fRunning = FALSE;
                 break;
             }
+            if (msg.hwnd != m_hWnd && jark::ui::UiHost::isRedrawMessage(msg.message))
+                jark::ui::UiHost::instance().requestUiFrames();
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -952,8 +954,10 @@ void D3D11App::Run() {
         drawFrameIfDue();
         // 等待消息而不是 PeekMessage 空转；解码/动画仍按业务提供的有限超时推进。
         if (m_fRunning) {
+            const DWORD waitMs = (m_presentRequested || jark::ui::UiHost::instance().hasPendingUiFrames())
+                ? 0 : frameWaitMilliseconds();
             const auto delay = IsIconic(m_hWnd) ? jark::FramePacer::Interval(std::chrono::milliseconds(100))
-                : m_framePacer.wait(jark::FramePacer::Clock::now(), frameWaitMilliseconds());
+                : m_framePacer.wait(jark::FramePacer::Clock::now(), waitMs);
             if (delay <= jark::FramePacer::Interval::zero())
                 continue;
             LARGE_INTEGER due{};
@@ -1065,6 +1069,8 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     // 独立模态工具窗显示期间阻止全部主窗口输入；窗口关闭后立即恢复，不依赖残留的 WantCapture*。
     const bool windowVisible = pApp->hasVisibleWindows();
+    if (windowVisible && jark::ui::UiHost::isRedrawMessage(message))
+        jark::ui::UiHost::instance().requestUiFrames();
     const bool uiWantsMouse = windowVisible;
     const bool uiWantsKeyboard = windowVisible;
 
@@ -1077,6 +1083,7 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_EXITSIZEMOVE:
         pApp->stopModalFramePump();
         pApp->markPresentRequested();
+        jark::ui::UiHost::instance().requestUiFrames();
         pApp->drawFrameIfDue();
         return 0;
 
@@ -1180,17 +1187,21 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         pApp->refreshUiScale();
         pApp->OnDpiChanged();
         pApp->markPresentRequested();
+        jark::ui::UiHost::instance().requestUiFrames();
         break;
 
     case WM_DISPLAYCHANGE:
         pApp->m_displayTimingDirty = true;
         pApp->markPresentRequested();
+        jark::ui::UiHost::instance().requestUiFrames();
         break;
 
     case WM_SETTINGCHANGE:
         GlobalVar::isSystemDarkMode = jarkUtils::getSystemDarkMode();
         GlobalVar::isCurrentUIDarkMode = GlobalVar::settingParameter.UI_Mode == 0 ? GlobalVar::isSystemDarkMode : (GlobalVar::settingParameter.UI_Mode == 2);
         GlobalVar::isNeedUpdateTheme = true;
+        pApp->markPresentRequested();
+        jark::ui::UiHost::instance().requestUiFrames();
         break;
 
     case WM_CLOSE:
@@ -1218,6 +1229,7 @@ void D3D11App::openContextMenu(int x, int y) {
     m_contextMenuPending = true;
     m_contextMenuOpen = true;
     markPresentRequested();
+    jark::ui::UiHost::instance().requestUiFrames();
 }
 
 void D3D11App::drawContextMenu() {
@@ -1236,12 +1248,15 @@ void D3D11App::drawContextMenu() {
             text.erase(accelerator - 1);
         if (ImGui::MenuItem(text.c_str(), nullptr, false, enabled)) {
             m_contextMenuOpen = false;
+            jark::ui::UiHost::instance().requestUiFrames();
             PostMessageW(m_hWnd, WM_COMMAND, MAKEWPARAM(static_cast<int>(command), 0), 0);
         }
     };
     if (!ImGui::BeginPopup("###jarkContextMenu")) {
-        if (!ImGui::IsPopupOpen("###jarkContextMenu"))
+        if (!ImGui::IsPopupOpen("###jarkContextMenu")) {
             m_contextMenuOpen = false;
+            jark::ui::UiHost::instance().requestUiFrames();
+        }
         return;
     }
     if (m_comparisonModeForMenu) {

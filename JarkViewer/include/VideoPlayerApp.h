@@ -48,6 +48,7 @@ public:
     void DrawScene() override;
     void DrawUi() override;
     bool hasVisibleWindows() const override;
+    bool needsUiFrame() const;
 
     void OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) override;
     void OnMouseUp(WPARAM btnState, int x, int y, WPARAM wParam) override;

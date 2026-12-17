@@ -34,11 +34,13 @@ public:
         confirmedPath_.reset();
         visible_ = true;
         focusRequested_ = true;
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
     void close() {
         visible_ = false;
         focusRequested_ = false;
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
     bool visible() const { return visible_; }

@@ -263,6 +263,7 @@ bool UpdateService::start(std::string currentVersion) {
     if (result().state == UpdateState::Checking) return false;
     shutdown();
     { std::lock_guard lock(mutex_); result_ = {}; result_.state = UpdateState::Checking; }
+    revision_.fetch_add(1, std::memory_order_release);
     try {
         worker_ = std::jthread([this, currentVersion = std::move(currentVersion)](std::stop_token stop) {
             UpdateResult result;
@@ -274,6 +275,7 @@ bool UpdateService::start(std::string currentVersion) {
                 struct Apartment { ~Apartment() { winrt::uninit_apartment(); } } apartment;
                 for (size_t source = 0; source < kUpdateEndpoints.size() && !stop.stop_requested(); ++source) {
                     { std::lock_guard lock(mutex_); result_.source = kUpdateSources[source]; }
+                    revision_.fetch_add(1, std::memory_order_release);
                     auto reply = fetch_(source, stop);
                     result = reply.error == UpdateError::None ? parseUpdateRelease(reply.body, currentVersion) : UpdateResult{};
                     if (reply.error != UpdateError::None) { result.state = UpdateState::Failed; result.error = reply.error; }
@@ -284,13 +286,19 @@ bool UpdateService::start(std::string currentVersion) {
             } catch (...) { result.state = UpdateState::Failed; result.error = UpdateError::Network; }
             result.diagnostics = std::move(diagnostics);
             if (stop.stop_requested()) { result = {}; result.state = UpdateState::Cancelled; }
-            std::lock_guard lock(mutex_);
-            result_ = std::move(result);
+            {
+                std::lock_guard lock(mutex_);
+                result_ = std::move(result);
+            }
+            revision_.fetch_add(1, std::memory_order_release);
         });
     } catch (...) {
-        std::lock_guard lock(mutex_);
-        result_.state = UpdateState::Failed;
-        result_.error = UpdateError::Network;
+        {
+            std::lock_guard lock(mutex_);
+            result_.state = UpdateState::Failed;
+            result_.error = UpdateError::Network;
+        }
+        revision_.fetch_add(1, std::memory_order_release);
         return false;
     }
     return true;

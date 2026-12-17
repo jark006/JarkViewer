@@ -419,6 +419,20 @@ $sharedMissing = @(@('AdditionalImageFormats', 'TextureContainers', 'XcfDecoder'
 })
 Report ($sharedMissing.Count -eq 0) "查看器与缩略图工程共用新增格式解码源码"
 
+# 19. 原生模态窗口按状态变更更新 DWM 标题栏属性、仅在主题首填/缩放时擦除客户区背景，且静止态不持续空刷。
+$uiHostCpp = Read-Source "JarkViewer/src/UiHost.cpp"
+$updateModalBody = [regex]::Match($uiHostCpp, '(?ms)void UiHost::updateModalWindows\(\).*?^\}').Value
+Report ($updateModalBody -match '(?s)if \(!window\.appliedDark\.has_value\(\) \|\| \*window\.appliedDark != dark_\).*?DwmSetWindowAttribute') `
+    "原生模态窗口仅在主题变化时调用 DwmSetWindowAttribute"
+$eraseBody = [regex]::Match($uiHostCpp, '(?s)if \(msg == WM_ERASEBKGND\).*?if \(msg == WM_PAINT\)').Value
+Report ($eraseBody -match 'if \(!found->second\.sizing && !needsThemePrime\)\s*return 1;') `
+    "原生模态窗口静止态跳过 WM_ERASEBKGND 的 GDI 擦除"
+$videoPlayerCpp = Read-Source "JarkViewer/src/VideoPlayerApp.cpp"
+$viewerFrameWait = [regex]::Match($mainCpp, '(?ms)DWORD frameWaitMilliseconds\(\) const override \{.*?^\s{4}\}').Value
+$playerFrameWait = [regex]::Match($videoPlayerCpp, '(?ms)DWORD VideoPlayerApp::frameWaitMilliseconds\(\) const \{.*?^\}').Value
+Report (($viewerFrameWait -ne '') -and ($playerFrameWait -ne '') -and ($viewerFrameWait -notmatch 'anyWindowVisible\(\)') -and ($playerFrameWait -notmatch 'hasVisibleWindows\(\)')) `
+    "静止模态窗口不强制看图/播放器主循环以显示刷新率持续空刷"
+
 Write-Host ""
 if ($script:failed) {
     Write-Host "源码不变量检查存在失败项" -ForegroundColor Red

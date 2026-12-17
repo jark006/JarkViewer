@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <filesystem>
@@ -52,11 +53,13 @@ public:
     void cancel(); // 非阻塞；工作线程完成请求取消后发布 Cancelled。
     void shutdown(); // 在进程外层回收，不跟随查看器/播放器 HWND 销毁。
     UpdateResult result() const;
+    uint64_t revision() const { return revision_.load(std::memory_order_acquire); }
 
 private:
     Fetch fetch_;
     mutable std::mutex mutex_;
     UpdateResult result_;
+    std::atomic<uint64_t> revision_{ 0 };
     std::jthread worker_;
 };
 

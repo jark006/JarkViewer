@@ -359,15 +359,20 @@ public:
             operateQueue.push({ ActionENUM::refresh });
     }
 
+    bool needsUiFrame() const {
+        auto& ui = jark::ui::UiHost::instance();
+        return contextMenuVisible() || ui.hasPendingUiFrames() || ui.wantsContinuousUiFrames();
+    }
+
     DWORD frameWaitMilliseconds() const override {
         if (fullImageTask_.valid())
             return 0;
         if (compareMode_)
-            return anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() ? 0 : 50;
+            return needsUiFrame() ? 0 : 50;
         if ((m_gpuCanvas && m_gpuCanvas->transitioning()) || pendingLoad_ || mediaPlayer || curPar.zoomCur != curPar.zoomTarget || curPar.slideCur != curPar.slideTarget ||
             (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated && !curPar.isAnimationPause))
             return 0;
-        return anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() ? 0 : 50;
+        return needsUiFrame() ? 0 : 50;
     }
 
     ~JarkViewerApp() {
@@ -3816,6 +3821,12 @@ public:
 
         if (jark::ThumbnailService::instance().consumeChanged())
             markPresentRequested();
+        if (SettingWindow::instance().pollAsyncChange() ||
+            BatchWindow::instance().pollAsyncChange() ||
+            EditorWindow::instance().pollAsyncChange()) {
+            jark::ui::UiHost::instance().requestUiFrames();
+        }
+        jark::ui::UiHost::instance().pollPeriodicUiRefresh();
         syncNavigation();
 
         if (GlobalVar::isNeedUpdateTheme) {
@@ -3885,9 +3896,8 @@ public:
                 operateQueue.push({ ActionENUM::refresh });
             }
 
-            // 有界面在显示、或系统要求重绘时要继续出帧（不能停在空白后缓冲上）。
-            // 窗口的可见性要单独看：刚被打开的窗口还没经过一帧，uiVisible() 还是旧值，
-            // 少了这一项就要等鼠标动了才会画出来。
+            // 有待处理的界面稳定帧/右键菜单/主动拖拽、或系统要求重绘时才继续出帧，
+            // 静止显示的模态工具窗不按显示刷新率持续 Present，避免无意义重绘和部分 Win10 驱动下的翻转模型闪烁。
             const bool presentRequested = consumePresentRequest();
             // 等图期间也要持续出帧：浮标的秒数要跳、轮询也要靠 DrawScene 每帧执行
             if (compareMode_) {
@@ -3896,7 +3906,7 @@ public:
                 presentCurrentImage();
                 PresentUiOnly();
             }
-            else if (anyWindowVisible() || jark::ui::UiHost::instance().uiVisible() || presentRequested || pendingLoad_ || fullImageTask_.valid() ||
+            else if (needsUiFrame() || presentRequested || pendingLoad_ || fullImageTask_.valid() ||
                 (m_gpuCanvasActive && m_gpuCanvas->transitioning()))
                 PresentUiOnly();
 

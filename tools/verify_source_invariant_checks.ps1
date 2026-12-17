@@ -228,6 +228,15 @@ Test-Break "缩略图扩展错误接管 Windows 光标" @{
 Test-Break "缩略图工程遗漏共享 Aseprite 解码源" @{
     "JarkThumbnailProvider/JarkThumbnailProvider.vcxproj" = @('ClCompile Include="..\JarkViewer\src\AsepriteDecoder.cpp"', 'None Include="..\JarkViewer\src\AsepriteDecoder.cpp"')
 }
+Test-Break "原生模态窗口每帧无条件调用 DwmSetWindowAttribute" @{
+    "JarkViewer/src/UiHost.cpp" = @('if (!window.appliedDark.has_value() || *window.appliedDark != dark_)', 'if (true)')
+}
+Test-Break "原生模态窗口静止态恢复无条件 GDI 背景擦除" @{
+    "JarkViewer/src/UiHost.cpp" = @('if (!found->second.sizing && !needsThemePrime)', 'if (false)')
+}
+Test-Break "看图静止模态窗口退回持续 0ms 空刷" @{
+    "JarkViewer/src/main.cpp" = @('return needsUiFrame() ? 0 : 50;', 'return anyWindowVisible() ? 0 : 50;')
+}
 
 & pwsh -NoProfile -File $checkScript *> $null
 $restored = ($LASTEXITCODE -eq 0)

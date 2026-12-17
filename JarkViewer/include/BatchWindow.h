@@ -34,6 +34,8 @@ public:
         // 标题栏关闭不会取消正在处理的任务；重新打开只恢复显示，不能与 worker 争写结果。
         if (running_) {
             visible_ = focusRequested_ = true;
+            lastPolledAsyncRevision_ = asyncRevision_.load(std::memory_order_acquire);
+            jark::ui::UiHost::instance().requestUiFrames();
             return;
         }
         if (worker_.joinable())
@@ -67,10 +69,25 @@ public:
 
         visible_ = true;
         focusRequested_ = true;
+        lastPolledAsyncRevision_ = asyncRevision_.load(std::memory_order_acquire);
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
-    void close() { visible_ = false; }
+    void close() {
+        visible_ = false;
+        jark::ui::UiHost::instance().requestUiFrames();
+    }
     bool visible() const { return visible_; }
+
+    bool pollAsyncChange() {
+        if (!visible_)
+            return false;
+        const uint64_t revision = asyncRevision_.load(std::memory_order_acquire);
+        if (revision == lastPolledAsyncRevision_)
+            return false;
+        lastPolledAsyncRevision_ = revision;
+        return true;
+    }
 
     // 看图窗口退出/切到播放器前停止并回收，不能让 detached 线程跨过单例与日志析构。
     void shutdown() {
@@ -372,11 +389,14 @@ private:
                     JARK_LOG("batch preview failed: {}", error.what());
                 }
 
-                std::lock_guard lock(previewMutex_);
-                if (previewPath_ == path) { // 期间换了样张就丢掉这次结果
-                    previewSource_ = ok ? size : jark::ImageSize{};
-                    previewLoading_ = false;
+                {
+                    std::lock_guard lock(previewMutex_);
+                    if (previewPath_ == path) { // 期间换了样张就丢掉这次结果
+                        previewSource_ = ok ? size : jark::ImageSize{};
+                        previewLoading_ = false;
+                    }
                 }
+                asyncRevision_.fetch_add(1, std::memory_order_release);
             }
             });
     }
@@ -530,6 +550,7 @@ private:
                     [this](size_t current, size_t total, const std::wstring&) {
                         progressValue_ = current;
                         progressMax_ = total ? total : 1;
+                        asyncRevision_.fetch_add(1, std::memory_order_release);
                         return !cancelRequested_.load();
                     });
             }
@@ -544,6 +565,7 @@ private:
             }
             finished_ = true;
             running_ = false; // 发布结果与预览状态，界面只在此后读取
+            asyncRevision_.fetch_add(1, std::memory_order_release);
             });
     }
 
@@ -635,6 +657,8 @@ private:
     std::atomic<bool> cancelRequested_{ false };
     std::atomic<size_t> progressValue_{ 0 };
     std::atomic<size_t> progressMax_{ 1 };
+    std::atomic<uint64_t> asyncRevision_{ 0 };
+    uint64_t lastPolledAsyncRevision_ = 0;
     std::jthread worker_;
     jark::BatchResult result_;
     bool finished_ = false;

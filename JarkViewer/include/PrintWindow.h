@@ -54,11 +54,13 @@ public:
         previewDirty_ = true;
         visible_ = true;
         focusRequested_ = true;
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
     void close() {
         visible_ = false;
         previewTexture_ = 0;
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
     bool visible() const { return visible_; }

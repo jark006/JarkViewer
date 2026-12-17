@@ -43,13 +43,31 @@ public:
         textureDirty_ = true;
         statusText_.clear();
         statusUntil_ = 0.0;
+        statusToastActive_ = false;
 
         visible_ = true;
         focusRequested_ = true;
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
-    void close() { visible_ = false; }
+    void close() {
+        visible_ = false;
+        statusToastActive_ = false;
+        jark::ui::UiHost::instance().requestUiFrames();
+    }
     bool visible() const { return visible_; }
+
+    bool pollAsyncChange() {
+        if (!visible_) {
+            statusToastActive_ = false;
+            return false;
+        }
+        const bool active = !statusText_.empty() && nowSeconds() < statusUntil_;
+        if (active == statusToastActive_)
+            return false;
+        statusToastActive_ = active;
+        return true;
+    }
 
     void draw() {
         if (!visible_)
@@ -772,6 +790,8 @@ private:
     void setStatus(UIStringId stringId) {
         setStatusText(ui(stringId));
         statusUntil_ = nowSeconds() + 3.0;
+        statusToastActive_ = true;
+        jark::ui::UiHost::instance().requestUiFrames();
     }
 
     void setStatusText(std::string text) {
@@ -869,4 +889,5 @@ private:
 
     std::string statusText_;
     double statusUntil_ = 0.0;
+    bool statusToastActive_ = false;
 };
