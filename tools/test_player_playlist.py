@@ -8,6 +8,7 @@ import argparse
 import ctypes as C
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -55,7 +56,13 @@ def generate(root):
     large.mkdir()
     for number in range(1, 61):
         shutil.copy2(folder / "video10.mp4", large / f"video{number}.mp4")
-    return folder, audio, large
+    portrait = root / "portrait"
+    portrait.mkdir()
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=magenta:s=360x640:r=30:d=30", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", str(portrait / "tall.mp4")], check=True,
+                   capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    return folder, audio, large, portrait
 
 
 def main():
@@ -69,7 +76,7 @@ def main():
     if not root.is_relative_to(Path(tempfile.gettempdir()).resolve()):
         raise RuntimeError("--out must be inside TEMP")
     root.mkdir(parents=True, exist_ok=True)
-    folder, audio, large = generate(root)
+    folder, audio, large, portrait = generate(root)
     exe = args.exe.resolve()
     report = dict(executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(), checks=[])
 
@@ -305,10 +312,19 @@ def main():
                 key(session.hwnd, 32)
                 move(session, 200, 70)
                 picture = session.shot("fit-with-list")
+                avail_w = math.floor(width - min(280.0 * scale, width * 0.4))
+                avail_h = math.floor(height - 50.0 * scale)
                 blue = (picture[:,:,2] > 180) & (picture[:,:,0] < 40) & (picture[:,:,1] < 40)
-                ys, xs = np.where(blue[:height-bar])
+                ys, xs = np.where(blue[:avail_h, :avail_w])
+                center_x = (xs.min() + xs.max()) / 2.0 if len(xs) else -1.0
+                center_y = (ys.min() + ys.max()) / 2.0 if len(ys) else -1.0
                 check(f"{device}: picture fits remaining viewport with original aspect", len(xs) > 0 and
-                      xs.max() < width-sidebar and abs((xs.max()-xs.min()+1)/(ys.max()-ys.min()+1)-640/360) < .02)
+                      xs.max() < avail_w and ys.max() < avail_h and
+                      abs((xs.max()-xs.min()+1)/(ys.max()-ys.min()+1)-640/360) < .02 and
+                      abs(center_x - (avail_w - 1) / 2.0) <= 2.5 and
+                      abs(center_y - (avail_h - 1) / 2.0) <= 2.5,
+                      bounds=(int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())) if len(xs) else None,
+                      avail=(avail_w, avail_h))
                 key(session.hwnd, ord("L"))
                 hidden = session.shot("list-closed")
                 check(f"{device}: closing list restores picture and auto-hidden controls",
@@ -321,6 +337,45 @@ def main():
                 resize(session.hwnd, 420, 280)
                 small = session.shot("small-list")
                 check(f"{device}: small window keeps list and controls", small.shape[0] >= 200 and small.shape[1] >= 400)
+
+            with Session(exe, portrait / "tall.mp4", root, device+"-portrait", no_ui=False,
+                         env_overrides={"JARKVIEWER_D3D_DRIVER": "warp" if device == "warp" else ""}) as session:
+                resize(session.hwnd, 1000, 720)
+                key(session.hwnd, 32)
+                key(session.hwnd, ord("L"))
+                move(session, 100, 70)
+                with_list = session.shot("portrait-with-list")
+                ph, pw = with_list.shape[:2]
+                pscale = user.GetDpiForWindow(session.hwnd) / 96
+                avail_w = math.floor(pw - min(280.0 * pscale, pw * 0.4))
+                avail_h = math.floor(ph - 50.0 * pscale)
+                magenta = (with_list[:,:,0] > 180) & (with_list[:,:,1] < 45) & (with_list[:,:,2] > 180)
+                ys, xs = np.where(magenta)
+                pic_w = int(xs.max() - xs.min() + 1) if len(xs) else 0
+                pic_h = int(ys.max() - ys.min() + 1) if len(ys) else 0
+                expected_w = round(avail_h * 360 / 640)
+                center_x = (xs.min() + xs.max()) / 2.0 if len(xs) else -1.0
+                center_y = (ys.min() + ys.max()) / 2.0 if len(ys) else -1.0
+                check(f"{device}: height-limited video excludes playlist and bottom controls",
+                      len(xs) > 0 and xs.min() >= 0 and xs.max() < avail_w and
+                      ys.min() >= 0 and ys.max() < avail_h and
+                      abs(pic_h - avail_h) <= 2 and abs(pic_w - expected_w) <= 3 and
+                      abs(pic_w / max(1, pic_h) - 360 / 640) < .02 and
+                      abs(center_x - (avail_w - 1) / 2.0) <= 2.5 and
+                      abs(center_y - (avail_h - 1) / 2.0) <= 2.5,
+                      bounds=(int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())) if len(xs) else None,
+                      size=(pic_w, pic_h), expected_w=expected_w, avail=(avail_w, avail_h))
+                key(session.hwnd, ord("L"))
+                move(session, 100, 70)
+                closed = session.shot("portrait-list-closed")
+                closed_magenta = (closed[:,:,0] > 180) & (closed[:,:,1] < 45) & (closed[:,:,2] > 180)
+                cys, cxs = np.where(closed_magenta)
+                closed_w = int(cxs.max() - cxs.min() + 1) if len(cxs) else 0
+                closed_h = int(cys.max() - cys.min() + 1) if len(cys) else 0
+                check(f"{device}: closing list restores full-height video fit",
+                      len(cxs) > 0 and abs(closed_h - ph) <= 3 and closed_h > pic_h + 20 and
+                      abs(closed_w / max(1, closed_h) - 360 / 640) < .02,
+                      closed_size=(closed_w, closed_h), with_list_height=pic_h, window=(pw, ph))
 
             with Session(exe, audio / "audio2.wav", root, device+"-audio", no_ui=False,
                          env_overrides={"JARKVIEWER_D3D_DRIVER": "warp" if device == "warp" else ""}) as session:

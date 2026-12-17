@@ -85,6 +85,7 @@ private:
     void drawInfoPanel();
     // 当前是不是"纯音频画面"（打开了但没有视频轨）：条带是否常驻也看它
     bool showsAudioScreen() const;
+    cv::Size videoViewportSize() const;
     void updateFitView();
     // GPU 完成转换、旋转、采样和合成；CPU 帧只上传一次。
     void drawFitFrame();
@@ -169,6 +170,7 @@ private:
     cv::Size viewFrameSize_{};       // 视图是按这个帧尺寸算的（换片/窗口变化要重算）
     int viewWinWidth_ = 0;
     int viewWinHeight_ = 0;
+    cv::Size viewViewportSize_{};    // 上次适应视图时的可用显示区域（含列表/底栏排除与 DPI）
     bool placeholderDirty_ = true;
     int64_t videoFramesPresented_ = 0;
     int64_t playingTimeMs_ = 0;

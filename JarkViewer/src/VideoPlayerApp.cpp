@@ -264,25 +264,56 @@ void VideoPlayerApp::updatePlaceholder() {
     placeholderDirty_ = true;
 }
 
+cv::Size VideoPlayerApp::videoViewportSize() const {
+    if (!showPlaylist_)
+        return { (std::max)(1, winWidth), (std::max)(1, winHeight) };
+    // 展开播放列表时右侧栏与底部控件条均常驻，向下取整排除两者，避免 1 像素压边。
+    const int availableWidth = (std::max)(1,
+        static_cast<int>(std::floor(static_cast<double>(winWidth) - playlistWidth())));
+    const int availableHeight = (std::max)(1,
+        static_cast<int>(std::floor(static_cast<double>(winHeight) - barHeight())));
+    return { availableWidth, availableHeight };
+}
+
 void VideoPlayerApp::updateFitView() {
     viewFrameSize_ = frame_.size();
     viewWinWidth_ = winWidth;
     viewWinHeight_ = winHeight;
+    viewViewportSize_ = videoViewportSize();
 
     if (frame_.empty() || winWidth <= 0 || winHeight <= 0)
         return;
 
-    // 适应窗口：整幅可见（条带是浮在上面的，不挤压画面）
+    // 收起列表时视频占满整窗（条带悬浮不挤压画面）；
+    // 展开列表时排除右侧播放列表与常驻底部控件条，再等比缩放并居中显示。
     const cv::Size frameSize = frame_.size();
-    const double scale = (std::min)(static_cast<double>(winWidth - playlistWidth()) / frameSize.width,
-        static_cast<double>(winHeight) / frameSize.height);
+    const cv::Size viewport = viewViewportSize_;
+    const double scale = (std::min)(
+        static_cast<double>(viewport.width) / frameSize.width,
+        static_cast<double>(viewport.height) / frameSize.height);
 
     view_ = {};
     view_.imageWidth = frameSize.width;
     view_.imageHeight = frameSize.height;
     view_.zoomBase = ZOOM_BASE;
     view_.zoom = (std::max)(int64_t{ 1 }, static_cast<int64_t>(std::llround(scale * ZOOM_BASE)));
-    view_.slideX = -static_cast<int>(std::lround(playlistWidth() / 2.0f));
+    if (showPlaylist_) {
+        // 避免四舍五入后超出可用区域 1 像素而被播放列表边界或底部控件遮挡。
+        while (view_.zoom > 1) {
+            const double factor = static_cast<double>(view_.zoom) / ZOOM_BASE;
+            if (static_cast<int>(std::llround(frameSize.width * factor)) <= viewport.width &&
+                static_cast<int>(std::llround(frameSize.height * factor)) <= viewport.height)
+                break;
+            --view_.zoom;
+        }
+        const auto centeredGeometry = jark::imageGeometry(view_, { winWidth, winHeight }, frameSize);
+        const int renderedWidth = static_cast<int>(std::round(centeredGeometry.renderedSize.width));
+        const int renderedHeight = static_cast<int>(std::round(centeredGeometry.renderedSize.height));
+        const int targetX = (std::max)(0, (viewport.width - renderedWidth) / 2);
+        const int targetY = (std::max)(0, (viewport.height - renderedHeight) / 2);
+        view_.slideX = targetX - centeredGeometry.origin.x;
+        view_.slideY = targetY - centeredGeometry.origin.y;
+    }
     view_.border = false; // 播放器不画图像边框
 }
 
@@ -319,6 +350,9 @@ void VideoPlayerApp::drawFitFrame() {
     copiedView.imageWidth = size.width;
     copiedView.imageHeight = size.height;
     copiedView.zoom = ZOOM_BASE;
+    // 对齐原始几何原点，确保软件帧与 GPU 帧/字幕在展开列表时的边界逐像素一致。
+    copiedView.slideX = geometry.origin.x - static_cast<int>(std::round((winWidth - size.width) / 2.0));
+    copiedView.slideY = geometry.origin.y - static_cast<int>(std::round((winHeight - size.height) / 2.0));
     if (PresentImage(scaled, copiedView, frameToken_))
         return;
     // CPU 画布只在软件设备/无法建立图像管线时使用；界面仍由 D3D11/WARP 呈现。
@@ -388,7 +422,8 @@ void VideoPlayerApp::DrawScene() {
         }
 
         if (!frame_.empty() && (frame_.size() != viewFrameSize_ ||
-            winWidth != viewWinWidth_ || winHeight != viewWinHeight_)) {
+            winWidth != viewWinWidth_ || winHeight != viewWinHeight_ ||
+            videoViewportSize() != viewViewportSize_)) {
             updateFitView();
             canvasChanged = true;
         }
