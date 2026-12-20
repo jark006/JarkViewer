@@ -302,6 +302,39 @@ def main():
                           next_name != current_name, current=current_name, next=next_name)
                     current_name = next_name
 
+                # Random mode keeps Previous/Next working at list boundaries:
+                # Previous returns to previously played media even on the first item,
+                # and Next switches away even on the last item.
+                if current_name == "video2.mp4":
+                    double_click(session, row_x, row_y(1))
+                    wait_file(session, "video10.mp4")
+                elif current_name != "video10.mp4":
+                    double_click(session, row_x, row_y(1))
+                    wait_file(session, "video10.mp4")
+                double_click(session, row_x, row_y(0))
+                wait_file(session, "video2.mp4")
+                click(session, bar // 2, height - bar // 2)
+                check(f"{device}: random mode previous on first item returns to last played",
+                      wait_file(session, "video10.mp4"), landed=title(session.hwnd).split(" - ", 1)[0])
+
+                double_click(session, row_x, row_y(2))
+                wait_file(session, "video20.mp4")
+                click(session, round(2.5 * bar), height - bar // 2)
+                deadline = time.monotonic() + 4
+                next_at_last = "video20.mp4"
+                while time.monotonic() < deadline:
+                    session.require_foreground()
+                    candidate = title(session.hwnd).split(" - ", 1)[0]
+                    if candidate in {"video2.mp4", "video10.mp4"}:
+                        next_at_last = candidate
+                        break
+                    time.sleep(.05)
+                check(f"{device}: random mode next enabled on last item",
+                      next_at_last in {"video2.mp4", "video10.mp4"}, landed=next_at_last)
+                click(session, bar // 2, height - bar // 2)
+                check(f"{device}: random mode previous returns to last item after random next",
+                      wait_file(session, "video20.mp4"), landed=title(session.hwnd).split(" - ", 1)[0])
+
                 (folder / "video3.mp4").write_bytes(b"intentionally invalid media")
                 key(session.hwnd, 32)
                 click(session, mode_x, height-bar//2)  # sequential
@@ -428,6 +461,74 @@ def main():
                 check(f"{device}: list wheel does not change volume or playback",
                       np.array_equal(before[:height-100,:width-sidebar-10], after[:height-100,:width-sidebar-10]) and
                       wait_file(session, "video30.mp4"))
+
+                # In random mode, Next picks randomly and Previous walks back through history.
+                large_bar = round(50 * scale)
+                large_bar_y = height - large_bar // 2
+                large_mode_x = round(3.5 * large_bar)
+                for _ in range(3):  # sequential -> reverse -> loop -> random
+                    click(session, large_mode_x, large_bar_y)
+
+                def random_step(button_x, current_idx):
+                    click(session, button_x, large_bar_y)
+                    deadline = time.monotonic() + 4
+                    while time.monotonic() < deadline:
+                        session.require_foreground()
+                        candidate = title(session.hwnd).split(" - ", 1)[0]
+                        if candidate.startswith("video") and candidate.endswith(".mp4"):
+                            number = int(candidate[5:-4])
+                            if number != current_idx:
+                                return number
+                        time.sleep(.05)
+                    return current_idx
+
+                click(session, large_bar // 2, large_bar_y)
+                time.sleep(.3)
+                check(f"{device}: random mode previous disabled without history",
+                      wait_file(session, "video30.mp4"), landed=title(session.hwnd).split(" - ", 1)[0])
+
+                cur_idx = 30
+                history_trail = [cur_idx]
+                next_seq = []
+                for _ in range(4):
+                    nxt = random_step(round(2.5 * large_bar), cur_idx)
+                    next_seq.append((cur_idx, nxt))
+                    history_trail.append(nxt)
+                    cur_idx = nxt
+                check(f"{device}: random mode next button switches randomly",
+                      all(b != a for a, b in next_seq) and
+                      any(b != (a % 60) + 1 for a, b in next_seq),
+                      steps=next_seq)
+
+                back_actual = []
+                for _ in range(4):
+                    prv = random_step(large_bar // 2, cur_idx)
+                    back_actual.append(prv)
+                    cur_idx = prv
+                check(f"{device}: random mode previous button returns along playback history",
+                      back_actual == list(reversed(history_trail[:-1])),
+                      expected=list(reversed(history_trail[:-1])), actual=back_actual)
+
+                click(session, large_bar // 2, large_bar_y)
+                time.sleep(.3)
+                check(f"{device}: random mode previous stops at start of history",
+                      wait_file(session, "video30.mp4"), landed=title(session.hwnd).split(" - ", 1)[0])
+
+                forward_actual = []
+                for _ in range(4):
+                    fwd = random_step(round(2.5 * large_bar), cur_idx)
+                    forward_actual.append(fwd)
+                    cur_idx = fwd
+                check(f"{device}: random mode next replays forward history",
+                      forward_actual == history_trail[1:],
+                      expected=history_trail[1:], actual=forward_actual)
+
+                extra_next = random_step(round(2.5 * large_bar), cur_idx)
+                check(f"{device}: random mode next picks new file past end of history",
+                      extra_next != cur_idx, previous=cur_idx, landed=extra_next)
+                back_after_extra = random_step(large_bar // 2, extra_next)
+                check(f"{device}: random mode previous returns after new random pick",
+                      back_after_extra == cur_idx, expected=cur_idx, actual=back_after_extra)
     finally:
         (root / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         print(root, flush=True)

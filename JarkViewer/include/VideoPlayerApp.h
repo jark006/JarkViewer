@@ -21,6 +21,7 @@
 #include <chrono>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "CanvasRenderer.h"
@@ -97,8 +98,13 @@ private:
     void updateCursorVisibility(int64_t now);
     void logPlaybackStatistics();
     void rebuildPlaylist(const std::wstring& path, bool refreshing = false);
-    void playPlaylistItem(int index);
+    int findPlaylistIndex(const std::wstring& path) const;
+    void recordPlaylistHistory(const std::wstring& path);
+    void prunePlaylistHistory();
+    std::pair<int, int> playlistHistoryStep(int delta) const;
+    void playPlaylistItem(int index, bool recordHistory = true);
     void switchPlaylistItem(int direction);
+    int randomOtherPlaylistIndex();
     int automaticNextPlaylistIndex();
     void cyclePlaylistMode();
     const char* playlistModeLabel() const;
@@ -132,6 +138,8 @@ private:
     std::vector<std::wstring> playlist_;
     std::vector<std::string> playlistNames_;
     std::vector<bool> playlistFailed_;
+    std::vector<std::wstring> playlistHistory_;
+    int playlistHistoryPos_ = -1;
     int playlistCurrent_ = -1;
     int playlistSelected_ = -1;
     int playlistTemporary_ = -1;

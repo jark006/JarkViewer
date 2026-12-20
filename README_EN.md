@@ -159,7 +159,7 @@ Right-click in the player window for quick access to playback, file navigation, 
 | Single-frame stepping | `A` `D`, `←` `→` while paused (audio has no frames, so it jumps by 5 seconds) |
 | Start / end | `Home` / `End` |
 | Seek | Drag the progress bar |
-| Playback mode | Cycle the bottom button through forward, reverse, repeat-all and random; forward / reverse stop at the ends, while repeat / random continue |
+| Playback mode | Cycle the bottom button through forward, reverse, repeat-all and random; forward / reverse stop at the ends, while repeat / random continue; in random mode, Previous goes back through playback history and Next picks a random file |
 | Media info | `Middle-click`, `I` or `TAB` |
 | Fullscreen | `Double-click the picture`, `F`, `F11` |
 | Open a file | `Ctrl + O` |

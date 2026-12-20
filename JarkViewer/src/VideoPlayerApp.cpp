@@ -28,6 +28,7 @@ constexpr UIStringId kPlaylistRefresh = UIStringId::RefreshList;
 constexpr UIStringId kPlaylistSkipped = UIStringId::CannotPlaySkipped;
 constexpr int64_t kRecordRevolutionMs = 30000;
 constexpr int64_t kCursorHideDelayMs = 3000;
+constexpr size_t kMaxPlaylistHistory = 1000;
 
 int64_t steadyNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -387,13 +388,21 @@ void VideoPlayerApp::DrawScene() {
         pendingAutoIndex_ = -1;
         pendingAutoAttempts_ = 0;
         if (next < static_cast<int>(playlist_.size())) {
-            playPlaylistItem(next);
-            if (!playback_.isOpen()) {
+            // 自动连播跳过坏文件时不污染历史；只有成功起播或所有重试耗尽停留时才记入历史。
+            playPlaylistItem(next, false);
+            if (playback_.isOpen()) {
+                recordPlaylistHistory(playlist_[playlistCurrent_]);
+            }
+            else {
                 playlistNotice_ = std::format("{}: {}", getUIString(kPlaylistSkipped), playlistNames_[playlistCurrent_]);
                 playlistNoticeUntilMs_ = now + 2500;
                 if (attemptsRemaining > 1) {
                     pendingAutoAttempts_ = attemptsRemaining - 1;
                     pendingAutoIndex_ = automaticNextPlaylistIndex();
+                }
+                if (pendingAutoIndex_ < 0 && playlistCurrent_ >= 0 &&
+                    playlistCurrent_ < static_cast<int>(playlist_.size())) {
+                    recordPlaylistHistory(playlist_[playlistCurrent_]);
                 }
             }
         }
@@ -1016,17 +1025,97 @@ void VideoPlayerApp::rebuildPlaylist(const std::wstring& path, bool refreshing) 
     lastPlaylistClick_ = -1;
     pendingAutoIndex_ = -1;
     pendingAutoAttempts_ = 0;
-    if (refreshing)
+    if (refreshing) {
         playlistFailed_[playlistCurrent_] = !playback_.isOpen();
+        prunePlaylistHistory();
+        if (playlistCurrent_ >= 0 && playlistCurrent_ < static_cast<int>(playlist_.size())) {
+            const auto& currentPath = playlist_[playlistCurrent_];
+            const bool matchesPos = playlistHistoryPos_ >= 0 &&
+                playlistHistoryPos_ < static_cast<int>(playlistHistory_.size()) &&
+                CompareStringOrdinal(playlistHistory_[playlistHistoryPos_].c_str(), -1,
+                    currentPath.c_str(), -1, TRUE) == CSTR_EQUAL;
+            if (!matchesPos)
+                recordPlaylistHistory(currentPath);
+        }
+    }
+    else {
+        playlistHistory_.clear();
+        playlistHistoryPos_ = -1;
+    }
     if (refreshing && playback_.atEnd())
         endHandled_ = false; // 刷新不能吞掉已经调度、尚未执行的 EOF 换片。
     ensurePlaylistItemVisible(playlistCurrent_);
     markPresentRequested();
 }
 
-void VideoPlayerApp::playPlaylistItem(int index) {
+int VideoPlayerApp::findPlaylistIndex(const std::wstring& path) const {
+    for (int i = 0; i < static_cast<int>(playlist_.size()); ++i) {
+        if (CompareStringOrdinal(playlist_[i].c_str(), -1, path.c_str(), -1, TRUE) == CSTR_EQUAL)
+            return i;
+    }
+    return -1;
+}
+
+void VideoPlayerApp::recordPlaylistHistory(const std::wstring& path) {
+    if (path.empty())
+        return;
+    if (playlistHistoryPos_ >= 0 && playlistHistoryPos_ < static_cast<int>(playlistHistory_.size())) {
+        if (CompareStringOrdinal(playlistHistory_[playlistHistoryPos_].c_str(), -1,
+            path.c_str(), -1, TRUE) == CSTR_EQUAL)
+            return;
+        playlistHistory_.resize(static_cast<size_t>(playlistHistoryPos_) + 1);
+    }
+    else {
+        playlistHistory_.clear();
+    }
+    playlistHistory_.push_back(path);
+    playlistHistoryPos_ = static_cast<int>(playlistHistory_.size()) - 1;
+    if (playlistHistory_.size() > kMaxPlaylistHistory) {
+        const size_t overflow = playlistHistory_.size() - kMaxPlaylistHistory;
+        playlistHistory_.erase(playlistHistory_.begin(),
+            playlistHistory_.begin() + static_cast<ptrdiff_t>(overflow));
+        playlistHistoryPos_ = (std::max)(0, playlistHistoryPos_ - static_cast<int>(overflow));
+    }
+}
+
+void VideoPlayerApp::prunePlaylistHistory() {
+    std::vector<std::wstring> cleaned;
+    cleaned.reserve(playlistHistory_.size());
+    int newPos = -1;
+    for (int i = 0; i < static_cast<int>(playlistHistory_.size()); ++i) {
+        const auto& entry = playlistHistory_[i];
+        if (findPlaylistIndex(entry) >= 0) {
+            const bool sameAsLast = !cleaned.empty() &&
+                CompareStringOrdinal(cleaned.back().c_str(), -1, entry.c_str(), -1, TRUE) == CSTR_EQUAL;
+            if (!sameAsLast)
+                cleaned.push_back(entry);
+        }
+        if (i <= playlistHistoryPos_ && !cleaned.empty())
+            newPos = static_cast<int>(cleaned.size()) - 1;
+    }
+    playlistHistory_ = std::move(cleaned);
+    playlistHistoryPos_ = newPos;
+}
+
+std::pair<int, int> VideoPlayerApp::playlistHistoryStep(int delta) const {
+    if (delta == 0 || playlistHistoryPos_ < 0 ||
+        playlistHistoryPos_ >= static_cast<int>(playlistHistory_.size()))
+        return { -1, -1 };
+    const int step = delta < 0 ? -1 : 1;
+    for (int pos = playlistHistoryPos_ + step;
+        pos >= 0 && pos < static_cast<int>(playlistHistory_.size());
+        pos += step) {
+        const int index = findPlaylistIndex(playlistHistory_[pos]);
+        if (index >= 0 && index != playlistCurrent_)
+            return { pos, index };
+    }
+    return { -1, -1 };
+}
+
+void VideoPlayerApp::playPlaylistItem(int index, bool recordHistory) {
     if (index < 0 || index >= static_cast<int>(playlist_.size()))
         return;
+    bool removedTemporary = false;
     if (playlistTemporary_ >= 0 && playlistTemporary_ != index) {
         const int removed = playlistTemporary_;
         playlist_.erase(playlist_.begin() + removed);
@@ -1035,17 +1124,55 @@ void VideoPlayerApp::playPlaylistItem(int index) {
         if (index > removed)
             --index;
         playlistTemporary_ = -1;
+        removedTemporary = true;
     }
     playlistCurrent_ = index;
     playlistSelected_ = index;
     startFile(playlist_[index]);
     playlistFailed_[index] = !playback_.isOpen();
+    if (recordHistory)
+        recordPlaylistHistory(playlist_[index]);
+    if (removedTemporary)
+        prunePlaylistHistory();
     if (!playlistHovered_)
         ensurePlaylistItemVisible(index);
 }
 
+int VideoPlayerApp::randomOtherPlaylistIndex() {
+    const int count = static_cast<int>(playlist_.size());
+    if (count <= 1 || playlistCurrent_ < 0 || playlistCurrent_ >= count)
+        return -1;
+    std::uniform_int_distribution<int> chooseOther(0, count - 2);
+    int index = chooseOther(playlistRandom_);
+    if (index >= playlistCurrent_)
+        ++index;
+    return index;
+}
+
 void VideoPlayerApp::switchPlaylistItem(int direction) {
-    playPlaylistItem(playlistCurrent_ + direction);
+    if (playlistMode_ == PlaylistMode::Random) {
+        if (direction < 0) {
+            const auto [historyPos, index] = playlistHistoryStep(-1);
+            if (index >= 0) {
+                playlistHistoryPos_ = historyPos;
+                playPlaylistItem(index, false);
+            }
+            return;
+        }
+        if (direction > 0) {
+            const auto [historyPos, index] = playlistHistoryStep(1);
+            if (index >= 0) {
+                playlistHistoryPos_ = historyPos;
+                playPlaylistItem(index, false);
+            }
+            else {
+                playPlaylistItem(randomOtherPlaylistIndex(), true);
+            }
+            return;
+        }
+        return;
+    }
+    playPlaylistItem(playlistCurrent_ + direction, true);
 }
 
 int VideoPlayerApp::automaticNextPlaylistIndex() {
@@ -1061,15 +1188,7 @@ int VideoPlayerApp::automaticNextPlaylistIndex() {
     case PlaylistMode::Loop:
         return (playlistCurrent_ + 1) % count;
     case PlaylistMode::Random:
-        if (count <= 1)
-            return playlistCurrent_;
-        else {
-            std::uniform_int_distribution<int> chooseOther(0, count - 2);
-            int index = chooseOther(playlistRandom_);
-            if (index >= playlistCurrent_)
-                ++index;
-            return index;
-        }
+        return count <= 1 ? playlistCurrent_ : randomOtherPlaylistIndex();
     }
     return -1;
 }
@@ -1300,10 +1419,21 @@ int VideoPlayerApp::controlButtonAt(int x, int y) const {
 }
 
 bool VideoPlayerApp::controlButtonEnabled(int index) const {
+    const int count = static_cast<int>(playlist_.size());
+    if (playlistMode_ == PlaylistMode::Random) {
+        switch (index) {
+        case 0: return playlistHistoryStep(-1).second >= 0;
+        case 1: return playback_.isOpen();
+        case 2: return count > 1 && playlistCurrent_ >= 0 && playlistCurrent_ < count;
+        case 3:
+        case 4: return true;
+        default: return false;
+        }
+    }
     switch (index) {
     case 0: return playlistCurrent_ > 0;
     case 1: return playback_.isOpen();
-    case 2: return playlistCurrent_ >= 0 && playlistCurrent_ + 1 < static_cast<int>(playlist_.size());
+    case 2: return playlistCurrent_ >= 0 && playlistCurrent_ + 1 < count;
     case 3:
     case 4: return true;
     default: return false;
