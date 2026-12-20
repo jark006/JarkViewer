@@ -46,7 +46,7 @@ public:
             return;
         }
 
-        colorMode_ = 1;
+        colorMode_ = static_cast<uint32_t>(jark::ColorMode::Color);
         setModeDefaults();
         invert_ = false;
 
@@ -143,6 +143,16 @@ public:
             "极端长宽比预览短边至少为 1 像素");
         check(ditherPreviewLayout({ 100, 100 }, {}, { 0, 600 }, { 1, 1 }).pixels.empty(),
             "空预览区域不创建位图");
+
+        PrintWindow defaultWindow;
+        cv::Mat colorSample(32, 48, CV_8UC3, cv::Scalar(20, 120, 230));
+        defaultWindow.open(colorSample, 0);
+        const auto defaultPreview = defaultWindow.makePreviewImage(colorSample.size());
+        check(defaultWindow.colorMode_ == static_cast<uint32_t>(jark::ColorMode::Color) &&
+            defaultWindow.brightness_ == 100 && defaultWindow.contrast_ == 100 && !defaultWindow.invert_ &&
+            defaultPreview.size() == colorSample.size() &&
+            defaultPreview.at<cv::Vec3b>(16, 24) == cv::Vec3b(20, 120, 230),
+            "打开打印窗口默认进入彩色模式并保持彩色预览");
 
         PrintWindow preview;
         cv::Mat backing(67, 103, CV_8UC3);
@@ -585,6 +595,6 @@ private:
     int contrast_ = 100;
     float brightnessWheelRemainder_ = 0.0f;
     float contrastWheelRemainder_ = 0.0f;
-    uint32_t colorMode_ = 1;
+    uint32_t colorMode_ = static_cast<uint32_t>(jark::ColorMode::Color);
     bool invert_ = false;
 };

@@ -372,6 +372,7 @@ void UiHost::applyTheme() {
 
         colors[ImGuiCol_Text] = hex(0xFFE6E7EA);
         colors[ImGuiCol_TextDisabled] = hex(0xFF8A8D96);
+        colors[ImGuiCol_TextLink] = hex(0xFF4B95E8);
         colors[ImGuiCol_Separator] = hex(0xFF3A3D45);
 
         colors[ImGuiCol_SliderGrab] = hex(accent);
@@ -420,14 +421,18 @@ void UiHost::applyTheme() {
         colors[ImGuiCol_HeaderHovered] = mix(bgDeep, hex(accent), 0.45f);
         colors[ImGuiCol_HeaderActive] = mix(bgDeep, hex(accent), 0.65f);
 
-        colors[ImGuiCol_Tab] = bgDeep;
-        colors[ImGuiCol_TabHovered] = mix(bgDeep, hex(accent), 0.35f);
-        colors[ImGuiCol_TabSelected] = bgLight;
-        colors[ImGuiCol_TabDimmed] = bgDeep;
-        colors[ImGuiCol_TabDimmedSelected] = mix(bgDeep, ImVec4(1, 1, 1, 1), 0.5f);
+        const ImVec4 tabIdle = hex(0xFFE3E7EE);
+        colors[ImGuiCol_Tab] = tabIdle;
+        colors[ImGuiCol_TabHovered] = mix(tabIdle, hex(accent), 0.62f);
+        colors[ImGuiCol_TabSelected] = mix(tabIdle, hex(accent), 0.45f);
+        colors[ImGuiCol_TabSelectedOverline] = hex(accent);
+        colors[ImGuiCol_TabDimmed] = tabIdle;
+        colors[ImGuiCol_TabDimmedSelected] = mix(tabIdle, hex(accent), 0.35f);
+        colors[ImGuiCol_TabDimmedSelectedOverline] = mix(tabIdle, hex(accent), 0.60f);
 
         colors[ImGuiCol_Text] = hex(0xFF1F2126);
         colors[ImGuiCol_TextDisabled] = hex(0xFF868A93);
+        colors[ImGuiCol_TextLink] = hex(0xFF0969DA);
         colors[ImGuiCol_Separator] = hex(0xFFD3D7DE);
 
         colors[ImGuiCol_SliderGrab] = hex(accent);

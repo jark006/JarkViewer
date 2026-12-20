@@ -36,7 +36,6 @@ std::wstring_view appName = L"JarkViewer";
 std::wstring_view appVersion = L"v2.1";
 constinit int appVersionCode = 20100; // 主版本*10000 + 次版本*100 + 修订版本
 
-std::wstring_view jarkLink = L"https://github.com/jark006";
 std::wstring_view RepositoryLink = L"https://github.com/jark006/JarkViewer";
 std::wstring_view BaiduLink = L"https://pan.baidu.com/s/1ka7p__WVw2du3mnOfqWceQ?pwd=6666"; // 密码 6666
 std::wstring_view LanzouLink = L"https://jark006.lanzout.com/b0ko7mczg"; // 密码 6666

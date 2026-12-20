@@ -23,7 +23,6 @@
 #include <vector>
 
 extern std::wstring_view appVersion;
-extern std::wstring_view jarkLink;
 extern std::wstring_view RepositoryLink;
 extern std::wstring_view BaiduLink;
 extern std::wstring_view LanzouLink;
@@ -96,7 +95,9 @@ public:
 
         bool open = true;
         auto& host = jark::ui::UiHost::instance();
-        if (!host.beginModalWindow(title.c_str(), &open, { 640.0f * scale, 580.0f * scale })) {
+        // 外层窗口禁止滚动，固定顶部标签栏，各标签页正文在独立子区域内滚动。
+        if (!host.beginModalWindow(title.c_str(), &open, { 640.0f * scale, 580.0f * scale },
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
             if (!open)
                 close();
             host.endModalWindow(visible_);
@@ -200,126 +201,129 @@ private:
         auto& parameter = GlobalVar::settingParameter;
         const float scale = jark::ui::UiHost::instance().scale();
 
-        // 勾选项排成 2 列（偶数下标在左列）。ImGui 没有等宽列：第二列起点取第一列
-        // （偶数下标项）中最长文本的宽度，再补上勾选框本身（框宽 + 框与文本间距）和一个列间距。
-        bool reverseWasdPan = parameter.reverseWasdPan != 0;
-        struct CheckItem {
-            const char* label;
-            bool* value;
-        };
-        const CheckItem checkItems[] = {
-            { getUIString(UIStringId::RotateAnimation), &parameter.isAllowRotateAnimation },
-            { getUIString(UIStringId::ZoomAnimation), &parameter.isAllowZoomAnimation },
-            { getUIString(UIStringId::ConfirmBeforeDelete), &parameter.isNoteBeforeDelete },
-            { getUIString(UIStringId::ICCColorManagement), &parameter.enableColorManagement },
-            { getUIString(UIStringId::PreferOneToOneDisplay), &parameter.isOneToOnePreferred },
-            { getUIString(kStrShowNavigator), &parameter.showNavigator },
-            { getUIString(UIStringId::PlayLivePhotoSound), &parameter.livePhotoAutoPlaySound }, // 实况自动播放声音（默认静音）
-            { getUIString(kStrStopAtLast), &parameter.stopAtListEnd },          // 到最后一张停住
-            { getUIString(kStrBlackFullscreen), &parameter.blackFullscreenBackground }, // 全屏纯黑背景
-            { getUIString(kStrSmoothZoom), &parameter.enableZoomSmoothing },
-            { getUIString(kStrVideoHardwareDecode), &parameter.allowVideoHardwareDecode }, // 视频硬解（默认开）
-            { getUIString(kStrReverseWasdPan), &reverseWasdPan },
-            { getUIString(UIStringId::HDRDisplay), &parameter.enableHdrDisplay },
-        };
-        float secondColumn = 0.0f;
-        for (int index = 0; index < IM_ARRAYSIZE(checkItems); index += 2)
-            secondColumn = (std::max)(secondColumn, ImGui::CalcTextSize(checkItems[index].label).x);
-        secondColumn += ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
-            2.0f * ImGui::GetStyle().ItemSpacing.x;
+        if (ImGui::BeginChild("generalContent", { 0, 0 }, ImGuiChildFlags_None)) {
+            // 勾选项排成 2 列（偶数下标在左列）。ImGui 没有等宽列：第二列起点取第一列
+            // （偶数下标项）中最长文本的宽度，再补上勾选框本身（框宽 + 框与文本间距）和一个列间距。
+            bool reverseWasdPan = parameter.reverseWasdPan != 0;
+            struct CheckItem {
+                const char* label;
+                bool* value;
+            };
+            const CheckItem checkItems[] = {
+                { getUIString(UIStringId::RotateAnimation), &parameter.isAllowRotateAnimation },
+                { getUIString(UIStringId::ZoomAnimation), &parameter.isAllowZoomAnimation },
+                { getUIString(UIStringId::ConfirmBeforeDelete), &parameter.isNoteBeforeDelete },
+                { getUIString(UIStringId::ICCColorManagement), &parameter.enableColorManagement },
+                { getUIString(UIStringId::PreferOneToOneDisplay), &parameter.isOneToOnePreferred },
+                { getUIString(kStrShowNavigator), &parameter.showNavigator },
+                { getUIString(UIStringId::PlayLivePhotoSound), &parameter.livePhotoAutoPlaySound }, // 实况自动播放声音（默认静音）
+                { getUIString(kStrStopAtLast), &parameter.stopAtListEnd },          // 到最后一张停住
+                { getUIString(kStrBlackFullscreen), &parameter.blackFullscreenBackground }, // 全屏纯黑背景
+                { getUIString(kStrSmoothZoom), &parameter.enableZoomSmoothing },
+                { getUIString(kStrVideoHardwareDecode), &parameter.allowVideoHardwareDecode }, // 视频硬解（默认开）
+                { getUIString(kStrReverseWasdPan), &reverseWasdPan },
+                { getUIString(UIStringId::HDRDisplay), &parameter.enableHdrDisplay },
+            };
+            float secondColumn = 0.0f;
+            for (int index = 0; index < IM_ARRAYSIZE(checkItems); index += 2)
+                secondColumn = (std::max)(secondColumn, ImGui::CalcTextSize(checkItems[index].label).x);
+            secondColumn += ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+                2.0f * ImGui::GetStyle().ItemSpacing.x;
 
-        for (int index = 0; index < IM_ARRAYSIZE(checkItems); ++index) {
-            if (index % 2)
-                ImGui::SameLine(secondColumn);
-            ImGui::Checkbox(checkItems[index].label, checkItems[index].value);
+            for (int index = 0; index < IM_ARRAYSIZE(checkItems); ++index) {
+                if (index % 2)
+                    ImGui::SameLine(secondColumn);
+                ImGui::Checkbox(checkItems[index].label, checkItems[index].value);
+            }
+            parameter.reverseWasdPan = reverseWasdPan ? 1u : 0u;
+
+            ImGui::Spacing();
+            drawRadioRow(UIStringId::SwitchAnimationLabel, { getUIString(UIStringId::Off), getUIString(UIStringId::Vertical), getUIString(UIStringId::Horizontal) }, &parameter.switchImageAnimationMode, 0);
+
+            ImGui::Spacing();
+            drawRadioRow(kStrSortMode, { getUIString(kStrSortName), getUIString(kStrSortTime),
+                getUIString(kStrSortSize) }, &parameter.sortMode, 0);
+
+            ImGui::Spacing();
+            drawRadioRow(UIStringId::SlideshowOrder, { getUIString(UIStringId::Forward), getUIString(UIStringId::Backward), getUIString(UIStringId::Random) }, &parameter.pptOrder, 0);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(160.0f * scale);
+            int timeout = static_cast<int>(parameter.pptTimeout);
+            if (ImGui::SliderInt(std::string("##ppt").c_str(), &timeout, 1, 60, "%d s")) {
+                parameter.pptTimeout = static_cast<uint32_t>(std::clamp(timeout, 1, 300));
+            }
+
+            ImGui::Spacing();
+            drawRadioRow(UIStringId::Theme, { getUIString(UIStringId::System), getUIString(UIStringId::Light), getUIString(UIStringId::Dark) }, &parameter.UI_Mode, 0);
+
+            ImGui::Spacing();
+            drawRadioRow(UIStringId::Language,
+                { std::string(jark::languageDisplayName(jark::Language::SimplifiedChinese)),
+                  std::string(jark::languageDisplayName(jark::Language::TraditionalChinese)),
+                  std::string(jark::languageDisplayName(jark::Language::English)),
+                  std::string(jark::languageDisplayName(jark::Language::Japanese)),
+                  std::string(jark::languageDisplayName(jark::Language::Korean)),
+                  std::string(jark::languageDisplayName(jark::Language::Russian)),
+                  std::string(jark::languageDisplayName(jark::Language::French)),
+                  std::string(jark::languageDisplayName(jark::Language::German)),
+                  std::string(jark::languageDisplayName(jark::Language::Spanish)),
+                  std::string(jark::languageDisplayName(jark::Language::Portuguese)),
+                  std::string(jark::languageDisplayName(jark::Language::Hindi)) },
+                &parameter.UI_LANG, 0);
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(jarkUtils::wstringToUtf8(
+                getUIStringW(UIStringWideId::CopyToTargetFolder).str()).c_str());
+            ImGui::SameLine();
+            if (ImGui::Button(jarkUtils::wstringToUtf8(
+                getUIStringW(UIStringWideId::ChooseTargetFolder).str()).c_str())) {
+                const std::wstring chosen = jarkUtils::SelectFolder(GetActiveWindow());
+                if (!chosen.empty())
+                    parameter.copyTargetDir = chosen;
+            }
+            if (!parameter.copyTargetDir.empty())
+                ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(parameter.copyTargetDir).c_str());
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(jarkUtils::wstringToUtf8(
+                getUIStringW(UIStringWideId::OpenWithExternalEditor).str()).c_str());
+            ImGui::SameLine();
+            if (ImGui::Button(jarkUtils::wstringToUtf8(
+                getUIStringW(UIStringWideId::ChooseExternalEditor).str()).c_str())) {
+                const std::wstring chosen = jarkUtils::SelectFile(GetActiveWindow(), UIStringWideId::ChooseExternalEditor);
+                if (!chosen.empty())
+                    parameter.externalEditor = chosen;
+            }
+            if (!parameter.externalEditor.empty())
+                ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(parameter.externalEditor).c_str());
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            auto& thumbnails = jark::ThumbnailService::instance();
+            const auto stats = thumbnails.stats();
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s: %zu / 1000, %.1f MiB", getUIString(kStrThumbnailCache),
+                stats.entries, stats.bytes / (1024.0 * 1024.0));
+            ImGui::SameLine();
+            ImGui::BeginDisabled(stats.clearState == jark::ClearState::Pending);
+            if (ImGui::Button(getUIString(kStrClearCache)))
+                thumbnails.clear();
+            ImGui::EndDisabled();
+            if (stats.clearState == jark::ClearState::Pending)
+                ImGui::TextDisabled("%s", getUIString(kStrClearingCache));
+            else if (stats.clearState == jark::ClearState::Done)
+                ImGui::TextDisabled("%s", getUIString(kStrCacheCleared));
+            else if (stats.clearState == jark::ClearState::Failed)
+                ImGui::TextWrapped("%s", getUIString(kStrClearCacheFailed));
+            else if (!stats.diskAvailable)
+                ImGui::TextWrapped("%s", getUIString(kStrMemoryCacheOnly));
         }
-        parameter.reverseWasdPan = reverseWasdPan ? 1u : 0u;
-
-        ImGui::Spacing();
-        drawRadioRow(UIStringId::SwitchAnimationLabel, { getUIString(UIStringId::Off), getUIString(UIStringId::Vertical), getUIString(UIStringId::Horizontal) }, &parameter.switchImageAnimationMode, 0);
-
-        ImGui::Spacing();
-        drawRadioRow(kStrSortMode, { getUIString(kStrSortName), getUIString(kStrSortTime),
-            getUIString(kStrSortSize) }, &parameter.sortMode, 0);
-
-        ImGui::Spacing();
-        drawRadioRow(UIStringId::SlideshowOrder, { getUIString(UIStringId::Forward), getUIString(UIStringId::Backward), getUIString(UIStringId::Random) }, &parameter.pptOrder, 0);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(160.0f * scale);
-        int timeout = static_cast<int>(parameter.pptTimeout);
-        if (ImGui::SliderInt(std::string("##ppt").c_str(), &timeout, 1, 60, "%d s")) {
-            parameter.pptTimeout = static_cast<uint32_t>(std::clamp(timeout, 1, 300));
-        }
-
-        ImGui::Spacing();
-        drawRadioRow(UIStringId::Theme, { getUIString(UIStringId::System), getUIString(UIStringId::Light), getUIString(UIStringId::Dark) }, &parameter.UI_Mode, 0);
-
-        ImGui::Spacing();
-        drawRadioRow(UIStringId::Language,
-            { std::string(jark::languageDisplayName(jark::Language::SimplifiedChinese)),
-              std::string(jark::languageDisplayName(jark::Language::TraditionalChinese)),
-              std::string(jark::languageDisplayName(jark::Language::English)),
-              std::string(jark::languageDisplayName(jark::Language::Japanese)),
-              std::string(jark::languageDisplayName(jark::Language::Korean)),
-              std::string(jark::languageDisplayName(jark::Language::Russian)),
-              std::string(jark::languageDisplayName(jark::Language::French)),
-              std::string(jark::languageDisplayName(jark::Language::German)),
-              std::string(jark::languageDisplayName(jark::Language::Spanish)),
-              std::string(jark::languageDisplayName(jark::Language::Portuguese)),
-              std::string(jark::languageDisplayName(jark::Language::Hindi)) },
-            &parameter.UI_LANG, 0);
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(jarkUtils::wstringToUtf8(
-            getUIStringW(UIStringWideId::CopyToTargetFolder).str()).c_str());
-        ImGui::SameLine();
-        if (ImGui::Button(jarkUtils::wstringToUtf8(
-            getUIStringW(UIStringWideId::ChooseTargetFolder).str()).c_str())) {
-            const std::wstring chosen = jarkUtils::SelectFolder(GetActiveWindow());
-            if (!chosen.empty())
-                parameter.copyTargetDir = chosen;
-        }
-        if (!parameter.copyTargetDir.empty())
-            ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(parameter.copyTargetDir).c_str());
-
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(jarkUtils::wstringToUtf8(
-            getUIStringW(UIStringWideId::OpenWithExternalEditor).str()).c_str());
-        ImGui::SameLine();
-        if (ImGui::Button(jarkUtils::wstringToUtf8(
-            getUIStringW(UIStringWideId::ChooseExternalEditor).str()).c_str())) {
-            const std::wstring chosen = jarkUtils::SelectFile(GetActiveWindow(), UIStringWideId::ChooseExternalEditor);
-            if (!chosen.empty())
-                parameter.externalEditor = chosen;
-        }
-        if (!parameter.externalEditor.empty())
-            ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(parameter.externalEditor).c_str());
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-        auto& thumbnails = jark::ThumbnailService::instance();
-        const auto stats = thumbnails.stats();
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s: %zu / 1000, %.1f MiB", getUIString(kStrThumbnailCache),
-            stats.entries, stats.bytes / (1024.0 * 1024.0));
-        ImGui::SameLine();
-        ImGui::BeginDisabled(stats.clearState == jark::ClearState::Pending);
-        if (ImGui::Button(getUIString(kStrClearCache)))
-            thumbnails.clear();
-        ImGui::EndDisabled();
-        if (stats.clearState == jark::ClearState::Pending)
-            ImGui::TextDisabled("%s", getUIString(kStrClearingCache));
-        else if (stats.clearState == jark::ClearState::Done)
-            ImGui::TextDisabled("%s", getUIString(kStrCacheCleared));
-        else if (stats.clearState == jark::ClearState::Failed)
-            ImGui::TextWrapped("%s", getUIString(kStrClearCacheFailed));
-        else if (!stats.diskAvailable)
-            ImGui::TextWrapped("%s", getUIString(kStrMemoryCacheOnly));
+        ImGui::EndChild();
 
         applySideEffects();
     }
@@ -597,81 +601,102 @@ private:
 
     void drawAboutPage() {
         const float scale = jark::ui::UiHost::instance().scale();
-        ImGui::Spacing();
+        if (ImGui::BeginChild("aboutContent", { 0, 0 }, ImGuiChildFlags_None)) {
+            ImGui::Spacing();
 
-        // 软件图标：从老版本关于页的贴图里抠出来的（透明底，深浅主题通用）
-        if (const ImTextureID icon = aboutIconTexture()) {
-            const float iconSize = 96.0f * scale;
-            ImGui::Image(icon, { iconSize, iconSize });
+            // 软件图标：从老版本关于页的贴图里抠出来的（透明底，深浅主题通用）
+            const auto drawRepoLink = [&]() {
+                const std::string repoUrl = jarkUtils::wstringToUtf8(RepositoryLink);
+                ImGui::TextDisabled("GitHub");
+                ImGui::SameLine(0.0f, 6.0f * scale);
+                const ImVec2 linkPos = ImGui::GetCursorScreenPos();
+                const ImVec2 linkSize = ImGui::CalcTextSize(repoUrl.c_str());
+                const bool clicked = ImGui::InvisibleButton("##repoLink", linkSize);
+                const bool hovered = ImGui::IsItemHovered();
+                const bool active = ImGui::IsItemActive();
+                if (hovered)
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImVec4 linkColor = ImGui::GetStyleColorVec4(ImGuiCol_TextLink);
+                if (active || hovered) {
+                    float h = 0.0f, s = 0.0f, v = 0.0f;
+                    ImGui::ColorConvertRGBtoHSV(linkColor.x, linkColor.y, linkColor.z, h, s, v);
+                    v = (std::min)(1.0f, v + (active ? 0.25f : 0.15f));
+                    ImGui::ColorConvertHSVtoRGB(h, s, v, linkColor.x, linkColor.y, linkColor.z);
+                }
+                ImGui::GetWindowDrawList()->AddText(linkPos, ImGui::GetColorU32(linkColor), repoUrl.c_str());
+                if (clicked)
+                    jarkUtils::openUrl(RepositoryLink.data());
+                ImGui::SetItemTooltip(getUIString(UIStringId::ImGuiOpenLink), repoUrl.c_str());
+                if (ImGui::BeginPopupContextItem()) {
+                    if (ImGui::MenuItem(getUIString(UIStringId::ImGuiCopyLink)))
+                        ImGui::SetClipboardText(repoUrl.c_str());
+                    ImGui::EndPopup();
+                }
+            };
+            if (const ImTextureID icon = aboutIconTexture()) {
+                const float iconSize = 96.0f * scale;
+                ImGui::Image(icon, { iconSize, iconSize });
 
+                ImGui::SameLine();
+                ImGui::BeginGroup();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10.0f * scale);
+
+                // 标题字号放大：PushFont 要传“未乘全局缩放”的字号，放大会被算两次
+                ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.5f);
+                ImGui::TextUnformatted("JarkViewer");
+                const float afterTitleY = ImGui::GetCursorPosY();   // 局部坐标（已在下一行）
+                ImGui::PopFont();
+
+                // 版本号贴着大标题的底边（同行时 ImGui 按行顶对齐，字号不同会显得悬空）
+                ImGui::SameLine(0.0f, 10.0f * scale);
+                ImGui::SetCursorPosY(afterTitleY - ImGui::GetStyle().ItemSpacing.y - ImGui::GetFontSize());
+                ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(appVersion).c_str());
+                ImGui::TextDisabled("%s %s UTC+8", getUIString(UIStringId::BuildTime), std::string(jarkUtils::COMPILE_DATE_TIME).c_str());
+                drawRepoLink();
+                ImGui::EndGroup();
+            }
+            else {
+                ImGui::TextUnformatted("JarkViewer");
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(appVersion).c_str());
+                ImGui::TextDisabled("%s %s UTC+8", getUIString(UIStringId::BuildTime), std::string(jarkUtils::COMPILE_DATE_TIME).c_str());
+                drawRepoLink();
+            }
+
+            // 软件简介（正文色，超宽自动换行）
+            ImGui::TextWrapped("%s", getUIString(kStrAboutIntro));
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            drawUpdateSection();
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            const float buttonWidth = 200.0f * scale;
+
+            // 网盘分发单独一组（百度网盘与蓝奏云的提取码均为 6666）
+            ImGui::TextDisabled("%s", getUIString(kStrNetdiskHint));
+            if (ImGui::Button(getUIString(UIStringId::BaiduNetdisk), { buttonWidth, 0 }))
+                jarkUtils::openUrl(BaiduLink.data());
             ImGui::SameLine();
-            ImGui::BeginGroup();
-            ImGui::Dummy({ 0.0f, 8.0f * scale });
+            if (ImGui::Button(getUIString(UIStringId::LanzouCloud), { buttonWidth, 0 }))
+                jarkUtils::openUrl(LanzouLink.data());
 
-            // 标题字号放大：PushFont 要传“未乘全局缩放”的字号，放大会被算两次
-            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.5f);
-            ImGui::TextUnformatted("JarkViewer");
-            const float afterTitleY = ImGui::GetCursorPosY();   // 局部坐标（已在下一行）
-            ImGui::PopFont();
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
 
-            // 版本号贴着大标题的底边（同行时 ImGui 按行顶对齐，字号不同会显得悬空）
-            ImGui::SameLine(0.0f, 10.0f * scale);
-            ImGui::SetCursorPosY(afterTitleY - ImGui::GetStyle().ItemSpacing.y - ImGui::GetFontSize());
-            ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(appVersion).c_str());
-            ImGui::TextDisabled("%s %s UTC+8", getUIString(UIStringId::BuildTime), std::string(jarkUtils::COMPILE_DATE_TIME).c_str());
-            ImGui::EndGroup();
+            // 开源许可与三方组件
+            ImGui::TextDisabled("%s: GPL-3.0", getUIString(kStrAboutLicense));
+            ImGui::TextDisabled("%s", getUIString(kStrAboutComponents));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", std::string(kAboutComponents).c_str());
+            ImGui::PopStyleColor();
         }
-        else {
-            ImGui::TextUnformatted("JarkViewer");
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(appVersion).c_str());
-            ImGui::TextDisabled("%s %s UTC+8", getUIString(UIStringId::BuildTime), std::string(jarkUtils::COMPILE_DATE_TIME).c_str());
-        }
-
-        // 软件简介（正文色，超宽自动换行）
-        ImGui::TextWrapped("%s", getUIString(kStrAboutIntro));
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-        drawUpdateSection();
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        const float buttonWidth = 200.0f * scale;
-
-        // 相关链接（个人主页与项目仓库）
-        ImGui::TextDisabled("%s", getUIString(kStrAboutLinks));
-        if (ImGui::Button("Jark006", { buttonWidth, 0 }))
-            jarkUtils::openUrl(jarkLink.data());
-        ImGui::SameLine();
-        if (ImGui::Button("GitHub", { buttonWidth, 0 }))
-            jarkUtils::openUrl(RepositoryLink.data());
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // 网盘分发单独一组（百度网盘与蓝奏云的提取码均为 6666）
-        ImGui::TextDisabled("%s", getUIString(kStrNetdiskHint));
-        if (ImGui::Button(getUIString(UIStringId::BaiduNetdisk), { buttonWidth, 0 }))
-            jarkUtils::openUrl(BaiduLink.data());
-        ImGui::SameLine();
-        if (ImGui::Button(getUIString(UIStringId::LanzouCloud), { buttonWidth, 0 }))
-            jarkUtils::openUrl(LanzouLink.data());
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // 开源许可与三方组件
-        ImGui::TextDisabled("%s: GPL-3.0", getUIString(kStrAboutLicense));
-        ImGui::TextDisabled("%s", getUIString(kStrAboutComponents));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s", std::string(kAboutComponents).c_str());
-        ImGui::PopStyleColor();
+        ImGui::EndChild();
     }
 
     void drawUpdateSection() {
@@ -764,7 +789,6 @@ private:
     static constexpr UIStringId kStrVideoHardwareDecode = UIStringId::HardwareVideoDecoding; // 视频硬件解码
     static constexpr UIStringId kStrReverseWasdPan = UIStringId::ReverseWASDPanning;
     static constexpr UIStringId kStrNetdiskHint = UIStringId::NetdiskDistributionExtractionCode;
-    static constexpr UIStringId kStrAboutLinks = UIStringId::Links;
     static constexpr UIStringId kStrAboutIntro = UIStringId::ALightweightNativeImage;
     static constexpr UIStringId kStrAboutLicense = UIStringId::License;
     static constexpr UIStringId kStrAboutComponents = UIStringId::OpenSourceComponents;
