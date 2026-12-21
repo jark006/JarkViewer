@@ -1002,6 +1002,21 @@ namespace {
             "进入预览带区域立即展开（无需移到最底部）");
         check(stripOverlay.mouseDown({ 640, 740 }, 1).selected == 12, "展开后当前图片位于控件水平正中");
         check(stripOverlay.mouseUp(1).handled, "预览带吞掉对应的抬起");
+        // 预览带滚轮每格只移动一张，高精度滚轮按 WHEEL_DELTA 累积
+        const auto wheelNext = stripOverlay.mouseWheel({ 640, 740 }, -WHEEL_DELTA);
+        check(wheelNext.handled && wheelNext.redraw && stripOverlay.mouseDown({ 640, 740 }, 1).selected == 13,
+            "预览带向下滚轮一格恰好右移一张");
+        stripOverlay.mouseUp(1);
+        const auto wheelPrev = stripOverlay.mouseWheel({ 640, 740 }, WHEEL_DELTA);
+        check(wheelPrev.handled && wheelPrev.redraw && stripOverlay.mouseDown({ 640, 740 }, 1).selected == 12,
+            "预览带向上滚轮一格恰好左移一张");
+        stripOverlay.mouseUp(1);
+        stripOverlay.mouseWheel({ 640, 740 }, -(WHEEL_DELTA / 2));
+        check(stripOverlay.mouseDown({ 640, 740 }, 1).selected == 12, "高精度滚轮不足一格不提前移动");
+        stripOverlay.mouseUp(1);
+        stripOverlay.mouseWheel({ 640, 740 }, -(WHEEL_DELTA / 2));
+        check(stripOverlay.mouseDown({ 640, 740 }, 1).selected == 13, "高精度滚轮累计满一格恰好移动一张");
+        stripOverlay.mouseUp(1);
 
         // 靠近列表开头：往前没有图片的位置留空，当前图片仍然居中
         ui::NavigationOverlay stripEdgeOverlay;
@@ -1012,6 +1027,11 @@ namespace {
         check(stripEdgeOverlay.mouseDown({ 132, 740 }, 1).selected == -1, "往前没有图片的位置留空且不可点");
         check(stripEdgeOverlay.mouseUp(1).handled, "留空位置上的按下仍由预览带收尾");
         check(stripEdgeOverlay.mouseDown({ 640, 740 }, 1).selected == 0, "数量不足时当前图片仍在正中");
+        stripEdgeOverlay.mouseUp(1);
+        stripEdgeOverlay.mouseWheel({ 640, 740 }, WHEEL_DELTA + WHEEL_DELTA / 2);
+        stripEdgeOverlay.mouseWheel({ 640, 740 }, -WHEEL_DELTA);
+        check(stripEdgeOverlay.mouseDown({ 640, 740 }, 1).selected == 1,
+            "顶到左端后不积压余量，反向滚动一格立即右移一张");
         stripEdgeOverlay.mouseUp(1);
 
         // 悬停鸟瞰面板不应展开预览带（否则面板会被顶上去，难以操作）

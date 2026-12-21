@@ -161,6 +161,7 @@ NavigationOverlay::Event NavigationOverlay::mouseMove(cv::Point point, bool canv
     const bool visible = overPanel ? stripVisible_ : contains(strip_, point);
     if (stripVisible_ != visible) {
         stripVisible_ = visible;
+        wheelRemainder_ = 0;
         // 展开时把当前图片放到控件水平正中（两侧图片不足就留空；手动滚动后不会被抢回去）
         if (visible)
             first_ = current_ - (capacity_ - 1) / 2;
@@ -229,9 +230,13 @@ NavigationOverlay::Event NavigationOverlay::mouseWheel(cv::Point point, int delt
         return event;
     if (stripVisible_ && contains(strip_, point)) {
         wheelRemainder_ += delta;
-        first_ -= wheelRemainder_ / WHEEL_DELTA * 3;
+        first_ -= wheelRemainder_ / WHEEL_DELTA;
         wheelRemainder_ %= WHEEL_DELTA;
         layout();
+        // 顶到两端后清掉同方向残留余量，避免高精滚轮反向滚动时迟滞
+        if ((first_ <= firstMin_ && wheelRemainder_ > 0) ||
+            (first_ >= firstMax_ && wheelRemainder_ < 0))
+            wheelRemainder_ = 0;
         hovered_ = itemAt(point);
         updateRequests();
         event.redraw = true;
@@ -248,6 +253,7 @@ bool NavigationOverlay::mouseLeave() {
     const bool changed = stripVisible_ || hovered_ >= 0 || wasOverClose;
     stripVisible_ = false;
     hovered_ = -1;
+    wheelRemainder_ = 0;
     layout();
     updateRequests();
     return changed;
@@ -260,6 +266,7 @@ bool NavigationOverlay::cancel() {
     dragging_ = false;
     stripVisible_ = false;
     hovered_ = -1;
+    wheelRemainder_ = 0;
     updateRequests();
     return changed;
 }
