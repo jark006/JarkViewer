@@ -39,8 +39,9 @@ inline constexpr std::array<std::wstring_view, 3> kUpdateEndpoints = {
 inline constexpr std::array<std::string_view, 3> kUpdateSources = { "GitHub", "gh-proxy.com", "gh-proxy.org" };
 inline constexpr std::wstring_view kReleasesUrl = L"https://github.com/jark006/JarkViewer/releases/latest";
 
-std::optional<std::array<uint32_t, 4>> parseUpdateVersion(std::string_view text);
-UpdateResult parseUpdateRelease(std::string_view json, std::string_view currentVersion);
+// 将正式版标签解析为与 appVersionCode 相同的编码（主*10000 + 次*100 + 修订）。
+std::optional<int> parseUpdateVersionCode(std::string_view text);
+UpdateResult parseUpdateRelease(std::string_view json, int currentVersionCode);
 
 class UpdateService {
 public:
@@ -49,7 +50,7 @@ public:
     explicit UpdateService(Fetch fetch = {});
     ~UpdateService();
     static UpdateService& instance();
-    bool start(std::string currentVersion);
+    bool start(int currentVersionCode);
     void cancel(); // 非阻塞；工作线程完成请求取消后发布 Cancelled。
     void shutdown(); // 在进程外层回收，不跟随查看器/播放器 HWND 销毁。
     UpdateResult result() const;
@@ -64,7 +65,7 @@ private:
 };
 
 std::string runUpdateTests();
-std::string runUpdateCheck(std::string_view currentVersion, int source, bool& ok);
+std::string runUpdateCheck(int currentVersionCode, int source, bool& ok);
 
 // GUI/HTTP 回归只在 TEMP 的独立 exe 副本旁启用，正常安装路径忽略测试覆盖。
 std::filesystem::path updateTestDirectory();

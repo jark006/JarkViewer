@@ -11,6 +11,7 @@
 #include <chrono>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -211,23 +212,33 @@ bool openUpdateReleasePage(std::wstring_view url) {
     return jarkUtils::openUrl(std::wstring(url).c_str());
 }
 
-std::optional<std::array<uint32_t, 4>> parseUpdateVersion(std::string_view text) {
+std::optional<int> parseUpdateVersionCode(std::string_view text) {
     if (text.starts_with('v') || text.starts_with('V')) text.remove_prefix(1);
-    std::array<uint32_t, 4> version{};
-    size_t index = 0;
-    while (!text.empty() && index < version.size()) {
+    // 标签允许带版本说明后缀（如 Alpha、-beta）；只取开头连续的 0-9 与 '.' 前缀再解析，
+    // 前缀本身仍须是 2–3 段数字（主.次[.修订]）。
+    // 次版本和修订各限 0–99，否则 2.1.100 与 2.2.0 会落到同一个编码。
+    if (const size_t prefix = text.find_first_not_of("0123456789."); prefix != std::string_view::npos)
+        text = text.substr(0, prefix);
+    uint32_t parts[3]{};
+    size_t count = 0;
+    while (true) {
+        if (count == std::size(parts)) return {};
         const size_t dot = text.find('.');
         const auto part = text.substr(0, dot);
         if (part.empty()) return {};
-        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), version[index++]);
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), parts[count]);
         if (error != std::errc{} || end != part.data() + part.size()) return {};
-        if (dot == std::string_view::npos) return index >= 2 ? std::optional(version) : std::nullopt;
+        ++count;
+        if (dot == std::string_view::npos) break;
         text.remove_prefix(dot + 1);
     }
-    return {};
+    if (count < 2 || parts[1] > 99 || parts[2] > 99) return {};
+    const int64_t code = int64_t(parts[0]) * 10000 + int64_t(parts[1]) * 100 + int64_t(parts[2]);
+    if (code > (std::numeric_limits<int>::max)()) return {};
+    return static_cast<int>(code);
 }
 
-UpdateResult parseUpdateRelease(std::string_view json, std::string_view currentVersion) {
+UpdateResult parseUpdateRelease(std::string_view json, int currentVersionCode) {
     UpdateResult result;
     result.state = UpdateState::Failed;
     result.error = UpdateError::InvalidResponse;
@@ -236,8 +247,8 @@ UpdateResult parseUpdateRelease(std::string_view json, std::string_view currentV
         if (object.GetNamedBoolean(L"draft") || object.GetNamedBoolean(L"prerelease")) return result;
         const auto tag = object.GetNamedString(L"tag_name");
         result.version = winrt::to_string(tag);
-        const auto remote = parseUpdateVersion(result.version), local = parseUpdateVersion(currentVersion);
-        if (!remote || !local) return result;
+        const auto remote = parseUpdateVersionCode(result.version);
+        if (!remote) return result;
         const auto date = winrt::to_string(object.GetNamedString(L"published_at"));
         if (!validDate(date)) return result;
         result.publishedDate = date.substr(0, 10);
@@ -245,7 +256,8 @@ UpdateResult parseUpdateRelease(std::string_view json, std::string_view currentV
         const std::wstring canonical = L"https://github.com/jark006/JarkViewer/releases/tag/" + std::wstring(tag);
         if (object.GetNamedString(L"html_url") != canonical) return result;
         result.releaseUrl = canonical;
-        result.state = *remote > *local ? UpdateState::Available : (*remote == *local ? UpdateState::Current : UpdateState::Ahead);
+        result.state = *remote > currentVersionCode ? UpdateState::Available
+            : (*remote == currentVersionCode ? UpdateState::Current : UpdateState::Ahead);
         result.error = UpdateError::None;
     } catch (...) { /* 不完整 JSON、类型错误和无效 UTF-8 都不能报告成“已是最新版”。 */ }
     return result;
@@ -258,14 +270,14 @@ UpdateResult UpdateService::result() const { std::lock_guard lock(mutex_); retur
 void UpdateService::cancel() { worker_.request_stop(); }
 void UpdateService::shutdown() { cancel(); if (worker_.joinable()) worker_.join(); }
 
-bool UpdateService::start(std::string currentVersion) {
+bool UpdateService::start(int currentVersionCode) {
     // start/cancel/shutdown 由 UI（或自检控制线程）串行调用；后台只写 result_。
     if (result().state == UpdateState::Checking) return false;
     shutdown();
     { std::lock_guard lock(mutex_); result_ = {}; result_.state = UpdateState::Checking; }
     revision_.fetch_add(1, std::memory_order_release);
     try {
-        worker_ = std::jthread([this, currentVersion = std::move(currentVersion)](std::stop_token stop) {
+        worker_ = std::jthread([this, currentVersionCode](std::stop_token stop) {
             UpdateResult result;
             result.state = UpdateState::Failed;
             result.error = UpdateError::Network;
@@ -277,7 +289,7 @@ bool UpdateService::start(std::string currentVersion) {
                     { std::lock_guard lock(mutex_); result_.source = kUpdateSources[source]; }
                     revision_.fetch_add(1, std::memory_order_release);
                     auto reply = fetch_(source, stop);
-                    result = reply.error == UpdateError::None ? parseUpdateRelease(reply.body, currentVersion) : UpdateResult{};
+                    result = reply.error == UpdateError::None ? parseUpdateRelease(reply.body, currentVersionCode) : UpdateResult{};
                     if (reply.error != UpdateError::None) { result.state = UpdateState::Failed; result.error = reply.error; }
                     result.source = kUpdateSources[source];
                     if (result.state != UpdateState::Failed) break;
@@ -304,17 +316,17 @@ bool UpdateService::start(std::string currentVersion) {
     return true;
 }
 
-std::string runUpdateCheck(std::string_view currentVersion, int source, bool& ok) {
+std::string runUpdateCheck(int currentVersionCode, int source, bool& ok) {
     UpdateResult result;
     if (source < 0) {
         UpdateService service;
-        service.start(std::string(currentVersion));
+        service.start(currentVersionCode);
         while (service.result().state == UpdateState::Checking) std::this_thread::sleep_for(10ms);
         result = service.result();
     }
     else {
         const auto reply = fetchRelease(static_cast<size_t>(source), {});
-        result = parseUpdateRelease(reply.body, currentVersion);
+        result = parseUpdateRelease(reply.body, currentVersionCode);
         if (reply.error != UpdateError::None) result.error = reply.error;
         result.source = kUpdateSources.at(source);
     }
@@ -334,26 +346,35 @@ std::string runUpdateTests() {
     const std::string json = R"({"draft":false,"prerelease":false,"tag_name":"v2.1.0","published_at":"2026-12-09T12:00:00Z","html_url":"https://github.com/jark006/JarkViewer/releases/tag/v2.1.0"})";
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     struct Apartment { ~Apartment() { winrt::uninit_apartment(); } } apartment;
-    check(parseUpdateVersion("v2.0") == parseUpdateVersion("2.0.0.0"), "历史标签补零");
-    check(parseUpdateVersion("2.1.10") > parseUpdateVersion("2.1.9"), "数字比较");
-    for (auto text : { "", "v2", "2.0.", "2..0", "static_lib", "2.1-beta", "-2.0", "2.0.0.0.1", "4294967296.0", "2. 0" })
-        check(!parseUpdateVersion(text), std::format("拒绝非法版本 {}", text));
-    check(parseUpdateRelease(json, "2.0").state == UpdateState::Available, "发现新版");
-    check(parseUpdateRelease(json, "2.1").state == UpdateState::Current, "相同版本");
-    check(parseUpdateRelease(json, "2.2").state == UpdateState::Ahead, "本地领先");
-    check(parseUpdateRelease("{}", "2.0").state == UpdateState::Failed, "缺字段不能误报最新");
-    check(parseUpdateRelease("<html>proxy</html>", "2.0").state == UpdateState::Failed, "代理网页不能当 JSON");
-    check(parseUpdateRelease(std::string(kMaxResponse + 1, ' '), "2.0").state == UpdateState::Failed, "响应大小上限");
+    check(parseUpdateVersionCode("v2.0") == 20000 && parseUpdateVersionCode("2.0.0") == 20000, "历史标签补零");
+    check(parseUpdateVersionCode("v1.34") == 13400 && parseUpdateVersionCode("v2.1") == 20100, "两位次版本编码");
+    check(parseUpdateVersionCode("2.1.10") > parseUpdateVersionCode("2.1.9"), "数字编码比较");
+    check(parseUpdateVersionCode("v2.2Alpha") == 20200 && parseUpdateVersionCode("2.1-beta") == 20100 &&
+        parseUpdateVersionCode("V2.1.0 rc1") == 20100, "忽略版本说明后缀");
+    for (auto text : { "", "v", "vAlpha", "v2", "2.0.", "2..0", ".2.0", "static_lib",
+        "-2.0", "2.0.0.0", "2.0.0.0.1", "4294967296.0", "2. 0", "2.100.0", "2.1.100", "214749.0", "214748.99" })
+        check(!parseUpdateVersionCode(text), std::format("拒绝非法标签 {}", text));
+    check(parseUpdateRelease(json, 20000).state == UpdateState::Available, "发现新版");
+    auto alphaJson = json;
+    for (size_t pos = alphaJson.find("v2.1.0"); pos != std::string::npos; pos = alphaJson.find("v2.1.0", pos + 6))
+        alphaJson.replace(pos, 6, "v2.2Alpha");
+    const auto alpha = parseUpdateRelease(alphaJson, 20200);
+    check(alpha.state == UpdateState::Current && alpha.version == "v2.2Alpha", "带后缀标签正常比较");
+    check(parseUpdateRelease(json, 20100).state == UpdateState::Current, "相同版本");
+    check(parseUpdateRelease(json, 20200).state == UpdateState::Ahead, "本地领先");
+    check(parseUpdateRelease("{}", 20000).state == UpdateState::Failed, "缺字段不能误报最新");
+    check(parseUpdateRelease("<html>proxy</html>", 20000).state == UpdateState::Failed, "代理网页不能当 JSON");
+    check(parseUpdateRelease(std::string(kMaxResponse + 1, ' '), 20000).state == UpdateState::Failed, "响应大小上限");
     for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{
         { "\"draft\":false", "\"draft\":true" }, { "\"prerelease\":false", "\"prerelease\":true" },
         { "\"draft\":false", "\"draft\":\"false\"" }, { "2026-12-09", "2026-02-30" },
         { "https://github.com/", "https://example.com/" }, { "releases/tag/v2.1.0", "releases/tag/v9.0" },
-        { "v2.1.0\",\"published", "v2.1-beta\",\"published" } }) {
+        { "v2.1.0\",\"published", "v2.1-beta\",\"published" }, { "v2.1.0\",\"published", "static_lib\",\"published" } }) {
         auto bad = json; bad.replace(bad.find(from), from.size(), to);
-        check(parseUpdateRelease(bad, "2.0").state == UpdateState::Failed, std::format("拒绝异常元数据 {}", to));
+        check(parseUpdateRelease(bad, 20000).state == UpdateState::Failed, std::format("拒绝异常元数据 {}", to));
     }
     auto utf8 = json; utf8.insert(utf8.size() - 1, ",\"body\":\"\xff\"");
-    check(parseUpdateRelease(utf8, "2.0").state == UpdateState::Failed, "拒绝损坏 UTF-8");
+    check(parseUpdateRelease(utf8, 20000).state == UpdateState::Failed, "拒绝损坏 UTF-8");
     const auto wait = [](UpdateService& service) {
         const auto deadline = std::chrono::steady_clock::now() + 3s;
         while (service.result().state == UpdateState::Checking && std::chrono::steady_clock::now() < deadline)
@@ -366,22 +387,22 @@ std::string runUpdateTests() {
             calls.push_back(source);
             return source == success ? UpdateReply{ UpdateError::None, 200, json } : networkFailure(ERROR_WINHTTP_CANNOT_CONNECT);
         });
-        service.start("2.0"); const auto result = wait(service); service.shutdown();
+        service.start(20000); const auto result = wait(service); service.shutdown();
         check(result.state == UpdateState::Available && result.source == kUpdateSources[success] &&
             calls == (success == 0 ? std::vector<size_t>{0} : success == 1 ? std::vector<size_t>{0, 1} : std::vector<size_t>{0, 1, 2}),
             std::format("直连/回退顺序 {}", success));
     }
     for (auto error : { UpdateError::Network, UpdateError::Timeout, UpdateError::RateLimit, UpdateError::Http, UpdateError::InvalidResponse }) {
         UpdateService service([&](size_t, std::stop_token) { return UpdateReply{ error, 403 }; });
-        service.start("2.0"); const auto result = wait(service);
+        service.start(20000); const auto result = wait(service);
         check(result.state == UpdateState::Failed && result.error == error && !result.diagnostics.empty(), "三路失败保留错误");
     }
     {
         UpdateService service([&](size_t source, std::stop_token) {
             return UpdateReply{ UpdateError::None, 200, source == 0 ? "broken" : json };
         });
-        service.start("2.0"); check(wait(service).source == kUpdateSources[1], "损坏响应继续回退");
-        service.start("2.2"); check(wait(service).state == UpdateState::Ahead, "完成后重试使用新请求");
+        service.start(20000); check(wait(service).source == kUpdateSources[1], "损坏响应继续回退");
+        service.start(20200); check(wait(service).state == UpdateState::Ahead, "完成后重试使用新请求");
     }
     {
         std::atomic<int> calls = 0;
@@ -390,8 +411,8 @@ std::string runUpdateTests() {
             while (!stop.stop_requested()) std::this_thread::sleep_for(1ms);
             return networkFailure(ERROR_WINHTTP_OPERATION_CANCELLED);
         });
-        service.start("2.0");
-        check(!service.start("2.0"), "检查中拒绝重复请求");
+        service.start(20000);
+        check(!service.start(20000), "检查中拒绝重复请求");
         const auto deadline = std::chrono::steady_clock::now() + 1s;
         while (!calls && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(1ms);
         const auto begin = std::chrono::steady_clock::now();

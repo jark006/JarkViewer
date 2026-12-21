@@ -47,7 +47,7 @@
 
 #pragma comment(lib, "dbghelp.lib")
 
-extern std::wstring_view appVersion;
+extern int appVersionCode;
 
 namespace jark {
 namespace {
@@ -4850,7 +4850,7 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
     if (updateCheck) {
         bool ok = false;
-        emit(runUpdateCheck(jarkUtils::wstringToUtf8(::appVersion), updateSource, ok));
+        emit(runUpdateCheck(::appVersionCode, updateSource, ok));
         return ok ? 0 : 1;
     }
     if (backgroundTest) {

@@ -275,13 +275,17 @@ $legacyCalls | Select-Object -First 6 | ForEach-Object { Write-Host "    $($_.Pa
 # 10. 版本号一致
 $mainCpp = Read-Source "JarkViewer/src/main.cpp"
 $rc = Get-Content -Raw -LiteralPath (Join-Path $Root "JarkViewer/JarkViewer.rc") -Encoding Unicode
-$appVersion = [regex]::Match($mainCpp, 'appVersion = L"v([0-9.]+)"').Groups[1].Value
+$appVersion = [regex]::Match($mainCpp, 'appVersion = L"v([0-9]+\.[0-9]+)').Groups[1].Value
+$appVersionCode = [regex]::Match($mainCpp, 'appVersionCode\s*=\s*([0-9]+)').Groups[1].Value
 $stringVersion = [regex]::Match($rc, 'VALUE "FileVersion", "([0-9.]+)"').Groups[1].Value
 $numberVersion = [regex]::Match($rc, 'FILEVERSION ([0-9,]+)').Groups[1].Value
 $stringMajorMinor = ($stringVersion -split '\.')[0..1] -join '.'
-$numberMajorMinor = (($numberVersion -split ',')[0..1] -join '.')
-Report ($appVersion -ne "" -and $stringMajorMinor -eq $appVersion -and $numberMajorMinor -eq $appVersion) `
-    "版本号一致（main v$appVersion / rc 串 $stringVersion / rc 数 $numberVersion）"
+$numberParts = $numberVersion -split ','
+$numberMajorMinor = $numberParts[0..1] -join '.'
+$rcCode = if ($numberParts.Count -ge 3) { [int]$numberParts[0] * 10000 + [int]$numberParts[1] * 100 + [int]$numberParts[2] } else { -1 }
+Report ($appVersion -ne "" -and $stringMajorMinor -eq $appVersion -and $numberMajorMinor -eq $appVersion -and
+    $appVersionCode -ne "" -and [int]$appVersionCode -eq $rcCode) `
+    "版本号一致（main 展示 v$appVersion / code $appVersionCode / rc 串 $stringVersion / rc 数 $numberVersion）"
 
 # 11. VS 工程文件列表（漏收录的文件在 VS 里看不到、IntelliSense 也跳不过去；改文件名后
 #     .filters 里的旧条目会指向不存在的路径）。两个工程都查。

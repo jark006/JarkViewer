@@ -128,7 +128,7 @@ WASD 反向只改变键盘平移符号，不影响鼠标拖动；步幅和按旋
 
 后台使用 Windows SDK 的 WinHTTP 异步 HTTPS 和 Windows.Data.Json。依次请求 GitHub `releases/latest`、`https://gh-proxy.com/https://api.github.com/repos/jark006/JarkViewer/releases/latest`、`https://gh-proxy.org/https://api.github.com/repos/jark006/JarkViewer/releases/latest`。连接错误、超时、非 200 和无效元数据均进入下一来源，成功后停止；默认系统代理与证书校验保持启用，不带访问令牌，不保存 cookie，不自动跟随重定向。每来源整体上限 10 秒（阶段超时可提前结束），UTF-8 响应最多 1 MiB；失败悬停提示保留逐来源类别与 WinHTTP/HTTP 错误码。
 
-版本为可带 v/V 前缀的 2–4 段无符号整数，按数字比较、缺段补零；预发布、草稿、非数字标签、类型/日期/UTF-8 异常都不算成功。远端 URL 必须等于本仓库与该数字标签对应的 HTTPS 官方发布页。此阶段只检查元数据并打开浏览器，主程序下载/替换与缩略图扩展升级留待后续。
+版本比较以主程序常量 `appVersionCode`（主版本×10000 + 次版本×100 + 修订版本）为准。远端 `tag_name` 去掉可选的 v/V 首字符后，取开头连续的 `0-9`/`.` 前缀（可兼容 `Alpha`、`-beta` 等说明后缀）；该前缀须为 2–3 段数字（主.次[.修订]，次版本与修订均小于 100），解析为同一编码后与本地 `appVersionCode` 比较；本地 `appVersion` 字符串仅用于界面显示，不参与解析或比较。预发布、草稿、无数字前缀标签、类型/日期/UTF-8 异常都不算成功。远端 URL 必须等于本仓库与该数字标签对应的 HTTPS 官方发布页。此阶段只检查元数据并打开浏览器，主程序下载/替换与缩略图扩展升级留待后续。
 
 回归入口见 [验证指南](testing.md)。`JARKVIEWER_UPDATE_TEST_DIR` 仅当它指向系统 TEMP 子目录、且与当前 exe 的规范化所在目录相同才启用。测试端点文件每行只能是 IPv4 回环 HTTP 地址；测试记录控件屏幕坐标与实际状态，并将浏览器操作记入文件。正常程序目录忽略该覆盖。
 

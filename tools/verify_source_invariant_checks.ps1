@@ -163,6 +163,12 @@ Test-Break "版本号数字版与字符串版不一致" @{
     "JarkViewer/JarkViewer.rc" = @($numericVersion, "FILEVERSION 0,0,0,0")
 }
 
+$mainSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../JarkViewer/src/main.cpp') -Raw -Encoding UTF8
+$versionCode = [regex]::Match($mainSource, 'appVersionCode = \d+').Value
+Test-Break "更新比较用的版本码与资源版本不一致" @{
+    "JarkViewer/src/main.cpp" = @($versionCode, "appVersionCode = 20900")
+}
+
 Test-Break "VS 工程漏收录一个源文件" @{
     "JarkViewer/JarkViewer.vcxproj" = @(
         ('    <ClCompile Include="src\InfoScreen.cpp" />' + "`n"), "")

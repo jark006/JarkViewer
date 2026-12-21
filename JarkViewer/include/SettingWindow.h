@@ -23,6 +23,7 @@
 #include <vector>
 
 extern std::wstring_view appVersion;
+extern int appVersionCode;
 extern std::wstring_view RepositoryLink;
 extern std::wstring_view BaiduLink;
 extern std::wstring_view LanzouLink;
@@ -706,7 +707,7 @@ private:
         ImGui::BeginDisabled(checking);
         if (ImGui::Button(getUIString(UIStringId::CheckForUpdates))) {
             updateBrowserFailed_ = false;
-            service.start(jarkUtils::wstringToUtf8(appVersion));
+            service.start(appVersionCode);
         }
         const auto checkMin = ImGui::GetItemRectMin(), checkMax = ImGui::GetItemRectMax();
         ImGui::EndDisabled();
