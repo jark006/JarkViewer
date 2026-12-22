@@ -61,8 +61,12 @@ bool readResources(std::span<const uint8_t> resources, std::vector<uint8_t>& icc
             !reader.take(nameLength | 1ULL, name) || !reader.section(4, payload) ||
             ((payload.size() & 1) && !reader.number(1, padding)))
             return false;
-        if (id == 1039) // ICC Profile
+        if (id == 1039) { // ICC Profile
+            constexpr size_t kMaxPsdIccBytes = 16u << 20;
+            if (payload.size() > kMaxPsdIccBytes)
+                return false;
             icc.assign(payload.begin(), payload.end());
+        }
         if (id == 1057) { // Version Info：未开启“最大兼容性”时，文件尾部可能仅有白色占位图。
             if (payload.size() < 5)
                 return false;
@@ -409,27 +413,43 @@ bool convertPlanarColor(PsdBitmap& bitmap, const std::vector<std::vector<uint16_
         uint8_t* dst = bitmap.bgra.data() + size_t(y) * bitmap.width * 4;
         for (uint32_t x = 0; x < bitmap.width; ++x) {
             const size_t i = size_t(y) * bitmap.width + x;
-            // Photoshop 的 CMYK 合成通道存储反相墨量；ICC 接口需要正常墨量。
-            for (size_t c = 0; c < colors; ++c)
-                row[size_t(x) * colors + c] = cmyk ? 65535 - planes[c][i] : planes[c][i];
-            if (!cmyk && bitmap.hasAlpha) {
-                const uint32_t alpha = planes[1][i];
-                const uint32_t value = planes[0][i];
-                row[x] = alpha ? static_cast<uint16_t>((std::min)(65535ULL,
-                    uint64_t(value > 65535U - alpha ? value - (65535U - alpha) : 0) * 65535 / alpha)) : 0;
+            const uint32_t alpha = bitmap.hasAlpha ? planes[colors][i] : 65535u;
+            // Photoshop 的 CMYK 合成通道存储反相墨量；有透明通道时同样按白底预合成，需先去白底再交给 ICC/算术转换。
+            for (size_t c = 0; c < colors; ++c) {
+                uint32_t channelVal = planes[c][i];
+                if (bitmap.hasAlpha) {
+                    channelVal = alpha ? static_cast<uint32_t>((std::min)(65535ULL,
+                        uint64_t(channelVal > 65535U - alpha ? channelVal - (65535U - alpha) : 0) * 65535ULL / alpha)) : 0u;
+                }
+                row[size_t(x) * colors + c] = static_cast<uint16_t>(cmyk ? 65535U - channelVal : channelVal);
             }
             if (!transform && cmyk) {
-                const uint32_t k = planes[3][i];
-                constexpr uint64_t scale = uint64_t(65535) * 65535;
-                for (size_t c = 0; c < 3; ++c)
-                    dst[size_t(x) * 4 + c] = static_cast<uint8_t>((uint64_t(planes[2 - c][i]) * k * 255 + scale / 2) / scale);
+                if (bitmap.hasAlpha && alpha == 0) {
+                    std::fill_n(dst + size_t(x) * 4, 3, uint8_t(0));
+                }
+                else {
+                    const uint32_t k = 65535U - row[size_t(x) * 4 + 3];
+                    constexpr uint64_t scale = uint64_t(65535) * 65535;
+                    for (size_t c = 0; c < 3; ++c) {
+                        const uint32_t invComp = 65535U - row[size_t(x) * 4 + (2 - c)];
+                        dst[size_t(x) * 4 + c] = static_cast<uint8_t>((uint64_t(invComp) * k * 255 + scale / 2) / scale);
+                    }
+                }
             }
             else if (!transform) {
                 std::fill_n(dst + size_t(x) * 4, 3, static_cast<uint8_t>((row[x] + 128) / 257));
             }
         }
-        if (transform)
+        if (transform) {
             cmsDoTransform(transform.get(), row.data(), dst, bitmap.width);
+            if (bitmap.hasAlpha) {
+                for (uint32_t x = 0; x < bitmap.width; ++x) {
+                    const size_t i = size_t(y) * bitmap.width + x;
+                    if (planes[colors][i] == 0)
+                        std::fill_n(dst + size_t(x) * 4, 3, uint8_t(0));
+                }
+            }
+        }
         for (uint32_t x = 0; x < bitmap.width; ++x) {
             const size_t i = size_t(y) * bitmap.width + x;
             dst[size_t(x) * 4 + 3] = bitmap.hasAlpha ? static_cast<uint8_t>((planes[colors][i] + 128) / 257) : 255;

@@ -7,10 +7,12 @@
 #include "ImageAdjust.h"
 #include "ImageDatabase.h"
 #include "MediaPlayer.h"
+#include "PackedImage.h"
 #include "jarkUtils.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cwctype>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -91,14 +93,59 @@ namespace {
         return true;
     }
 
+    constexpr uint64_t kMaxBatchOutputPixels = 256ULL * 1024ULL * 1024ULL;
+    constexpr int kMaxBatchOutputEdge = 65535;
+
+    bool isReservedWindowsDeviceName(std::wstring_view name) {
+        if (const size_t dot = name.find(L'.'); dot != std::wstring_view::npos)
+            name = name.substr(0, dot);
+        while (!name.empty() && name.back() == L' ')
+            name.remove_suffix(1);
+        if (name.empty())
+            return false;
+        std::wstring upper;
+        upper.reserve(name.size());
+        for (wchar_t c : name)
+            upper.push_back(static_cast<wchar_t>(std::towupper(c)));
+        static constexpr std::wstring_view kReserved[] = {
+            L"CON", L"PRN", L"AUX", L"NUL",
+            L"COM1", L"COM2", L"COM3", L"COM4", L"COM5", L"COM6", L"COM7", L"COM8", L"COM9",
+            L"LPT1", L"LPT2", L"LPT3", L"LPT4", L"LPT5", L"LPT6", L"LPT7", L"LPT8", L"LPT9"
+        };
+        for (auto item : kReserved) {
+            if (upper == item)
+                return true;
+        }
+        return false;
+    }
+
     // 读取图像：走工程内解码器，因此 HEIC / AVIF / JXL / RAW 等也能参与批量处理
-    cv::Mat loadImage(const std::wstring& path, std::wstring& error) {
+    cv::Mat loadImage(const std::wstring& path, bool enableColorManagement, std::wstring& error) {
         auto imageAsset = batchDecoder().myLoader(path);
+        if (ImageDatabase::isDecodeFailed(imageAsset)) {
+            error = getUIStringW(UIStringWideId::BatchCannotDecode).str();
+            return {};
+        }
+
+        cv::Mat materialized;
         cv::Mat* source = nullptr;
-        if (!imageAsset.primaryFrame.empty())
+        if (!imageAsset.primaryFrame.empty()) {
             source = &imageAsset.primaryFrame;
-        else if (!imageAsset.frames.empty())
+        }
+        else if (imageAsset.packedImage && !imageAsset.packedImage->size().empty()) {
+            const cv::Size packedSize = imageAsset.packedImage->size();
+            if (packedSize.width <= 0 || packedSize.height <= 0 ||
+                static_cast<uint64_t>(packedSize.width) * static_cast<uint64_t>(packedSize.height) > kMaxBatchOutputPixels) {
+                error = getUIStringW(UIStringWideId::BatchCannotDecode).str();
+                return {};
+            }
+            materialized = imageAsset.materializePrimaryFrame();
+            if (!materialized.empty())
+                source = &materialized;
+        }
+        else if (!imageAsset.frames.empty()) {
             source = &imageAsset.frames.front(); // 动图取首帧
+        }
 
         if (!source || source->empty()) {
             error = getUIStringW(UIStringWideId::BatchCannotDecode).str();
@@ -114,7 +161,7 @@ namespace {
         // 这里的目标固定 sRGB，不是显示器 profile：结果是要给别人看的文件，
         // 跟转换时这台机器接的是什么显示器无关（查看器那条路才按显示器 profile 转）。
         // myLoader 只在部分格式里填了 iccProfile，其余格式在这里补读。
-        if (GlobalVar::settingParameter.enableColorManagement) {
+        if (enableColorManagement) {
             if (imageAsset.iccProfile.empty())
                 imageAsset.iccProfile = ImageDatabase::readIccProfile(path);
             ColorManager::applyToMat(*source, imageAsset.iccProfile, {});
@@ -184,7 +231,7 @@ bool processImageFile(const std::wstring& sourcePath, const std::wstring& target
     const BatchOptions& options, std::wstring& errorMessage) try {
     errorMessage.clear();
 
-    cv::Mat image = loadImage(sourcePath, errorMessage);
+    cv::Mat image = loadImage(sourcePath, options.enableColorManagement, errorMessage);
     if (image.empty())
         return false;
 
@@ -192,6 +239,15 @@ bool processImageFile(const std::wstring& sourcePath, const std::wstring& target
     if (options.task == BatchTask::Scale) {
         const ImageSize source{ image.cols, image.rows };
         const ImageSize target = scaledSize(source, options);
+        const uint64_t targetPixels = static_cast<uint64_t>((std::max)(0, target.width)) *
+            static_cast<uint64_t>((std::max)(0, target.height));
+        if (target.width <= 0 || target.height <= 0 ||
+            target.width > kMaxBatchOutputEdge || target.height > kMaxBatchOutputEdge ||
+            targetPixels > kMaxBatchOutputPixels) {
+            errorMessage = formatUIStringW(UIStringWideId::BatchProcessingFailed,
+                std::format(L"output size {}x{} exceeds limit", target.width, target.height));
+            return false;
+        }
         if (target != source) {
             cv::Mat resized;
             cv::resize(image, resized, cv::Size(target.width, target.height), 0.0, 0.0,
@@ -287,7 +343,9 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
 
         // —— 重命名 ——
         if (options.task == BatchTask::Rename) {
-            if (options.renamePrefix.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos) {
+            const bool hasControlChar = std::any_of(options.renamePrefix.begin(), options.renamePrefix.end(),
+                [](wchar_t ch) { return ch < 0x20; });
+            if (options.renamePrefix.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos || hasControlChar) {
                 ++result.failed;
                 result.messages.push_back(getUIStringW(UIStringWideId::BatchRenamePrefixInvalid).str());
                 continue;
@@ -295,15 +353,26 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
             const std::wstring number = std::format(L"{:0{}}",
                 static_cast<int64_t>(options.renameStart) + static_cast<int64_t>(index) - 1,
                 std::clamp(options.renameDigits, 1, 8));
+            const std::wstring stem = options.renamePrefix + number;
+            if (stem.empty() || stem.back() == L'.' || stem.back() == L' ' || isReservedWindowsDeviceName(stem)) {
+                ++result.failed;
+                result.messages.push_back(getUIStringW(UIStringWideId::BatchRenamePrefixInvalid).str());
+                continue;
+            }
             const std::filesystem::path target = source.parent_path() /
-                (options.renamePrefix + number + source.extension().wstring());
+                (stem + source.extension().wstring());
 
-            if (target == source) {
+            if (target.wstring() == source.wstring()) {
                 ++result.skipped;
                 continue;
             }
-            if (sourceKeys.contains(pathKey(target)) ||
-                (!options.overwrite && std::filesystem::exists(target, errorCode))) {
+            const std::wstring sourceKey = pathKey(source);
+            const std::wstring targetKey = pathKey(target);
+            // Windows 路径大小写不敏感，仅大小写变化（a.jpg -> A.jpg）指向同一文件，应放行而非误判为同名冲突。
+            const bool caseOnlyRename = (targetKey == sourceKey);
+            if ((!caseOnlyRename && (sourceKeys.contains(targetKey) ||
+                (!options.overwrite && std::filesystem::exists(target, errorCode)))) ||
+                producedTargets.contains(targetKey)) {
                 ++result.skipped;
                 result.messages.push_back(formatUIStringW(UIStringWideId::BatchTargetExistsSkipped, target.wstring()));
                 continue;
@@ -315,6 +384,7 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
                 result.messages.push_back(formatUIStringW(UIStringWideId::BatchRenameFailed, sourcePath));
             }
             else {
+                producedTargets.insert(targetKey);
                 ++result.succeeded;
             }
             continue;
@@ -324,7 +394,8 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
         std::shared_ptr<VideoSource> video;
         if (options.task == BatchTask::ExportVideo) {
             auto asset = batchDecoder().myLoader(sourcePath);
-            if (asset.primaryFrame.empty() && asset.frames.empty()) {
+            if (ImageDatabase::isDecodeFailed(asset) ||
+                (asset.primaryFrame.empty() && asset.frames.empty() && !asset.packedImage)) {
                 ++result.failed;
                 result.messages.push_back(formatUIStringW(UIStringWideId::BatchDecodeFileFailed, sourcePath));
                 continue;
@@ -398,12 +469,13 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
 }
 
 bool loadImageSize(const std::wstring& path, ImageSize& size) {
-    std::wstring error;
-    const cv::Mat image = loadImage(path, error);
-    if (image.empty())
+    auto imageAsset = batchDecoder().myLoader(path);
+    if (ImageDatabase::isDecodeFailed(imageAsset))
         return false;
-
-    size = { image.cols, image.rows };
+    const cv::Size decodedSize = imageAsset.imageSize();
+    if (decodedSize.width <= 0 || decodedSize.height <= 0)
+        return false;
+    size = { decodedSize.width, decodedSize.height };
     return true;
 }
 

@@ -79,7 +79,7 @@ UINT nativeFlags(const DialogRequest& request) {
     else if (request.defaultButton == DialogButton::No)
         flags |= MB_DEFBUTTON2;
     else if (request.defaultButton == DialogButton::Cancel)
-        flags |= MB_DEFBUTTON3;
+        flags |= (yes && no) ? MB_DEFBUTTON3 : MB_DEFBUTTON2;
     return flags;
 }
 
@@ -141,6 +141,14 @@ void DialogService::error(std::string title, std::string message, std::string de
 
 void DialogService::notice(UIStringWideId message, DialogSeverity severity, UIStringWideId title) {
     show({ dialogText(title), dialogText(message), {}, severity, { DialogButton::Ok }, DialogButton::Ok, true, {} });
+}
+
+void DialogService::noticeNative(UIStringWideId message, DialogSeverity severity, UIStringWideId title) {
+    DialogRequest request{ dialogText(title), dialogText(message), {}, severity,
+        { DialogButton::Ok }, DialogButton::Ok, true, {} };
+    if (request.title.empty())
+        request.title = getUIString(UIStringId::Jarkviewer);
+    nativeFallback(request);
 }
 
 void DialogService::question(std::string title, std::string message, std::vector<DialogButton> buttons,

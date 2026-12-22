@@ -213,14 +213,17 @@ public:
 class NamedMutex {
 public:
     explicit NamedMutex(const std::filesystem::path& path) {
-        const auto name = L"Global\\JarkViewer.Thumbnail." + std::to_wstring(hash64(pathKey(path.wstring())));
+        // 缩略图磁盘缓存位于当前用户本地目录，使用 Local\ 命名空间即可实现同用户多实例互斥，
+        // 避免在受限/远程桌面/AppContainer 会话下创建 Global\ 对象返回 ERROR_ACCESS_DENIED。
+        const auto name = L"Local\\JarkViewer.Thumbnail." + std::to_wstring(hash64(pathKey(path.wstring())));
         handle_ = CreateMutexW(nullptr, FALSE, name.c_str());
     }
     ~NamedMutex() { if (handle_) CloseHandle(handle_); }
     class Guard {
     public:
         explicit Guard(NamedMutex& mutex) : handle_(mutex.handle_) {
-            const DWORD result = handle_ ? WaitForSingleObject(handle_, 150) : WAIT_FAILED;
+            // 磁盘缓存压实可能耗时数百毫秒；I/O 均在后台线程执行，适当放宽等待超时避免误报缓存不可用。
+            const DWORD result = handle_ ? WaitForSingleObject(handle_, 2000) : WAIT_FAILED;
             locked_ = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
         }
         ~Guard() { if (locked_) ReleaseMutex(handle_); }
@@ -685,7 +688,10 @@ cv::Mat thumbnailImage(cv::Mat image) {
         const double edge = (std::max)(image.cols, image.rows);
         if (edge > double(kEdge)) {
             const double scale = double(kEdge) / edge;
-            cv::resize(image, image, cv::Size(), scale, scale, cv::INTER_AREA);
+            // 极端长宽比（> 512:1）按比例缩放时短边可能四舍五入为 0 引发 cv::resize 异常，必须显式钳制至 >= 1。
+            const int targetW = std::clamp(static_cast<int>(std::lround(image.cols * scale)), 1, static_cast<int>(kEdge));
+            const int targetH = std::clamp(static_cast<int>(std::lround(image.rows * scale)), 1, static_cast<int>(kEdge));
+            cv::resize(image, image, cv::Size(targetW, targetH), 0.0, 0.0, cv::INTER_AREA);
         }
         // 缩小后再补 alpha，避免为一次缩略图分配整幅巨图的四通道副本。
         if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGRA);
@@ -1633,6 +1639,10 @@ bool runThumbnailCacheTests(std::ostream& output, const std::filesystem::path& t
             const auto image = decodeLocalThumbnail(database, localSource.wstring());
             check(!image.empty() && image.type() == CV_8UC4 && image.cols == 256 && image.rows == 171,
                 "local decode shrinks to 256-edge BGRA thumbnail");
+            // 极端宽高比（2000x1 > 512:1）缩放时短边钳制为 1，不因 0 高度抛异常。
+            const auto ultraWide = thumbnailImage(cv::Mat(1, 2000, CV_8UC3, cv::Scalar(10, 20, 30)));
+            check(!ultraWide.empty() && ultraWide.type() == CV_8UC4 && ultraWide.cols == int(kEdge) && ultraWide.rows == 1,
+                "extreme aspect ratio (>512:1) clamps short edge to 1");
         }
 
         // 全链路：模拟 Shell 全部提取失败（等同未安装 JarkThumbnailProvider.dll）。

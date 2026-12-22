@@ -94,12 +94,14 @@ namespace blpDecoder{
             return len <= size && offset <= size - len; // guards wrap-around too
         }
 
-        // Returns typed pointer, or nullptr if out-of-bounds.
+        // Safe unaligned copy out of buffer; returns false if out-of-bounds.
         template<typename T>
-        [[nodiscard]] const T* as(size_t offset) const
+        [[nodiscard]] bool read(size_t offset, T& out) const
         {
-            if (!check(offset, sizeof(T))) return nullptr;
-            return reinterpret_cast<const T*>(data + offset);
+            static_assert(std::is_trivially_copyable_v<T>);
+            if (!check(offset, sizeof(T))) return false;
+            std::memcpy(&out, data + offset, sizeof(T));
+            return true;
         }
 
         // Returns raw pointer, or nullptr if out-of-bounds.

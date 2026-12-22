@@ -292,17 +292,24 @@ bool encodeAnnotatedImage(const cv::Mat& image, const std::wstring& extension,
         ext.insert(ext.begin(), L'.');
 
     const bool isJpeg = ext == L".jpg" || ext == L".jpeg";
-    cv::Mat source = image;
+    cv::Mat source = image.depth() == CV_8U ? image : toAnnoCanvas(image);
+    if (source.empty())
+        return false;
 
-    // JPEG 不支持透明：透明区域铺白底
-    if (isJpeg && image.channels() == 4) {
-        cv::Mat white(image.rows, image.cols, CV_8UC4, cv::Scalar(255, 255, 255, 255));
-        cv::Mat alpha;
-        cv::extractChannel(image, alpha, 3);
-        cv::Mat mask;
-        cv::threshold(alpha, mask, 250, 255, cv::THRESH_BINARY);
-        image.copyTo(white, mask);
-        source = white;
+    // JPEG 不支持透明：按白色背景做标准 source-over 合成，保留半透明过渡与抗锯齿边缘
+    if (isJpeg && source.channels() == 4) {
+        cv::Mat flattened(source.rows, source.cols, CV_8UC3);
+        for (int y = 0; y < source.rows; ++y) {
+            const uint8_t* srcRow = source.ptr<uint8_t>(y);
+            uint8_t* dstRow = flattened.ptr<uint8_t>(y);
+            for (int x = 0; x < source.cols; ++x) {
+                const int alpha = srcRow[x * 4 + 3];
+                const int invAlpha = 255 - alpha;
+                for (int c = 0; c < 3; ++c)
+                    dstRow[x * 3 + c] = static_cast<uint8_t>((srcRow[x * 4 + c] * alpha + 255 * invAlpha + 127) / 255);
+            }
+        }
+        source = std::move(flattened);
     }
 
     const std::vector<int> params = isJpeg

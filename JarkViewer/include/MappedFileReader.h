@@ -9,12 +9,27 @@
 // 所以映射必须活得比解码器久（播放器里是 shared_ptr 持有）。
 
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <string_view>
 
 #include <windows.h>
 
 namespace jark {
+
+// 从内存映射文件读取时用 SEH 捕获 STATUS_IN_PAGE_ERROR，避免 SMB/U 盘断连直接终止进程。
+inline bool safeMappedCopy(void* dst, const void* src, size_t bytes) noexcept {
+    if (bytes == 0)
+        return true;
+    __try {
+        std::memcpy(dst, src, bytes);
+        return true;
+    }
+    __except (GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR
+        ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+}
 
 class UniqueHandle {
 public:

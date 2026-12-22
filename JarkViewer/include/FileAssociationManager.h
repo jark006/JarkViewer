@@ -68,19 +68,15 @@ private:
     std::wstring GetAssociatedProgId(const std::wstring& extension) {
         const std::wstring extKey = FileAssociationNaming::BuildExtensionKey(extension);
 
-        HKEY hKey;
-        LONG result = RegOpenKeyExW(HKEY_CURRENT_USER, extKey.c_str(), 0, KEY_READ, &hKey);
+        wchar_t progId[256]{};
+        DWORD bufferSize = sizeof(progId);
+        const LONG result = RegGetValueW(HKEY_CURRENT_USER, extKey.c_str(), L"", RRF_RT_REG_SZ,
+            nullptr, progId, &bufferSize);
         if (result != ERROR_SUCCESS) {
             return {};
         }
-
-        wchar_t progId[256]{};
-        DWORD bufferSize = sizeof(progId);
-        result = RegQueryValueExW(hKey, L"", nullptr, nullptr,
-            reinterpret_cast<LPBYTE>(progId), &bufferSize);
-
-        RegCloseKey(hKey);
-        return result == ERROR_SUCCESS ? std::wstring(progId) : std::wstring{};
+        progId[std::size(progId) - 1] = L'\0';
+        return std::wstring(progId);
     }
 
     bool IsManagedProgId(const std::wstring& progId, const std::wstring& extension) const {
@@ -148,10 +144,10 @@ private:
         // 删除类关联
         const std::wstring extKey = FileAssociationNaming::BuildExtensionKey(extension);
         const std::wstring progIdKey = FileAssociationNaming::BuildProgIdKey(extension);
-        DeleteRegistryValue(HKEY_CURRENT_USER, extKey, L"");
-        DeleteRegistryKey(HKEY_CURRENT_USER, progIdKey);
+        const bool deletedValue = DeleteRegistryValue(HKEY_CURRENT_USER, extKey, L"");
+        const bool deletedKey = DeleteRegistryKey(HKEY_CURRENT_USER, progIdKey);
 
-        return true;
+        return deletedValue && deletedKey;
     }
 
     void CleanupLegacyProgIdIfUnused(const std::vector<std::wstring>& extChecked,

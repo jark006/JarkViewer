@@ -54,6 +54,7 @@ struct BatchOptions {
     std::wstring outputExtension = L"png";    // 输出格式（不含点）；空 = 保持原格式（缩放用）
     int jpegQuality = 92;                     // 1~100
     bool overwrite = false;                   // 允许覆盖同名输出
+    bool enableColorManagement = true;        // 色彩管理开关快照（工作线程不直接读全局设置，避免数据竞争）
 
     // 图像调整（与打印/编辑页共用同一组参数）
     bool applyAdjustments = false;

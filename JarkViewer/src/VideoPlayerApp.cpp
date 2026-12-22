@@ -107,6 +107,10 @@ void VideoPlayerApp::startFile(const std::wstring& path) {
     frame_ = {};
     ++frameToken_;
     viewFrameSize_ = {};
+    // 立即释放上一部视频滞留在 GPU 渲染器里的 AVFrame/D3D11VA 纹理数组显存池。
+    if (m_gpuCanvas)
+        m_gpuCanvas->clear();
+    m_gpuCanvasActive = false;
     volumeOsdUntilMs_ = 0;
     draggingBar_ = false;
     canvasPressed_ = false;
@@ -328,6 +332,9 @@ void VideoPlayerApp::drawFitFrame() {
         if (PresentGpuVideoFrame(frame_.gpu, view_))
             return;
         // GPU 转换失败要重新软解，不能在正常路径偷偷回读而掩盖高 CPU。
+        if (m_gpuCanvas)
+            m_gpuCanvas->clear();
+        m_gpuCanvasActive = false;
         playback_.fallbackToSoftware();
         frame_ = {};
         viewFrameSize_ = {};
@@ -577,7 +584,8 @@ void VideoPlayerApp::drawSubtitle() {
     if (!cue || cue->text.empty())
         return;
 
-    auto* draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+    // 字幕绘在背景列表（控件/列表/信息面板/右键菜单之下，视频画面之上），不遮盖播放器 UI。
+    auto* draw = ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
     const ImVec2 viewport = ImGui::GetMainViewport()->Pos;
     const auto geometry = jark::imageGeometry(view_, { winWidth, winHeight }, frame_.size());
     if (geometry.renderedSize.width <= 0.0 || geometry.renderedSize.height <= 0.0)
@@ -1571,6 +1579,7 @@ void VideoPlayerApp::drawPlayerContextMenu() {
                 label += std::format(" · {}", stream.codec);
             if (stream.channels > 0)
                 label += std::format(" · {} ch", stream.channels);
+            label += std::format("##audio{}", i);
             if (ImGui::MenuItem(label.c_str(), nullptr,
                     stream.streamIndex == playback_.selectedAudioStreamIndex())) {
                 playerContextMenuOpen_ = false;
@@ -1584,14 +1593,16 @@ void VideoPlayerApp::drawPlayerContextMenu() {
         ImGui::EndMenu();
     }
     const auto& subtitleTracks = playback_.subtitles().tracks();
-    if (ImGui::BeginMenu("字幕 / Subtitles", playback_.isOpen())) {
+    // 纯音频播放界面不渲染视频字幕，仅在存在视频轨时显示字幕菜单。
+    if (playback_.hasVideo() && ImGui::BeginMenu("字幕 / Subtitles", playback_.isOpen())) {
         if (ImGui::MenuItem("关闭 / Off", nullptr, playback_.subtitles().selected() < 0)) {
             playback_.subtitles().select(-1);
             markPresentRequested();
         }
         for (size_t i = 0; i < subtitleTracks.size(); ++i) {
             const auto& track = subtitleTracks[i];
-            const std::string label = track.external ? std::format("外置 {}", track.format) : track.name;
+            const std::string label = std::format("{}##sub{}",
+                track.external ? std::format("外置 {}", track.format) : track.name, i);
             if (ImGui::MenuItem(label.c_str(), nullptr,
                     playback_.subtitles().selected() == static_cast<int>(i))) {
                 playback_.subtitles().select(static_cast<int>(i));
@@ -1981,9 +1992,12 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
         }
     }
 
+    const bool scrubbing = draggingBar_ || playback_.isScrubbing();
     switch (keyValue) {
     case 'L': togglePlaylist(); break;
-    case VK_SPACE: // 播放/暂停；停在结尾时按它从头重播
+    case VK_SPACE: // 播放/暂停；停在结尾时按它从头重播（拖动进度条期间屏蔽以免冲突）
+        if (scrubbing)
+            break;
         playback_.togglePlay();
         markPresentRequested();
         break;
@@ -1991,6 +2005,8 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
     // 播放中 ±5 秒；暂停中单帧前进/后退
     case VK_LEFT:
     case 'A':
+        if (scrubbing)
+            break;
         if (playback_.isPaused())
             playback_.stepFrame(-1);
         else
@@ -2000,6 +2016,8 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
 
     case VK_RIGHT:
     case 'D':
+        if (scrubbing)
+            break;
         if (playback_.isPaused())
             playback_.stepFrame(1);
         else
@@ -2013,11 +2031,15 @@ void VideoPlayerApp::OnKeyDown(WPARAM keyValue) {
         break;
 
     case VK_HOME:
+        if (scrubbing)
+            break;
         playback_.seekTo(0);
         markPresentRequested();
         break;
 
     case VK_END:
+        if (scrubbing || !playback_.hasKnownDuration())
+            break;
         playback_.seekTo(playback_.durationMs());
         markPresentRequested();
         break;

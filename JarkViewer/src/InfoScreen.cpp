@@ -184,6 +184,13 @@ ScreenContext makeContext(PlaceholderKind kind, cv::Size size, float scale) {
     return context;
 }
 
+// 渲染与点击区共用同一尺寸/DPI 钳制，避免极小窗下点击区与绘制错位。
+void normalizeScreenParams(cv::Size& size, float& scale) noexcept {
+    size.width = (std::max)(size.width, 32);
+    size.height = (std::max)(size.height, 32);
+    scale = std::isfinite(scale) ? std::clamp(scale, 0.5f, 4.0f) : 1.0f;
+}
+
 // 主页布局度量：renderHome 与 homeButtonRect 共用同一套数字，保证按钮绘制与命中一致
 int logicalPx(float logical, float scale) {
     return static_cast<int>(std::lround(logical * scale));
@@ -367,8 +374,8 @@ cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size s
         video = std::format("{}：{}", getUIString(kStrFormatsVideo), join(ImageDatabase::videoExt));
     }
 
-    // 格式清单按可用宽度折行后的实际高度（putAlignLeft 内部按 rect 宽度折行）；
-    // 窗口缩窄至 <=140 逻辑像素时下限夹取到 1，避免后续除法触发硬件除零崩溃
+    // 格式清单按与 putAlignLeft 相同的真实折行逻辑计算行数，避免粗估偏小裁切末尾格式名；
+    // 窗口缩窄至 <=140 逻辑像素时下限夹取到 1，避免极窄宽度异常。
     context.text->setSize(context.px(15));
     const int blockWidth = (std::max)(1, context.px((std::min)(860.0f, widthLogical - 140.0f)));
     const int blockLineHeight = context.text->lineHeight();
@@ -381,8 +388,8 @@ cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size s
     for (const std::string* block : { &common, &raw, &video }) {
         if (block->empty())
             continue;
-        const int textWidth = context.text->measure(block->c_str()).width;
-        FormatBlock item{ block, (std::max)(1, (textWidth + blockWidth - 1) / blockWidth) };
+        const int lineCount = context.text->wrappedLineCount(block->c_str(), blockWidth);
+        FormatBlock item{ block, lineCount };
         item.height = item.lines * blockLineHeight;
         blocks.push_back(item);
     }
@@ -470,6 +477,7 @@ uint64_t infoScreenStamp(cv::Size size, float scale, int interaction) {
 }
 
 cv::Rect homeButtonRect(cv::Size size, float scale) {
+    normalizeScreenParams(size, scale);
     const auto metrics = homeMetrics(size, scale);
     const int y = metrics.contentTop + metrics.iconSize + logicalPx(16, scale) + metrics.titleHeight +
         logicalPx(2, scale) + metrics.versionHeight + logicalPx(34, scale);
@@ -477,6 +485,7 @@ cv::Rect homeButtonRect(cv::Size size, float scale) {
 }
 
 cv::Rect audioSpectrumRect(cv::Size size, float scale) {
+    normalizeScreenParams(size, scale);
     const auto metrics = audioMetrics(size, scale);
     const int pad = (std::min)({ logicalPx(kAudioPanelPadding, scale),
         (std::max)(0, (metrics.panel.width - 1) / 2), (std::max)(0, (metrics.panel.height - 1) / 2) });
@@ -485,6 +494,7 @@ cv::Rect audioSpectrumRect(cv::Size size, float scale) {
 }
 
 cv::Rect audioCoverRect(cv::Size size, float scale) {
+    normalizeScreenParams(size, scale);
     return audioMetrics(size, scale).cover;
 }
 
@@ -493,9 +503,7 @@ cv::Mat renderInfoScreen(PlaceholderKind kind, const std::wstring& detail, cv::S
     if (kind == PlaceholderKind::None)
         return {};
 
-    size.width = (std::max)(size.width, 32);
-    size.height = (std::max)(size.height, 32);
-    scale = std::clamp(scale, 0.5f, 4.0f);
+    normalizeScreenParams(size, scale);
 
     if (kind == PlaceholderKind::Home)
         return renderHome(size, scale, interaction);

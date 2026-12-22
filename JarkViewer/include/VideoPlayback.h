@@ -132,6 +132,7 @@ private:
 
     void updateAtEnd();
     bool finishFrameUpdate(bool updated);
+    bool reopenPlayer(bool softwareOnly, bool startPaused, int selectedAudioStreamIndex);
     std::string buildInfoText(int selectedAudioStreamIndex);
 
     std::wstring path_;

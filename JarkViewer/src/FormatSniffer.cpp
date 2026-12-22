@@ -38,26 +38,52 @@ bool isAsciiWhitespace(uint8_t value) noexcept {
     return value == ' ' || value == '\t' || value == '\r' || value == '\n' || value == '\v' || value == '\f';
 }
 
-// ISO BMFF（ftyp 盒子）：mp4/avif/heif/jxl/jp2 共用外壳，靠 brand 区分
+// ISO BMFF（ftyp 盒子）：mp4/avif/heif/jxl/jp2 共用外壳，靠 brand 区分。
+// 从文件头按盒边界前进（覆盖偏移 0 的 ftyp 及 jP / JXL 12 字节签名盒后的 ftyp），
+// 跳过 minor_version 并把品牌扫描长度钳制在 512 字节内，防止超大 boxSize 引发 CPU DoS 与文本误判。
 bool bmffHasBrand(std::span<const uint8_t> data, std::initializer_list<std::string_view> brands) noexcept {
     constexpr size_t scanLimit = 96;
-    const size_t limit = std::min(data.size(), scanLimit);
+    constexpr size_t maxBrandScan = 512;
+    size_t boxOffset = 0;
 
-    for (size_t boxOffset = 0; boxOffset + 12 <= limit; ++boxOffset) {
-        if (!asciiEquals(data, boxOffset + 4, "ftyp"))
-            continue;
-
-        uint32_t boxSize = readBe32(data, boxOffset);
-        if (boxSize < 16 || boxOffset + boxSize > data.size())
-            boxSize = static_cast<uint32_t>(std::min<size_t>(data.size() - boxOffset, scanLimit));
-
-        const size_t brandEnd = boxOffset + boxSize;
-        for (size_t brandOffset = boxOffset + 8; brandOffset + 4 <= brandEnd; brandOffset += 4) {
-            for (const auto& brand : brands) {
-                if (asciiEquals(data, brandOffset, brand))
-                    return true;
-            }
+    for (int boxIndex = 0; boxIndex < 8 && boxOffset + 8 <= data.size() && boxOffset < scanLimit; ++boxIndex) {
+        uint64_t boxSize = readBe32(data, boxOffset);
+        size_t headerLen = 8;
+        if (boxSize == 1) {
+            if (boxOffset + 16 > data.size())
+                break;
+            boxSize = (static_cast<uint64_t>(readBe32(data, boxOffset + 8)) << 32) |
+                static_cast<uint64_t>(readBe32(data, boxOffset + 12));
+            headerLen = 16;
         }
+        else if (boxSize == 0) {
+            boxSize = data.size() - boxOffset;
+        }
+
+        if (boxSize < headerLen || boxSize > data.size() - boxOffset)
+            break;
+
+        if (asciiEquals(data, boxOffset + 4, "ftyp")) {
+            if (boxSize < headerLen + 8)
+                return false;
+            const size_t clampedSize = static_cast<size_t>(std::min<uint64_t>(boxSize, maxBrandScan));
+            const size_t brandEnd = boxOffset + clampedSize;
+            const size_t majorOffset = boxOffset + headerLen;
+            const size_t minorOffset = majorOffset + 4;
+            for (size_t brandOffset = majorOffset; brandOffset + 4 <= brandEnd; brandOffset += 4) {
+                if (brandOffset == minorOffset)
+                    continue; // 跳过 4 字节 minor_version 数值，不将其当作 4CC 品牌
+                for (const auto& brand : brands) {
+                    if (asciiEquals(data, brandOffset, brand))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        if (boxSize >= scanLimit - boxOffset)
+            break;
+        boxOffset += static_cast<size_t>(boxSize);
     }
 
     return false;

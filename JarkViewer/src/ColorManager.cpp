@@ -156,7 +156,7 @@ std::vector<uint8_t> ColorManager::readMonitorIccProfileForDevice(const std::wst
 }
 
 std::string ColorManager::profileDescription(const std::vector<uint8_t>& icc) {
-    if (icc.empty())
+    if (icc.empty() || icc.size() > (std::numeric_limits<cmsUInt32Number>::max)())
         return {};
 
     cmsHPROFILE profile = cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size()));
@@ -227,7 +227,9 @@ bool ColorManager::applyToMat(cv::Mat& mat, const std::vector<uint8_t>& sourceIc
     if (mat.empty())
         return false;
 
-    const uint32_t pixelType = mat.type() == CV_8UC3 ? TYPE_BGR_8 :
+    const bool isGray = mat.type() == CV_8UC1;
+    const uint32_t pixelType = isGray ? TYPE_GRAY_8 :
+        mat.type() == CV_8UC3 ? TYPE_BGR_8 :
         mat.type() == CV_8UC4 ? TYPE_BGRA_8 : 0;
     if (pixelType == 0)
         return false;
@@ -239,6 +241,9 @@ bool ColorManager::applyToMat(cv::Mat& mat, const std::vector<uint8_t>& sourceIc
         return false; // 恒等：无需变换
     if (!sourceIcc.empty() && sourceIcc == monitorIcc)
         return false; // 恒等：图文 profile 与显示器 profile 逐字节相同
+    if (sourceIcc.size() > (std::numeric_limits<cmsUInt32Number>::max)() ||
+        monitorIcc.size() > (std::numeric_limits<cmsUInt32Number>::max)())
+        return false;
 
     CmsProfile sourceProfile(sourceIcc.empty() ?
         cmsCreate_sRGBProfile() :
@@ -256,12 +261,26 @@ bool ColorManager::applyToMat(cv::Mat& mat, const std::vector<uint8_t>& sourceIc
     if (!outputProfile)
         return false;
 
+    uint32_t inputType = pixelType;
+    uint32_t outputType = pixelType;
+    if (isGray) {
+        if (cmsGetColorSpace(sourceProfile) != cmsSigGrayData) {
+            // 灰度图携带 RGB profile 或无 profile 时先扩为 3 通道再按 RGB 色彩管理
+            cv::cvtColor(mat, mat, cv::COLOR_GRAY2BGR);
+            inputType = TYPE_BGR_8;
+            outputType = TYPE_BGR_8;
+        }
+        else if (cmsGetColorSpace(outputProfile) != cmsSigGrayData) {
+            outputType = TYPE_BGR_8;
+        }
+    }
+
     // 多线程 parallel_for 共享同一 cmsHTRANSFORM，必须启用 cmsFLAGS_NOCACHE 避免 1-pixel 缓存锁争用/数据竞争。
     CmsTransform transform(cmsCreateTransform(
         sourceProfile,
-        pixelType,
+        inputType,
         outputProfile,
-        pixelType,
+        outputType,
         INTENT_PERCEPTUAL,
         cmsFLAGS_NOCACHE | (mat.channels() == 4 ? cmsFLAGS_COPY_ALPHA : 0)));
     if (!transform)
@@ -274,17 +293,22 @@ bool ColorManager::applyToMat(cv::Mat& mat, const std::vector<uint8_t>& sourceIc
         profileName(sourceProfile), profileName(outputProfile),
         mat.cols, mat.rows, mat.channels());
 
+    const bool outputIsDifferentFormat = (inputType == TYPE_GRAY_8 && outputType == TYPE_BGR_8);
+    cv::Mat outMat = outputIsDifferentFormat ? cv::Mat(mat.rows, mat.cols, CV_8UC3) : mat;
+
     // 大图按行分块并行：lcms2 的 transform 句柄可被多线程共用（只读），各线程处理
     // 互不重叠的行，结果与单线程逐行调用逐字节相同。小图不分线程（调度开销更大）。
     constexpr size_t parallelPixelThreshold = 2u << 20; // 约 200 万像素
     if (mat.total() < parallelPixelThreshold) {
-        if (mat.isContinuous()) {
-            cmsDoTransform(transform, mat.ptr(), mat.ptr(), static_cast<cmsUInt32Number>(mat.total()));
+        if (mat.isContinuous() && outMat.isContinuous()) {
+            cmsDoTransform(transform, mat.ptr(), outMat.ptr(), static_cast<cmsUInt32Number>(mat.total()));
         }
         else {
             for (int y = 0; y < mat.rows; ++y)
-                cmsDoTransform(transform, mat.ptr(y), mat.ptr(y), static_cast<cmsUInt32Number>(mat.cols));
+                cmsDoTransform(transform, mat.ptr(y), outMat.ptr(y), static_cast<cmsUInt32Number>(mat.cols));
         }
+        if (outputIsDifferentFormat)
+            mat = std::move(outMat);
         return true;
     }
 
@@ -296,10 +320,12 @@ bool ColorManager::applyToMat(cv::Mat& mat, const std::vector<uint8_t>& sourceIc
             const int firstRow = block * rowsPerBlock;
             const int lastRow = (std::min)(firstRow + rowsPerBlock, mat.rows);
             for (int y = firstRow; y < lastRow; ++y) {
-                cmsDoTransform(rawTransform, mat.ptr(y), mat.ptr(y), static_cast<cmsUInt32Number>(mat.cols));
+                cmsDoTransform(rawTransform, mat.ptr(y), outMat.ptr(y), static_cast<cmsUInt32Number>(mat.cols));
             }
         }
     });
+    if (outputIsDifferentFormat)
+        mat = std::move(outMat);
     return true;
 }
 

@@ -167,23 +167,21 @@ private:
     }
 
     static std::wstring QueryDefaultValue(HKEY hKey, const std::wstring& subKey) {
-        HKEY hSubKey = nullptr;
-        LONG result = RegOpenKeyExW(hKey, subKey.c_str(), 0, KEY_READ, &hSubKey);
+        wchar_t value[256]{};
+        DWORD bufferBytes = sizeof(value);
+        const LONG result = RegGetValueW(hKey, subKey.c_str(), L"", RRF_RT_REG_SZ,
+            nullptr, value, &bufferBytes);
         if (result != ERROR_SUCCESS) {
             return {};
         }
-
-        wchar_t value[256]{};
-        DWORD bufferBytes = sizeof(value);
-        result = RegQueryValueExW(hSubKey, L"", nullptr, nullptr,
-            reinterpret_cast<LPBYTE>(value), &bufferBytes);
-
-        RegCloseKey(hSubKey);
-        return result == ERROR_SUCCESS ? std::wstring(value) : std::wstring{};
+        value[std::size(value) - 1] = L'\0';
+        return std::wstring(value);
     }
 
     static bool IsProviderClsid(std::wstring_view value) {
-        return !value.empty() && _wcsicmp(value.data(), ProviderClsidString().data()) == 0;
+        const auto expected = ProviderClsidString();
+        return !value.empty() && value.size() == expected.size() &&
+            _wcsnicmp(value.data(), expected.data(), expected.size()) == 0;
     }
 
     bool EnsureProviderClsidRegistered() const {

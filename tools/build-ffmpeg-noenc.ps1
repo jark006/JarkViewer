@@ -114,7 +114,9 @@ if (-not $pkgConfig) { throw "找不到 pkg-config.exe：外部库（dav1d / aom
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path -LiteralPath $vswhere)) { throw "找不到 vswhere.exe，请先安装 Visual Studio 或 Build Tools" }
 $vsPath = & $vswhere -latest -property installationPath
+if ($LASTEXITCODE -ne 0 -or -not $vsPath) { throw "vswhere 未找到可用的 Visual Studio 安装路径" }
 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+if (-not (Test-Path -LiteralPath $vcvars)) { throw "找不到 $vcvars" }
 
 # ---- 2. 找打好补丁的 FFmpeg 源码 ---------------------------------------------
 $srcRoot = Join-Path $VcpkgRoot "buildtrees\ffmpeg\src"
@@ -207,7 +209,9 @@ if ($vcvars -match '["&|<>%^\r\n\0]') {
 }
 
 Write-Host "=== 构建 FFmpeg（十几分钟）===" -ForegroundColor Cyan
-cmd /c "call `"$vcvars`" >nul 2>&1 && set" | ForEach-Object {
+$envLines = & cmd /c "call `"$vcvars`" >nul 2>&1 && set"
+if ($LASTEXITCODE -ne 0) { throw "初始化 vcvars64.bat 失败（退出码 $LASTEXITCODE）" }
+$envLines | ForEach-Object {
     if ($_ -match "^([^=]+)=(.*)$") { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
 }
 $env:JV_FFMPEG_NASM_DIR = To-UnixPath $nasmDir
@@ -230,19 +234,24 @@ foreach ($name in $libNames) {
     $produced[$name] = $p
 }
 
-# 配置门禁：编码器只该剩 opus 与 adpcm_g722，解码器不能少
+# 配置门禁：编码器只该剩 opus 与 adpcm_g722，解码器不能少；不达标直接阻断后续 -Install。
 $components = Join-Path $buildDir "config_components.h"
-$enabledEnc = Select-String -LiteralPath $components -Pattern '^#define CONFIG_([A-Z0-9_]+)_ENCODER 1' |
-    ForEach-Object { $_.Matches[0].Groups[1].Value }
+if (-not (Test-Path -LiteralPath $components)) {
+    throw "缺少 $components，无法校验 FFmpeg 编解码器门禁"
+}
+$enabledEnc = @(Select-String -LiteralPath $components -Pattern '^#define CONFIG_([A-Z0-9_]+)_ENCODER 1' |
+    ForEach-Object { $_.Matches[0].Groups[1].Value })
 $decCount = (Select-String -LiteralPath $components -Pattern '^#define CONFIG_[A-Z0-9_]+_DECODER 1').Count
 $demuxCount = (Select-String -LiteralPath $components -Pattern '^#define CONFIG_[A-Z0-9_]+_DEMUXER 1').Count
 Write-Host ""
 Write-Host ("编码器 {0} 个：{1}" -f $enabledEnc.Count, ($enabledEnc -join " "))
 Write-Host ("解码器 {0} 个，解复用器 {1} 个" -f $decCount, $demuxCount)
 if ($enabledEnc.Count -ne 2 -or $enabledEnc -notcontains "OPUS" -or $enabledEnc -notcontains "ADPCM_G722") {
-    Write-Host "!! 编码器集合不是 {OPUS, ADPCM_G722}：多留了白占体积，少留了会让 Opus/G.722 解码器链不上" -ForegroundColor Yellow
+    throw ("编码器门禁失败：集合不是 {OPUS, ADPCM_G722}（实际: {" + ($enabledEnc -join ", ") + "}），中止安装")
 }
-if ($decCount -lt 500) { Write-Host "!! 解码器只剩 $decCount 个，比预期少——检查 configure 行是不是被动过" -ForegroundColor Yellow }
+if ($decCount -lt 500) {
+    throw "解码器门禁失败：只剩 $decCount 个（要求 >= 500），请检查 configure 行是否被动过"
+}
 
 foreach ($name in $libNames) {
     Write-Host ("  {0,-14} {1,8:N1} MB" -f "$name.lib", ((Get-Item -LiteralPath $produced[$name]).Length / 1MB))

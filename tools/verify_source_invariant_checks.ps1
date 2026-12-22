@@ -246,6 +246,12 @@ Test-Break "看图静止模态窗口退回持续 0ms 空刷" @{
 Test-Break "工程重新关闭栈保护 /GS" @{
     "JarkViewer/JarkViewer.vcxproj" = @('<BufferSecurityCheck>true</BufferSecurityCheck>', '<BufferSecurityCheck>false</BufferSecurityCheck>')
 }
+Test-Break "工程重新启用 /fp:fast" @{
+    "JarkViewer/JarkViewer.vcxproj" = @('<FloatingPointModel>Precise</FloatingPointModel>', '<FloatingPointModel>Fast</FloatingPointModel>')
+}
+Test-Break "应用清单缺失 longPathAware" @{
+    "JarkViewer/JarkViewer.manifest" = @('<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>', '')
+}
 Test-Break "MediaDecoder 重新启用 FFmpeg 网络层" @{
     "JarkViewer/src/MediaDecoder.cpp" = @('rawContext->io_open = denyExternalIoOpen;', 'avformat_network_init();')
 }

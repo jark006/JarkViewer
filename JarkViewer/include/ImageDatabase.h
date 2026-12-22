@@ -502,7 +502,7 @@ public:
     cv::Mat loadImageWinCOM(wstring_view path, std::span<const uint8_t> buf);
     cv::Mat loadImageOpenCV(wstring_view path, std::span<const uint8_t> buf, bool keepDepth = false);
 
-    ImageAsset loadAvif(wstring_view path, std::span<const uint8_t> buf);
+    ImageAsset loadAvif(wstring_view path, std::span<const uint8_t> buf, bool* appliedContainerOrientation = nullptr);
     ImageAsset loadJXL(wstring_view path, std::span<const uint8_t> buf);
     ImageAsset loadWP2(wstring_view path, std::span<const uint8_t> buf);
     ImageAsset loadLivp(wstring_view path, std::span<const uint8_t> buf);

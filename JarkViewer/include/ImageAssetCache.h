@@ -158,20 +158,23 @@ private:
         ++evictions_;
     }
 
+    // 查找最久未用且未被外部持有的可淘汰节点；全部被外部持有时返回 cache_list.end()。
+    ListIterator findUnheldVictimLocked() {
+        for (auto it = cache_list.end(); it != cache_list.begin();) {
+            --it;
+            if (it->value.use_count() == 1)
+                return it;
+        }
+        return cache_list.end();
+    }
+
     // 按预算回收：从最久未用的那头开始踢，但跳过外部还持有引用的条目（踢了也不省内存），
     // 且不把缓存踢到 minEntries 之下。一圈都有人持有时直接放弃，不空转。
     void trimLocked() {
         size_t evicted = 0;
         const size_t before = bytesTotal;
         while (bytesTotal > byteBudget && cache_map.size() > minEntries) {
-            auto victim = cache_list.end();
-            for (auto it = cache_list.end(); it != cache_list.begin();) {
-                --it;
-                if (it->value.use_count() == 1) {
-                    victim = it;
-                    break;
-                }
-            }
+            auto victim = findUnheldVictimLocked();
             if (victim == cache_list.end()) {
                 ++gaveUp_;
                 JARK_LOG("图像缓存回收放弃：剩下的 {} 条都被外部持有（{:.1f} MB > 上限 {:.1f} MB）",
@@ -197,10 +200,15 @@ private:
             cache_list.splice(cache_list.begin(), cache_list, it->second);
         }
         else {
-            if (cache_map.size() >= CAPACITY) {
+            while (cache_map.size() >= CAPACITY) {
+                auto victim = findUnheldVictimLocked();
+                if (victim == cache_list.end()) {
+                    ++gaveUp_;
+                    break;
+                }
                 JARK_LOG("图像缓存按条数上限淘汰 1 条（上限 {} 条，这条 {:.1f} MB）",
-                    CAPACITY, mb(cache_list.back().bytes));
-                eraseLocked(std::prev(cache_list.end()));
+                    CAPACITY, mb(victim->bytes));
+                eraseLocked(victim);
             }
             cache_list.push_front(Node{ key, value_ptr, bytes });
             cache_map[key] = cache_list.begin();
@@ -471,15 +479,32 @@ public:
         trimLocked();
     }
 
+    // 外部原地升级位图（如矢量光栅升级/高清块分配与释放）后同步刷新该条目字节计数并按预算回收。
+    void refreshBytes(const Key& key) {
+        std::unique_lock<std::shared_mutex> lock(cache_mutex);
+        auto it = cache_map.find(key);
+        if (it == cache_map.end() || !it->second->value)
+            return;
+        const size_t nextBytes = it->second->value->memoryBytes();
+        bytesTotal += nextBytes - it->second->bytes;
+        it->second->bytes = nextBytes;
+        trimLocked();
+    }
+
     void setCapacity(size_t capacity) {
-        if (capacity < 3 || capacity > 4096)
-            capacity = 3;
+        capacity = std::clamp<size_t>(capacity, 3, 4096);
 
         std::unique_lock<std::shared_mutex> lock(cache_mutex);
         CAPACITY = capacity;
 
-        while (cache_map.size() > CAPACITY)
-            eraseLocked(std::prev(cache_list.end()));
+        while (cache_map.size() > CAPACITY) {
+            auto victim = findUnheldVictimLocked();
+            if (victim == cache_list.end()) {
+                ++gaveUp_;
+                break;
+            }
+            eraseLocked(victim);
+        }
     }
 
     // 条数下限（默认 2）：预算再紧也要留下的条目数

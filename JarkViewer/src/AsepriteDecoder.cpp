@@ -45,7 +45,7 @@ struct Sprite {
     std::vector<uint8_t> profile;
     std::vector<SpriteLayer> layers;
     std::vector<size_t> stack, roots;
-    std::vector<Tileset> tilesets;
+    std::map<uint32_t, Tileset> tilesets;
     std::vector<std::map<size_t, Cel>> frames;
     std::array<std::array<uint8_t, 4>, 256> palette{};
     std::array<bool, 256> paletteValid{};
@@ -83,10 +83,14 @@ struct Sprite {
         ++paletteGeneration;
         if (type == 0x2019) {
             uint32_t count = r.u32(), first = r.u32(), last = r.u32(); r.skip(8);
-            require(count && count <= 256 && first <= last && last < count);
+            const uint32_t maxPaletteEntries = depth == 8 ? 256u : 65536u;
+            require(count && count <= maxPaletteEntries && first <= last && last < count);
             for (uint32_t i = first; i <= last; ++i) {
                 uint16_t entryFlags = r.u16(); auto color = r.take(4);
-                std::copy(color.begin(), color.end(), palette[i].begin()); paletteValid[i] = true;
+                if (i < 256) {
+                    std::copy(color.begin(), color.end(), palette[i].begin());
+                    paletteValid[i] = true;
+                }
                 if (entryFlags & 1) skipString(r);
             }
         }
@@ -132,7 +136,8 @@ struct Sprite {
     }
 
     void tileset(Reader& r, size_t frame) {
-        require(frame == 0 && tilesets.size() < 4096); r.skip(4);
+        require(frame == 0 && tilesets.size() < 4096);
+        const uint32_t tilesetId = r.u32();
         Tileset set; set.flags = r.u32(); set.count = r.u32(); set.width = r.u16(); set.height = r.u16(); r.skip(16); skipString(r);
         require(set.count && set.count <= 65536 && set.width && set.height);
         if (set.flags & 1) r.skip(8);
@@ -141,7 +146,8 @@ struct Sprite {
             size_t count = pixelBytes(set.width, set.height * set.count, depth / 8); charge(count); set.pixels.resize(count);
             auto source = r.take(r.u32()); require(inflateExact(source, set.pixels));
         }
-        tilesets.push_back(std::move(set));
+        require(!tilesets.contains(tilesetId));
+        tilesets.emplace(tilesetId, std::move(set));
     }
 
     void colorProfile(Reader& r, size_t frame) {
@@ -169,8 +175,9 @@ struct Sprite {
         uint64_t fullW = raw.width, fullH = raw.height;
         const Tileset* setPtr = nullptr;
         if (raw.type == 3) {
-            require(layer.tileset < tilesets.size());
-            setPtr = &tilesets[layer.tileset];
+            auto foundTileset = tilesets.find(layer.tileset);
+            require(foundTileset != tilesets.end());
+            setPtr = &foundTileset->second;
             require(!setPtr->pixels.empty());
             fullW = uint64_t(raw.width) * setPtr->width;
             fullH = uint64_t(raw.height) * setPtr->height;
@@ -221,7 +228,8 @@ struct Sprite {
                     Reader indices(std::span<const uint8_t>(raw.pixels.data() + entryOff, tileStrideBytes));
                     uint32_t tile = raw.tileBits == 8 ? indices.u8() : raw.tileBits == 16 ? indices.u16() : indices.u32();
                     uint32_t id = tile & raw.idMask;
-                    if ((set.flags & 4) ? id == 0 : tile == UINT32_MAX) continue;
+                    const uint32_t emptyTileSentinel = raw.tileBits == 8 ? 0xFFu : (raw.tileBits == 16 ? 0xFFFFu : UINT32_MAX);
+                    if ((set.flags & 4) ? id == 0 : tile == emptyTileSentinel) continue;
                     require(id < set.count);
                     bool diagonal = (tile & raw.dMask) != 0;
                     if (diagonal) require(set.width == set.height);
@@ -339,8 +347,10 @@ struct Sprite {
             }
             require(!layers.empty());
             // 每帧都校验可见 tilemap 的资源，缩略图不能因首帧成功而吞掉缺失外部资源。
-            for (auto [index, cel] : cels) if (layers[index].type == 2 && visible(index))
-                require(layers[index].tileset < tilesets.size() && !tilesets[layers[index].tileset].pixels.empty());
+            for (auto [index, cel] : cels) if (layers[index].type == 2 && visible(index)) {
+                auto foundTileset = tilesets.find(layers[index].tileset);
+                require(foundTileset != tilesets.end() && !foundTileset->second.pixels.empty());
+            }
             if (!firstOnly || frame == 0) {
                 auto image = canvas(width, height); render(image, roots, cels); image.iccProfile = profile;
                 require(normalizeGrayProfile(image));

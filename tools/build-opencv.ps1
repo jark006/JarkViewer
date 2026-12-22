@@ -46,6 +46,9 @@
 param(
     [string]$Version = "4.14.0",
     [string]$WorkDir = "D:\workSpace\vs",
+    [string]$ExpectedOpenCvCommit = "",
+    [string]$ExpectedContribCommit = "",
+    [switch]$AllowUnpinnedVersion,
     [switch]$Install
 )
 
@@ -79,14 +82,43 @@ if (-not (Test-Path -LiteralPath $cmake)) {
 
 if (-not (Test-Path -LiteralPath $patch)) { throw "找不到补丁 $patch" }
 
+# 已知版本的官方提交哈希锁定，防止可变 Git 标签篡改。
+$pinnedCommits = @{
+    "4.14.0" = @{
+        OpenCv  = "0654a42e19215ef25b1d367d822f3c630447e7c7"
+        Contrib = "a8e9acd62cabd30419dba83007f2ac0d07de5e2c"
+    }
+}
+if (-not $ExpectedOpenCvCommit -and $pinnedCommits.ContainsKey($Version)) {
+    $ExpectedOpenCvCommit = $pinnedCommits[$Version].OpenCv
+}
+if (-not $ExpectedContribCommit -and $pinnedCommits.ContainsKey($Version)) {
+    $ExpectedContribCommit = $pinnedCommits[$Version].Contrib
+}
+if (-not $AllowUnpinnedVersion -and ((-not $ExpectedOpenCvCommit) -or (-not $ExpectedContribCommit))) {
+    throw "OpenCV $Version 缺少固定 commit hash 校验；请传入 -ExpectedOpenCvCommit / -ExpectedContribCommit，或显式指定 -AllowUnpinnedVersion"
+}
+
 # 1. 源码
 # 判存在用的标记不同：opencv 根目录有 CMakeLists.txt，opencv_contrib 只有 modules/
-foreach ($item in @(@{ Dir = $srcDir; Repo = "https://github.com/opencv/opencv.git"; Marker = "CMakeLists.txt" },
-                    @{ Dir = $contribDir; Repo = "https://github.com/opencv/opencv_contrib.git"; Marker = "modules" })) {
-    if (Test-Path -LiteralPath (Join-Path $item.Dir $item.Marker)) { continue }
-    Write-Host "克隆 $($item.Repo) (tag $Version) ..." -ForegroundColor Cyan
-    & git clone --depth 1 --branch $Version $item.Repo $item.Dir
-    if ($LASTEXITCODE -ne 0) { throw "克隆失败：$($item.Repo)" }
+foreach ($item in @(@{ Dir = $srcDir; Repo = "https://github.com/opencv/opencv.git"; Marker = "CMakeLists.txt"; Expected = $ExpectedOpenCvCommit },
+                    @{ Dir = $contribDir; Repo = "https://github.com/opencv/opencv_contrib.git"; Marker = "modules"; Expected = $ExpectedContribCommit })) {
+    $freshClone = $false
+    if (-not (Test-Path -LiteralPath (Join-Path $item.Dir $item.Marker))) {
+        Write-Host "克隆 $($item.Repo) (tag $Version) ..." -ForegroundColor Cyan
+        & git clone --depth 1 --branch $Version $item.Repo $item.Dir
+        if ($LASTEXITCODE -ne 0) { throw "克隆失败：$($item.Repo)" }
+        $freshClone = $true
+    }
+    if ($item.Expected) {
+        $actualCommit = (& git -C $item.Dir rev-parse HEAD).Trim()
+        if ($LASTEXITCODE -ne 0 -or $actualCommit -ine $item.Expected) {
+            if ($freshClone -and (Test-Path -LiteralPath $item.Dir)) {
+                Remove-Item -Recurse -Force -LiteralPath $item.Dir
+            }
+            throw "$($item.Repo) commit 校验失败：期望 $($item.Expected)，实际 $actualCommit"
+        }
+    }
 }
 
 # 2. 补丁（幂等：已经打过就跳过）
@@ -174,16 +206,33 @@ if (-not $Install) {
     return
 }
 
-# 4. 复制进工程。只搬工程真正链接的那些（与 ImageDatabase.h 的 #pragma 清单对应）：
+# 4. 先完整暂存校验，再替换工程文件，避免中途失败留下半套缺失的库或头文件。
+#    只搬工程真正链接的那些（与 ImageDatabase.h 的 #pragma 清单对应）：
 #    world 本体 + 它自带的 3rdparty。ade / libprotobuf / opencv_img_hash 用不到，不搬；
 #    ipphal / ippicvmt / ippiw / ittnotify 随 WITH_IPP / WITH_ITT 关闭而不再产生。
 $libNames = @("IlmImf", "libjpeg-turbo",
     "libopenjp2", "libpng", "libtiff", "libwebp", "zlib", $worldLib.BaseName)
-$targetLibDir = Join-Path $appRoot "libopencv"
+$stageDir = Join-Path $buildDir "stage-install"
+$stageLibDir = Join-Path $stageDir "libopencv"
+$stageIncludeDir = Join-Path $stageDir "opencv2"
+if (Test-Path -LiteralPath $stageDir) { Remove-Item -Recurse -Force -LiteralPath $stageDir }
+New-Item -ItemType Directory -Force -Path $stageLibDir | Out-Null
+
 foreach ($name in $libNames) {
     $from = Join-Path $staticLib "$name.lib"
     if (-not (Test-Path -LiteralPath $from)) { throw "缺库文件 $name.lib" }
-    Copy-Item -LiteralPath $from -Destination (Join-Path $targetLibDir "$name.lib") -Force
+    Copy-Item -LiteralPath $from -Destination (Join-Path $stageLibDir "$name.lib") -Force
+}
+$installedInclude = Join-Path $installDir "include\opencv2"
+if (-not (Test-Path -LiteralPath (Join-Path $installedInclude "opencv.hpp"))) {
+    throw "安装产物缺少 include\opencv2\opencv.hpp"
+}
+Copy-Item -Recurse -LiteralPath $installedInclude -Destination $stageIncludeDir
+
+$targetLibDir = Join-Path $appRoot "libopencv"
+New-Item -ItemType Directory -Force -Path $targetLibDir | Out-Null
+foreach ($name in $libNames) {
+    Copy-Item -LiteralPath (Join-Path $stageLibDir "$name.lib") -Destination (Join-Path $targetLibDir "$name.lib") -Force
     Write-Host "  库 $name.lib"
 }
 # 清掉上一版的 opencv_world<旧版本号>.lib，留着只会让链接器找到两套符号
@@ -195,8 +244,28 @@ Get-ChildItem -LiteralPath $targetLibDir -Filter "opencv_world*.lib" |
     }
 
 $targetInclude = Join-Path $appRoot "include\opencv2"
-if (Test-Path -LiteralPath $targetInclude) { Remove-Item -Recurse -Force -LiteralPath $targetInclude }
-Copy-Item -Recurse -LiteralPath (Join-Path $installDir "include\opencv2") -Destination $targetInclude
+$backupInclude = Join-Path $appRoot ("include\opencv2.bak." + $PID)
+if (Test-Path -LiteralPath $backupInclude) { Remove-Item -Recurse -Force -LiteralPath $backupInclude }
+$movedOldInclude = $false
+try {
+    if (Test-Path -LiteralPath $targetInclude) {
+        Move-Item -LiteralPath $targetInclude -Destination $backupInclude
+        $movedOldInclude = $true
+    }
+    Copy-Item -Recurse -LiteralPath $stageIncludeDir -Destination $targetInclude
+    if ($movedOldInclude -and (Test-Path -LiteralPath $backupInclude)) {
+        Remove-Item -Recurse -Force -LiteralPath $backupInclude
+    }
+}
+catch {
+    if ($movedOldInclude -and (Test-Path -LiteralPath $backupInclude) -and -not (Test-Path -LiteralPath $targetInclude)) {
+        Move-Item -LiteralPath $backupInclude -Destination $targetInclude
+    }
+    throw
+}
+finally {
+    if (Test-Path -LiteralPath $stageDir) { Remove-Item -Recurse -Force -LiteralPath $stageDir }
+}
 Write-Host "  头文件 include\opencv2\"
 
 Write-Host ""

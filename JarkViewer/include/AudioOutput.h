@@ -32,6 +32,9 @@ public:
     // 只能由提交音频的那个线程调用（与 submit 同源）。
     size_t queuedBuffers();
 
+    // 音频设备是否因掉线/驱动异常触发过 OnVoiceError（调用方应退回系统时钟，避免画面冻结）
+    bool hasError() const noexcept;
+
     // 音量 0.0 ~ 1.0
     void setVolume(float volume) noexcept;
 

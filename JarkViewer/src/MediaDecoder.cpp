@@ -1,6 +1,7 @@
 #include "MediaDecoder.h"
 
 #include "Localization.h"
+#include "MappedFileReader.h"
 #include "jarkUtils.h"
 
 #include <algorithm>
@@ -259,7 +260,8 @@ namespace {
         if (toCopy == 0)
             return AVERROR_EOF;
 
-        std::memcpy(buffer, context->data + context->offset, toCopy);
+        if (!safeMappedCopy(buffer, context->data + context->offset, toCopy))
+            return AVERROR(EIO);
         context->offset += toCopy;
         return static_cast<int>(toCopy);
     }
@@ -272,21 +274,34 @@ namespace {
         const int64_t size = static_cast<int64_t>(context->size);
         const int64_t current = static_cast<int64_t>(context->offset);
 
-        int64_t target = 0;
         if (whence == AVSEEK_SIZE)
             return size;
 
-        if (whence == SEEK_SET)
+        const int baseWhence = whence & ~AVSEEK_FORCE;
+        int64_t target = 0;
+        if (baseWhence == SEEK_SET) {
+            if (offset < 0 || offset > size)
+                return AVERROR(EINVAL);
             target = offset;
-        else if (whence == SEEK_CUR)
+        }
+        else if (baseWhence == SEEK_CUR) {
+            if (offset < 0) {
+                if (offset < -current)
+                    return AVERROR(EINVAL);
+            }
+            else if (offset > size - current) {
+                return AVERROR(EINVAL);
+            }
             target = current + offset;
-        else if (whence == SEEK_END)
+        }
+        else if (baseWhence == SEEK_END) {
+            if (offset > 0 || offset < -size)
+                return AVERROR(EINVAL);
             target = size + offset;
-        else
+        }
+        else {
             return AVERROR(EINVAL);
-
-        if (target < 0 || target > size)
-            return AVERROR(EINVAL);
+        }
 
         context->offset = static_cast<size_t>(target);
         return target;
@@ -656,11 +671,14 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
             }
         }
     }
-    if (filter == StreamFilter::Both) {
+    // 仅无真实视频流（纯音频）时提取封面，并限制体积 <= 32 MiB，防止畸形封面撑爆内存或有视频时白拷。
+    if (filter == StreamFilter::Both && impl.videoStreamIndex < 0) {
+        constexpr int kMaxCoverBytes = 32 << 20;
         for (unsigned i = 0; i < impl.formatContext->nb_streams; ++i) {
             const AVStream* stream = impl.formatContext->streams[i];
             const AVPacket& cover = stream->attached_pic;
-            if ((stream->disposition & AV_DISPOSITION_ATTACHED_PIC) && cover.data && cover.size > 0) {
+            if ((stream->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
+                cover.data && cover.size > 0 && cover.size <= kMaxCoverBytes) {
                 decoder->info_.coverImageData.assign(cover.data, cover.data + cover.size);
                 break;
             }
@@ -728,9 +746,15 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
         info.width = codec->width;
         info.height = codec->height;
         info.rotationDegrees = rotationFromStream(stream);
-        info.frameRate = av_q2d(stream->avg_frame_rate);
+        const auto validFps = [](AVRational r) noexcept -> double {
+            if (r.num <= 0 || r.den <= 0)
+                return 0.0;
+            const double fps = av_q2d(r);
+            return (std::isfinite(fps) && fps > 0.0 && fps <= 1000.0) ? fps : 0.0;
+        };
+        info.frameRate = validFps(stream->avg_frame_rate);
         if (info.frameRate <= 0.0)
-            info.frameRate = av_q2d(stream->r_frame_rate);
+            info.frameRate = validFps(stream->r_frame_rate);
         if (const char* name = avcodec_get_name(stream->codecpar->codec_id))
             info.videoCodec = name;
     }
@@ -787,6 +811,15 @@ bool MediaDecoder::readNext(Chunk& chunk) {
         if (impl.videoCodec) {
             const int result = avcodec_receive_frame(impl.videoCodec.get(), impl.decodeFrame.get());
             if (result == 0) {
+                // selectHardwareFormat 拒绝硬解（如 10-bit/4:4:4）后，当前仍处于 thread_count=1 的硬解上下文；
+                // 在尚未对外交付帧前立即切至多线程软解，避免高分辨率 10-bit/4:4:4 长期退化为单核软解。
+                if (impl.hardwareDeclined && impl.hardwareRequested && !impl.deliveredVideoFrame &&
+                    !impl.decodeFrame->hw_frames_ctx) {
+                    av_frame_unref(impl.decodeFrame.get());
+                    if (fallbackToSoftwareDecode())
+                        continue;
+                    continue;
+                }
                 ++impl.decodedVideoFrames;
                 const AVFrame* frame = impl.decodeFrame.get();
 
@@ -1107,8 +1140,15 @@ bool MediaDecoder::readNext(Chunk& chunk) {
             else {
                 const int streamIndex = impl.packet->stream_index;
                 if (streamIndex == impl.videoStreamIndex && impl.videoCodec) {
-                    if (avcodec_send_packet(impl.videoCodec.get(), impl.packet.get()) < 0)
+                    if (avcodec_send_packet(impl.videoCodec.get(), impl.packet.get()) < 0) {
                         JARK_LOG("video: send packet failed");
+                        av_packet_unref(impl.packet.get());
+                        // 不支持该档位硬解（如无 AV1 硬解显卡）时在首帧前立即回退多线程软解，
+                        // 避免反复报 send packet failed 直到读完整个 GB 级文件到 EOF。
+                        if (!impl.deliveredVideoFrame && impl.hardwareRequested && fallbackToSoftwareDecode())
+                            continue;
+                        continue;
+                    }
                 }
                 else if (streamIndex == impl.audioStreamIndex && impl.audioCodec) {
                     if (avcodec_send_packet(impl.audioCodec.get(), impl.packet.get()) < 0)
@@ -1186,11 +1226,15 @@ bool MediaDecoder::seek(int64_t ms) {
         streamIndex = impl.audioStreamIndex;
 
     // 给了 stream_index 就得用**该流的时间基**（只有不给时才是 AV_TIME_BASE 微秒）
-    // AVSEEK_FLAG_BACKWARD 保证落到"不晚于目标"的关键帧
-    int64_t timestamp = ms > 0 ? ms * 1000 : 0;
+    // AVSEEK_FLAG_BACKWARD 保证落到"不晚于目标"的关键帧；用 av_rescale 避免 ms * 1000 溢出。
+    const int64_t clampedMs = ms > 0 ? ms : 0;
+    int64_t timestamp = av_rescale(clampedMs, AV_TIME_BASE, 1000);
     if (streamIndex >= 0) {
         const AVRational timeBase = impl.formatContext->streams[streamIndex]->time_base;
-        timestamp = av_rescale_q(ms > 0 ? ms : 0, AVRational{ 1, 1000 }, timeBase);
+        if (timeBase.num > 0 && timeBase.den > 0)
+            timestamp = av_rescale_q(clampedMs, AVRational{ 1, 1000 }, timeBase);
+        else
+            streamIndex = -1;
     }
 
     const int result = av_seek_frame(impl.formatContext.get(), streamIndex, timestamp, AVSEEK_FLAG_BACKWARD);

@@ -98,6 +98,7 @@ bool UiHost::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* context,
     // 等 ImGui 里有文本框获得焦点再挂回去（ImGui 会把组字/候选窗口摆到文本光标处）。
     // 注意别用 ImmDisableIME()——它是线程级且没有反向接口，之后再也接不回输入法。
     imeContext_ = ::ImmAssociateContext(hwnd_, nullptr);
+    imeAttached_ = false;
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -113,9 +114,20 @@ bool UiHost::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* context,
     // （ImGui 原本是「边框 + 两个下角」都能拖，边框在缩放后的窗口上很容易误触）
     io.ConfigWindowsResizeFromEdges = false;
 
-    if (!ImGui_ImplWin32_Init(hwnd) || !ImGui_ImplDX11_Init(device, context)) {
+    const bool win32Initialized = ImGui_ImplWin32_Init(hwnd);
+    const bool dx11Initialized = win32Initialized && ImGui_ImplDX11_Init(device, context);
+    if (!win32Initialized || !dx11Initialized) {
+        if (win32Initialized)
+            ImGui_ImplWin32_Shutdown();
         ImGui::DestroyContext();
+        if (imeContext_ && ::IsWindow(hwnd_))
+            ::ImmAssociateContext(hwnd_, imeContext_);
         hwnd_ = nullptr;
+        device_ = nullptr;
+        context_ = nullptr;
+        swapChain_ = nullptr;
+        imeContext_ = nullptr;
+        imeAttached_ = false;
         return false;
     }
 
@@ -165,13 +177,19 @@ void UiHost::shutdown() {
         ::EnableWindow(hwnd_, TRUE);
     ownerDisabled_ = false;
 
+    // 若窗口仍存在且 IME 尚处于摘除状态，关闭宿主前归还给原窗口，避免跨窗口交接状态失步。
+    if (!imeAttached_ && imeContext_ && hwnd_ && ::IsWindow(hwnd_))
+        ::ImmAssociateContext(hwnd_, imeContext_);
+
     // 指针一并清掉：换窗口重建时它们是旧窗口/旧设备上的，留着只会让人误以为还绑着谁
     hwnd_ = nullptr;
     device_ = nullptr;
     context_ = nullptr;
     swapChain_ = nullptr;
     imeContext_ = nullptr;
+    imeAttached_ = false;
     initialized_ = false;
+    inFrame_ = false;
     language_ = -1;
     pendingUiFrames_ = 0;
     nextCaretRefresh_ = {};
@@ -911,6 +929,7 @@ void UiHost::newFrame() {
     ImGui_ImplWin32_NewFrame();
     updateLocalization();
     ImGui::NewFrame();
+    inFrame_ = true;
 
     // io.WantTextInput 在 ImGui::NewFrame() 里刷新，所以放在它后面
     updateImeAssociation(ImGui::GetIO().WantTextInput);
@@ -949,6 +968,10 @@ void UiHost::renderDrawData() {
         updateModalWindows();
         ImGui::RenderPlatformWindowsDefault();
     }
+
+    // 所有视口的 ImDrawData 已提交完毕，此时才安全释放本帧内退出的窗口纹理 SRV，避免帧内悬空指针。
+    inFrame_ = false;
+    flushRetiredTextures();
 }
 
 bool UiHost::mouseCaptured(bool windowVisible) const {
@@ -991,13 +1014,15 @@ ImTextureID UiHost::textureFromImage(const cv::Mat& image, int slot) {
 
     TextureEntry& entry = textures_[slot];
     if (!entry.texture || entry.width != bgra.cols || entry.height != bgra.rows) {
-        if (entry.view) {
-            entry.view->Release();
-            entry.view = nullptr;
-        }
-        if (entry.texture) {
-            entry.texture->Release();
-            entry.texture = nullptr;
+        if (entry.view || entry.texture) {
+            if (inFrame_) {
+                retiredTextures_.push_back(entry);
+            }
+            else {
+                if (entry.view) entry.view->Release();
+                if (entry.texture) entry.texture->Release();
+            }
+            entry = {};
         }
 
         D3D11_TEXTURE2D_DESC desc = {};
@@ -1036,18 +1061,40 @@ ImTextureID UiHost::textureFromImage(const cv::Mat& image, int slot) {
     return reinterpret_cast<ImTextureID>(entry.view);
 }
 
+void UiHost::flushRetiredTextures() {
+    for (auto& entry : retiredTextures_) {
+        if (entry.view) {
+            entry.view->Release();
+            entry.view = nullptr;
+        }
+        if (entry.texture) {
+            entry.texture->Release();
+            entry.texture = nullptr;
+        }
+    }
+    retiredTextures_.clear();
+}
+
 void UiHost::releaseTexture(int slot) {
     const auto it = textures_.find(slot);
     if (it == textures_.end())
         return;
-    if (it->second.view)
-        it->second.view->Release();
-    if (it->second.texture)
-        it->second.texture->Release();
+    TextureEntry entry = it->second;
     textures_.erase(it);
+    if (inFrame_) {
+        // 本帧 ImDrawList 可能已经记录了该 SRV 指针，延迟至 renderDrawData() 提交结束后再释放。
+        retiredTextures_.push_back(entry);
+        return;
+    }
+    if (entry.view)
+        entry.view->Release();
+    if (entry.texture)
+        entry.texture->Release();
 }
 
 void UiHost::releaseTextures() {
+    inFrame_ = false;
+    flushRetiredTextures();
     for (auto& [slot, entry] : textures_) {
         (void)slot;
         if (entry.view) {

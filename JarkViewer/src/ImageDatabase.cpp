@@ -817,8 +817,10 @@ ImageAsset ImageDatabase::loadHeic(wstring_view path, std::span<const uint8_t> b
 // vcpkg install libavif[core,aom,dav1d]:x64-windows-static
 // https://github.com/AOMediaCodec/libavif/issues/1451#issuecomment-1606903425
 // TODO 部分图像仍不能正常解码
-ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> fileBuf) {
+ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> fileBuf, bool* appliedContainerOrientation) {
     ImageAsset imageAsset;
+    if (appliedContainerOrientation)
+        *appliedContainerOrientation = false;
 
     if (fileBuf.empty()) {
         JARK_LOG("Empty input buffer");
@@ -920,7 +922,36 @@ ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> f
             break;
         }
 
-        totalDecodedBytes += frameBytes;
+        // 按 ISO/IEC 23008-12（MIAF）规范顺序依次应用容器级变换：clap -> irot -> imir。
+        if (img->transformFlags & AVIF_TRANSFORM_CLAP) {
+            avifCropRect crop{};
+            avifDiagnostics diag{};
+            if (avifCropRectFromCleanApertureBox(&crop, &img->clap, img->width, img->height, &diag) &&
+                crop.width > 0 && crop.height > 0 &&
+                crop.x <= img->width && crop.y <= img->height &&
+                crop.width <= img->width - crop.x && crop.height <= img->height - crop.y) {
+                frame = frame(cv::Rect(static_cast<int>(crop.x), static_cast<int>(crop.y),
+                    static_cast<int>(crop.width), static_cast<int>(crop.height))).clone();
+            }
+        }
+        if (img->transformFlags & AVIF_TRANSFORM_IROT) {
+            if (appliedContainerOrientation)
+                *appliedContainerOrientation = true;
+            switch (img->irot.angle & 3u) {
+            case 1: cv::rotate(frame, frame, cv::ROTATE_90_COUNTERCLOCKWISE); break;
+            case 2: cv::rotate(frame, frame, cv::ROTATE_180); break;
+            case 3: cv::rotate(frame, frame, cv::ROTATE_90_CLOCKWISE); break;
+            default: break;
+            }
+        }
+        if (img->transformFlags & AVIF_TRANSFORM_IMIR) {
+            if (appliedContainerOrientation)
+                *appliedContainerOrientation = true;
+            // ISO/IEC 23008-12: axis == 0 上下翻转，axis == 1 左右翻转。
+            cv::flip(frame, frame, img->imir.axis == 0 ? 0 : 1);
+        }
+
+        totalDecodedBytes += static_cast<uint64_t>(frame.total()) * frame.elemSize();
         imageAsset.frames.emplace_back(std::move(frame));
 
         // 计算帧时长
@@ -1813,7 +1844,14 @@ std::tuple<cv::Mat, string> ImageDatabase::loadICO(wstring_view path, std::span<
 
         // PNG BMP
         if (memcmp(rawData.ptr(), "\x89PNG", 4) == 0 || memcmp(rawData.ptr(), "BM", 2) == 0) {
-            imgs.emplace_back(cv::imdecode(rawData, cv::IMREAD_UNCHANGED));
+            try {
+                cv::Mat decoded = cv::imdecode(rawData, cv::IMREAD_UNCHANGED);
+                if (!decoded.empty())
+                    imgs.emplace_back(std::move(decoded));
+            }
+            catch (const std::exception& e) {
+                JARK_LOG("ICO embedded image decode failed: {}", e.what());
+            }
             continue;
         }
         else {
@@ -1826,11 +1864,20 @@ std::tuple<cv::Mat, string> ImageDatabase::loadICO(wstring_view path, std::span<
         }
     }
 
-    int totalWidth = 0;
+    // 首循环统一转为 CV_8UC4 并剔除无效帧，同时限制水平拼接总像素预算（<= 256 MiB），
+    // 确保两次循环遍历同一组有效帧且 16-bit PNG 子图不会因 copyTo 类型不匹配脱离 ROI 留白。
+    constexpr int kMaxIcoCompositeWidth = 65536;
+    constexpr uint64_t kMaxIcoCompositeBytes = 256ULL << 20;
+    vector<cv::Mat> validImgs;
+    validImgs.reserve(imgs.size());
+    int64_t totalWidth64 = 0;
     int maxHeight = 0;
     for (auto& img : imgs) {
-        if (img.rows == 0 || img.cols == 0)
+        if (img.empty() || img.rows <= 0 || img.cols <= 0 || img.rows > 8192 || img.cols > 8192)
             continue;
+
+        if (img.depth() != CV_8U)
+            convertMatToCV_8U(img);
 
         if (img.channels() == 1) {
             cv::cvtColor(img, img, cv::COLOR_GRAY2BGRA);
@@ -1842,26 +1889,31 @@ std::tuple<cv::Mat, string> ImageDatabase::loadICO(wstring_view path, std::span<
             // Already BGRA
         }
         else {
-            JARK_LOG("Unsupported image format");
-            continue; // 异常通道的帧直接跳过，不拿提示图凑数
+            JARK_LOG("Unsupported ICO image channel count: {}", img.channels());
+            continue;
         }
 
-        totalWidth += img.cols;
-        maxHeight = std::max(maxHeight, img.rows);
+        const int64_t nextTotalWidth = totalWidth64 + img.cols;
+        const int nextMaxHeight = (std::max)(maxHeight, img.rows);
+        if (nextTotalWidth > kMaxIcoCompositeWidth ||
+            static_cast<uint64_t>(nextTotalWidth) * static_cast<uint64_t>(nextMaxHeight) * 4ULL > kMaxIcoCompositeBytes) {
+            JARK_LOG("ICO composite size budget exceeded at {}x{}", nextTotalWidth, nextMaxHeight);
+            break;
+        }
+        totalWidth64 = nextTotalWidth;
+        maxHeight = nextMaxHeight;
+        validImgs.emplace_back(std::move(img));
     }
 
-    if (totalWidth == 0)
+    if (validImgs.empty() || totalWidth64 <= 0 || maxHeight <= 0)
         return { cv::Mat(),"" };
 
-    cv::Mat result(maxHeight, totalWidth, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+    cv::Mat result(maxHeight, static_cast<int>(totalWidth64), CV_8UC4, cv::Scalar(0, 0, 0, 0));
 
     string resolutionStr = std::format("\n{}:", getUIString(UIStringId::Resolution));
     int imageCnt = 0;
     int currentX = 0;
-    for (const auto& img : imgs) {
-        if (img.rows == 0 || img.cols == 0)
-            continue;
-
+    for (const auto& img : validImgs) {
         img.copyTo(result(cv::Rect(currentX, 0, img.cols, img.rows)));
         currentX += img.cols;
 
@@ -2315,45 +2367,74 @@ static std::string parseImageAssetInfo(wstring_view path, ImageAsset& imageAsset
     return oss.str();
 }
 
-// 只接受 8 位通道
+// 只接受 8 位通道；按行扫描有限极值以兼容非连续 ROI 并防止 NaN/±Inf 导致全图变黑。
 void ImageDatabase::convertMatToCV_8U(cv::Mat& mat) {
     if (mat.empty() || mat.depth() == CV_8U)
         return;
 
+    auto convertFloatTo8U = [&](auto tag) {
+        using ScalarT = decltype(tag);
+        const int channels = mat.channels();
+        double minVal = (std::numeric_limits<double>::infinity)();
+        double maxVal = -(std::numeric_limits<double>::infinity)();
+        for (int y = 0; y < mat.rows; ++y) {
+            const ScalarT* row = mat.ptr<ScalarT>(y);
+            const size_t count = static_cast<size_t>(mat.cols) * channels;
+            for (size_t i = 0; i < count; ++i) {
+                const double v = static_cast<double>(row[i]);
+                if (std::isfinite(v)) {
+                    if (v < minVal) minVal = v;
+                    if (v > maxVal) maxVal = v;
+                }
+            }
+        }
+        cv::Mat dst(mat.rows, mat.cols, CV_MAKETYPE(CV_8U, channels));
+        const bool hasFinite = std::isfinite(minVal) && std::isfinite(maxVal);
+        const bool unitRange = hasFinite && minVal >= 0.0 && maxVal <= 1.0;
+        const bool constantRange = hasFinite && minVal == maxVal;
+        const double invSpan = (hasFinite && !unitRange && !constantRange && std::isfinite(maxVal - minVal) && (maxVal - minVal) > 0.0)
+            ? (255.0 / (maxVal - minVal)) : 0.0;
+        for (int y = 0; y < mat.rows; ++y) {
+            const ScalarT* src = mat.ptr<ScalarT>(y);
+            uint8_t* out = dst.ptr<uint8_t>(y);
+            const size_t count = static_cast<size_t>(mat.cols) * channels;
+            for (size_t i = 0; i < count; ++i) {
+                const double v = static_cast<double>(src[i]);
+                if (!std::isfinite(v)) {
+                    out[i] = (std::isinf(v) && v > 0.0) ? 255 : 0;
+                }
+                else if (unitRange) {
+                    out[i] = cv::saturate_cast<uint8_t>(v * 255.0);
+                }
+                else if (constantRange) {
+                    out[i] = 128;
+                }
+                else if (invSpan > 0.0) {
+                    out[i] = cv::saturate_cast<uint8_t>((v - minVal) * invSpan);
+                }
+                else {
+                    out[i] = 0;
+                }
+            }
+        }
+        mat = std::move(dst);
+    };
+
     switch (mat.depth()) {
-    case CV_16U: {
-        // 16位无符号整型：线性缩放到 [0, 255]
+    case CV_16U:
         mat.convertTo(mat, CV_8U, 255.0 / 65535.0);
         break;
-    }
-    case CV_32F: {
-        // 浮点型：检测是否在 [0,1] 范围内，若是则直接乘255，否则动态缩放
-        double minVal, maxVal;
-        cv::minMaxLoc(mat.reshape(1), &minVal, &maxVal);
-
-        if (minVal >= 0.0 && maxVal <= 1.0) {
-            // 假设是标准归一化浮点图（如来自深度学习模型或HDR解码）
-            mat.convertTo(mat, CV_8U, 255.0);
-        }
-        else if (minVal == maxVal) {
-            mat.convertTo(mat, CV_8U, 0.0, 127.5);
-        }
-        else {
-            // 通用动态范围缩放（如 [0,1000] 或 [-10, 200]，虽罕见但安全）
-            mat.convertTo(mat, CV_8U, 255.0 / (maxVal - minVal), -minVal * 255.0 / (maxVal - minVal));
-        }
+    case CV_32F:
+        convertFloatTo8U(float{});
         break;
-    }
+    case CV_64F:
+        convertFloatTo8U(double{});
+        break;
     default: {
-        // 其他罕见情况（如 CV_64F），统一动态缩放（保守兜底）
-        double minVal, maxVal;
-        cv::minMaxLoc(mat.reshape(1), &minVal, &maxVal);
-        if (minVal == maxVal) {
-            mat.convertTo(mat, CV_8U, 0.0, 127.5);
-        }
-        else {
-            mat.convertTo(mat, CV_8U, 255.0 / (maxVal - minVal), -minVal * 255.0 / (maxVal - minVal));
-        }
+        cv::Mat floatTmp;
+        mat.convertTo(floatTmp, CV_64F);
+        mat = std::move(floatTmp);
+        convertFloatTo8U(double{});
         break;
     }
     }
@@ -2371,9 +2452,19 @@ ImageAsset ImageDatabase::loadAnimation(wstring_view path, std::span<const uint8
     cv::Animation animation;
     ImageAsset imageAsset;
 
-    bool success = cv::imdecodeanimation(
-        cv::Mat(1, static_cast<int>(buf.size()), CV_8UC1, const_cast<uint8_t*>(buf.data())),
-        animation);
+    if (buf.empty() || buf.size() > static_cast<size_t>(INT_MAX))
+        return imageAsset;
+
+    bool success = false;
+    try {
+        success = cv::imdecodeanimation(
+            cv::Mat(1, static_cast<int>(buf.size()), CV_8UC1, const_cast<uint8_t*>(buf.data())),
+            animation);
+    }
+    catch (const std::exception& e) {
+        JARK_LOG("cv::imdecodeanimation exception: {} [{}]", jarkUtils::wstringToUtf8(path), e.what());
+        return imageAsset;
+    }
 
     if (!success || animation.frames.empty())
         return imageAsset; // 解码失败（format 保持 None），交由 myLoader 继续尝试后续路由
@@ -2382,12 +2473,39 @@ ImageAsset ImageDatabase::loadAnimation(wstring_view path, std::span<const uint8
         imageAsset.primaryFrame = std::move(animation.frames[0]);
     }
     else {
-        imageAsset.format = ImageFormat::Animated;
-        imageAsset.frames = std::move(animation.frames);
-        imageAsset.frameDurations = std::move(animation.durations);
-        for (auto& duration : imageAsset.frameDurations) {
-            if (0 == duration)
+        constexpr size_t kMaxAnimFrames = 4096;
+        constexpr uint64_t kMaxAnimBytes = 512ULL << 20;
+        uint64_t totalBytes = 0;
+        const size_t limit = (std::min)(animation.frames.size(), kMaxAnimFrames);
+        imageAsset.frames.reserve(limit);
+        imageAsset.frameDurations.reserve(limit);
+        for (size_t i = 0; i < limit; ++i) {
+            auto& frame = animation.frames[i];
+            if (frame.empty())
+                continue;
+            const uint64_t bytes = static_cast<uint64_t>(frame.total()) * frame.elemSize();
+            if (!imageAsset.frames.empty() &&
+                (bytes > kMaxAnimBytes || totalBytes > kMaxAnimBytes - bytes)) {
+                JARK_LOG("Animation memory budget exceeded at frame {}: {}", i, jarkUtils::wstringToUtf8(path));
+                break;
+            }
+            totalBytes += bytes;
+            imageAsset.frames.emplace_back(std::move(frame));
+            int duration = i < animation.durations.size() ? animation.durations[i] : 16;
+            if (duration <= 0)
                 duration = 16;
+            imageAsset.frameDurations.emplace_back(duration);
+        }
+        if (imageAsset.frames.empty())
+            return imageAsset;
+        if (imageAsset.frames.size() == 1) {
+            imageAsset.format = ImageFormat::Still;
+            imageAsset.primaryFrame = std::move(imageAsset.frames[0]);
+            imageAsset.frames.clear();
+            imageAsset.frameDurations.clear();
+        }
+        else {
+            imageAsset.format = ImageFormat::Animated;
         }
     }
     return imageAsset;
@@ -2397,8 +2515,8 @@ ImageAsset ImageDatabase::loadAnimation(wstring_view path, std::span<const uint8
 ImageAsset ImageDatabase::loadTiff(wstring_view path, std::span<const uint8_t> buf) {
     ImageAsset imageAsset;
 
-    if (buf.empty()) {
-        JARK_LOG("TIFF buffer is empty: {}", jarkUtils::wstringToUtf8(path));
+    if (buf.empty() || buf.size() > static_cast<size_t>(INT_MAX)) {
+        JARK_LOG("TIFF buffer empty or > INT_MAX: {}", jarkUtils::wstringToUtf8(path));
         imageAsset.format = ImageFormat::None;
         return imageAsset;
     }
@@ -2411,7 +2529,7 @@ ImageAsset ImageDatabase::loadTiff(wstring_view path, std::span<const uint8_t> b
             cv::Mat(1, static_cast<int>(buf.size()), CV_8UC1, const_cast<uint8_t*>(buf.data())), 
             cv::IMREAD_UNCHANGED, frames);
     }
-    catch ([[maybe_unused]] const cv::Exception& e) {
+    catch ([[maybe_unused]] const std::exception& e) {
         JARK_LOG("cv::imdecodemulti exception: {} [{}]", jarkUtils::wstringToUtf8(path), e.what());
         multiPageSuccess = false;
     }
@@ -2423,7 +2541,7 @@ ImageAsset ImageDatabase::loadTiff(wstring_view path, std::span<const uint8_t> b
             singleFrame = cv::imdecode(cv::Mat(1, static_cast<int>(buf.size()), CV_8UC1, const_cast<uint8_t*>(buf.data())), 
                 cv::IMREAD_UNCHANGED);
         }
-        catch ([[maybe_unused]] const cv::Exception& e) {
+        catch ([[maybe_unused]] const std::exception& e) {
             JARK_LOG("cv::imdecode exception: {} [{}]", jarkUtils::wstringToUtf8(path), e.what());
             imageAsset.format = ImageFormat::None;
             return imageAsset;
@@ -2437,6 +2555,12 @@ ImageAsset ImageDatabase::loadTiff(wstring_view path, std::span<const uint8_t> b
 
         frames.push_back(std::move(singleFrame));
     }
+
+    constexpr size_t kMaxTiffPages = 4096;
+    constexpr uint64_t kMaxTiffAnimBytes = 512ULL << 20;
+    uint64_t totalBytes = 0;
+    vector<cv::Mat> validFrames;
+    validFrames.reserve((std::min)(frames.size(), kMaxTiffPages));
 
     for (auto& frame : frames) {
         if (frame.empty()) {
@@ -2453,15 +2577,23 @@ ImageAsset ImageDatabase::loadTiff(wstring_view path, std::span<const uint8_t> b
             imageAsset.format = ImageFormat::None;
             return imageAsset;
         }
+
+        const uint64_t frameBytes = static_cast<uint64_t>(frame.total()) * frame.elemSize();
+        if (validFrames.size() >= kMaxTiffPages ||
+            (!validFrames.empty() && (frameBytes > kMaxTiffAnimBytes || totalBytes > kMaxTiffAnimBytes - frameBytes))) {
+            break;
+        }
+        totalBytes += frameBytes;
+        validFrames.emplace_back(std::move(frame));
     }
 
-    if (frames.size() == 1) {
+    if (validFrames.size() == 1) {
         imageAsset.format = ImageFormat::Still;
-        imageAsset.primaryFrame = std::move(frames[0]);
+        imageAsset.primaryFrame = std::move(validFrames[0]);
     }
     else {
         imageAsset.format = ImageFormat::Animated;
-        imageAsset.frames = std::move(frames);
+        imageAsset.frames = std::move(validFrames);
         imageAsset.frameDurations.resize(imageAsset.frames.size(), 1000);
     }
 
@@ -2472,7 +2604,9 @@ ImageAsset ImageDatabase::loadTiff(wstring_view path, std::span<const uint8_t> b
         else if (GlobalVar::settingParameter.enableColorManagement)
             imageAsset.iccProfile = std::move(icc);
     }
-    convertImageAssetToCV_8U(imageAsset);
+    // 静态 32-bit 浮点 TIFF 延后至 loader() 先识别线性 HDR 再降位，保留真实 HDR 动态范围。
+    if (imageAsset.format != ImageFormat::Still || imageAsset.primaryFrame.depth() != CV_32F)
+        convertImageAssetToCV_8U(imageAsset);
     return imageAsset;
 }
 
@@ -3622,8 +3756,10 @@ static bool locateHeifExifOrientation(std::span<const uint8_t> encoded, size_t& 
         return false;
 
     heif_item_id metadataId = 0;
-    if (heif_image_handle_get_list_of_metadata_block_IDs(handle.get(), "Exif", &metadataId, 1) != 1 ||
-        std::string_view(heif_image_handle_get_metadata_type(handle.get(), metadataId)) != "Exif")
+    if (heif_image_handle_get_list_of_metadata_block_IDs(handle.get(), "Exif", &metadataId, 1) != 1)
+        return false;
+    const char* metaType = heif_image_handle_get_metadata_type(handle.get(), metadataId);
+    if (!metaType || std::string_view(metaType) != "Exif")
         return false;
 
     const size_t metadataSize = heif_image_handle_get_metadata_size(handle.get(), metadataId);
@@ -3685,14 +3821,40 @@ static bool locateHeifExifOrientation(std::span<const uint8_t> encoded, size_t& 
     if (value < 1 || value > 8)
         return false;
 
-    auto occurrence = std::search(encoded.begin(), encoded.end(), metadata.begin(), metadata.end());
-    if (occurrence == encoded.end())
+    // 使用线性时间 KMP 查找元数据片段，避免恶意重复字节使 std::search 退化为 O(N*M)。
+    auto kmpFind = [](std::span<const uint8_t> haystack, std::span<const uint8_t> needle, size_t start) -> size_t {
+        if (needle.empty() || start > haystack.size() || needle.size() > haystack.size() - start)
+            return SIZE_MAX;
+        std::vector<size_t> lps(needle.size(), 0);
+        for (size_t i = 1, len = 0; i < needle.size();) {
+            if (needle[i] == needle[len]) lps[i++] = ++len;
+            else if (len > 0) len = lps[len - 1];
+            else lps[i++] = 0;
+        }
+        for (size_t i = start, j = 0; i < haystack.size();) {
+            if (haystack[i] == needle[j]) {
+                ++i;
+                ++j;
+                if (j == needle.size())
+                    return i - j;
+            }
+            else if (j > 0) {
+                j = lps[j - 1];
+            }
+            else {
+                ++i;
+            }
+        }
+        return SIZE_MAX;
+    };
+
+    const size_t occurrenceOffset = kmpFind(encoded, metadata, 0);
+    if (occurrenceOffset == SIZE_MAX)
         return false;
-    const auto nextOccurrence = std::search(std::next(occurrence), encoded.end(), metadata.begin(), metadata.end());
-    if (nextOccurrence != encoded.end())
+    if (kmpFind(encoded, metadata, occurrenceOffset + 1) != SIZE_MAX)
         return false; // The metadata extent must occur once, contiguously, in the input file.
 
-    fileOffset = static_cast<size_t>(std::distance(encoded.begin(), occurrence)) + orientationValueOffset;
+    fileOffset = occurrenceOffset + orientationValueOffset;
     if (fileOffset + 2 > encoded.size())
         return false;
     orientation = value;
@@ -4011,15 +4173,19 @@ ImageAsset ImageDatabase::decodeByFormat(jark::FileFormat format, const wstring&
         return loadMotionPhoto(path, buf, false);
 
     case jark::FileFormat::Avif: {
-        auto imageAsset = loadAvif(path, buf);
+        bool appliedContainerOrientation = false;
+        auto imageAsset = loadAvif(path, buf, &appliedContainerOrientation);
         if (isDecodeFailed(imageAsset)) {
+            appliedContainerOrientation = false;
             auto img = loadImageWinCOM(path, buf);
             if (img.empty())
                 return {};
             imageAsset = ImageAsset{ ImageFormat::Still, std::move(img) };
         }
 
-        applyExifInfo(imageAsset, path, buf, ExifPolicy::FullWithOrientation);
+        // 若 AVIF 容器已携带 irot/imir，按 MIAF 规范不再重复叠加 EXIF Orientation。
+        applyExifInfo(imageAsset, path, buf,
+            appliedContainerOrientation ? ExifPolicy::Full : ExifPolicy::FullWithOrientation);
         return imageAsset;
     }
 

@@ -20,16 +20,20 @@ using namespace detail;
 
 bool normalizeGrayProfile(Bitmap& bitmap) {
     if (bitmap.iccProfile.empty()) return true;
+    if (bitmap.iccProfile.size() > UINT_MAX) return false;
     cmsHPROFILE source = cmsOpenProfileFromMem(bitmap.iccProfile.data(), unsigned(bitmap.iccProfile.size()));
     if (!source) { bitmap.iccProfile.clear(); return true; }
     struct CloseProfile { cmsHPROFILE p; ~CloseProfile() { if (p) cmsCloseProfile(p); } } sourceGuard{ source };
     if (cmsGetColorSpace(source) != cmsSigGrayData) return true;
+    const uint64_t count64 = uint64_t(bitmap.width) * uint64_t(bitmap.height);
+    if (count64 == 0 || count64 > UINT_MAX || count64 > bitmap.bgra.size() / 4) return false;
+    const size_t count = static_cast<size_t>(count64);
     cmsHPROFILE srgb = cmsCreate_sRGBProfile(); if (!srgb) return false;
     CloseProfile srgbGuard{ srgb };
     cmsHTRANSFORM transform = cmsCreateTransform(source, TYPE_GRAYA_8, srgb, TYPE_BGRA_8, INTENT_PERCEPTUAL, cmsFLAGS_COPY_ALPHA);
     if (!transform) return false;
     struct CloseTransform { cmsHTRANSFORM t; ~CloseTransform() { cmsDeleteTransform(t); } } transformGuard{ transform };
-    size_t count = size_t(bitmap.width) * bitmap.height; std::vector<uint8_t> gray(count * 2);
+    std::vector<uint8_t> gray(count * 2);
     for (size_t i = 0; i < count; ++i) {
         auto px = bitmap.bgra.data() + i * 4;
         if (px[0] != px[1] || px[0] != px[2]) return false;
@@ -201,15 +205,25 @@ Kind sniff(std::span<const uint8_t> data) noexcept {
 bool inflateGzip(std::span<const uint8_t> data, std::vector<uint8_t>& out) {
     out.clear();
     if (data.empty() || data.size() > UINT_MAX) return false;
+    constexpr size_t kMaxGzipBytes = 64u << 20;
     z_stream stream{}; stream.next_in = const_cast<Bytef*>(data.data()); stream.avail_in = unsigned(data.size());
     if (inflateInit2(&stream, 31) != Z_OK) return false;
     struct EndInflate { z_stream* stream; ~EndInflate() { inflateEnd(stream); } } endInflate{ &stream };
     std::array<uint8_t, 65536> chunk;
     int status = Z_OK;
-    while (status == Z_OK && out.size() < (64u << 20)) {
+    while (status == Z_OK) {
         stream.next_out = chunk.data(); stream.avail_out = unsigned(chunk.size());
         status = inflate(&stream, Z_NO_FLUSH);
-        out.insert(out.end(), chunk.begin(), chunk.begin() + chunk.size() - stream.avail_out);
+        if (status != Z_OK && status != Z_STREAM_END) {
+            out.clear();
+            return false;
+        }
+        const size_t produced = chunk.size() - stream.avail_out;
+        if (produced > kMaxGzipBytes - out.size()) {
+            out.clear();
+            return false;
+        }
+        out.insert(out.end(), chunk.begin(), chunk.begin() + produced);
     }
     bool ok = status == Z_STREAM_END && stream.avail_in == 0 && !out.empty();
     if (!ok) out.clear(); return ok;

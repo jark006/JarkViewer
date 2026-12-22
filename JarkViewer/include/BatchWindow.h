@@ -531,9 +531,11 @@ private:
         }
         startFailed_ = false;
 
-        // 按当前任务构造独立参数快照，杜绝跨标签页共享 options_ 导致的静默覆盖或调色/旋转参数串用。
+        // 按当前任务构造独立参数快照，杜绝跨标签页共享 options_ 导致的静默覆盖或调色/旋转参数串用，
+        // 同时将色彩管理全局设置快照进 options，避免工作线程无锁读取主线程可修改的全局状态。
         jark::BatchOptions options{};
         options.task = options_.task;
+        options.enableColorManagement = GlobalVar::settingParameter.enableColorManagement;
         switch (options_.task) {
         case jark::BatchTask::Convert:
             options.outputDirectory = outputDirectory_;

@@ -33,10 +33,12 @@ class AudioOutputVoiceCallback : public IXAudio2VoiceCallback {
 public:
     void setOwner(std::mutex* mutex,
         std::unordered_map<void*, std::shared_ptr<SubmittedBuffer>>* pending,
-        std::unordered_map<void*, std::shared_ptr<SubmittedBuffer>>* retired) noexcept {
+        std::unordered_map<void*, std::shared_ptr<SubmittedBuffer>>* retired,
+        std::atomic<bool>* voiceErrorFlag) noexcept {
         pendingMutex = mutex;
         pendingBuffers = pending;
         retiredBuffers = retired;
+        voiceError = voiceErrorFlag;
     }
 
     // 音频线程回调：此刻 XAudio2 已经不再读这块内存（缓冲区被取走/播完才会回调），
@@ -59,12 +61,17 @@ public:
     void STDMETHODCALLTYPE OnStreamEnd() noexcept override {}
     void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) noexcept override {}
     void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() noexcept override {}
-    void STDMETHODCALLTYPE OnVoiceError(void*, HRESULT) noexcept override {}
+    void STDMETHODCALLTYPE OnVoiceError(void*, HRESULT hr) noexcept override {
+        if (voiceError)
+            voiceError->store(true, std::memory_order_release);
+        JARK_LOG("XAudio2 OnVoiceError: {}", hresultToText(hr));
+    }
 
 private:
     std::mutex* pendingMutex = nullptr;
     std::unordered_map<void*, std::shared_ptr<SubmittedBuffer>>* pendingBuffers = nullptr;
     std::unordered_map<void*, std::shared_ptr<SubmittedBuffer>>* retiredBuffers = nullptr;
+    std::atomic<bool>* voiceError = nullptr;
 };
 
 struct AudioOutput::Impl {
@@ -93,6 +100,7 @@ struct AudioOutput::Impl {
     int sampleRate = 48000;
     int channels = 2;
     std::atomic<int64_t> submittedFrames{ 0 };
+    std::atomic<bool> voiceError{ false };
     bool started = false;
     // 提交时是否允许自动起播：暂停期间提交（解码线程会把队列填到配额）不能让 voice 自己跑起来
     bool autoStart = true;
@@ -179,7 +187,7 @@ std::unique_ptr<AudioOutput> AudioOutput::create(int sampleRate, int channels) {
     format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
     format.cbSize = 0;
 
-    impl.callback.setOwner(&impl.pendingMutex, &impl.pendingBuffers, &impl.retiredBuffers);
+    impl.callback.setOwner(&impl.pendingMutex, &impl.pendingBuffers, &impl.retiredBuffers, &impl.voiceError);
     hr = impl.engine->CreateSourceVoice(&impl.sourceVoice, &format, 0,
         XAUDIO2_DEFAULT_FREQ_RATIO, &impl.callback);
     if (FAILED(hr) || !impl.sourceVoice) {
@@ -249,9 +257,20 @@ int64_t AudioOutput::playedFrames() const noexcept {
     return static_cast<int64_t>(state.SamplesPlayed);
 }
 
+bool AudioOutput::hasError() const noexcept {
+    return impl_->voiceError.load(std::memory_order_acquire);
+}
+
 int64_t AudioOutput::queuedFrames() const noexcept {
     std::lock_guard stateLock(impl_->stateMutex);
-    const int64_t queued = impl_->submittedFrames.load() - playedFrames();
+    if (!impl_->sourceVoice || impl_->voiceError.load(std::memory_order_acquire))
+        return 0;
+    XAUDIO2_VOICE_STATE state{};
+    impl_->sourceVoice->GetState(&state);
+    // 队列已空时直接归零，消除 Stop/FlushSourceBuffers 与 10ms 混音周期并发造成的计数漂移。
+    if (state.BuffersQueued == 0)
+        return 0;
+    const int64_t queued = impl_->submittedFrames.load() - static_cast<int64_t>(state.SamplesPlayed);
     return queued > 0 ? queued : 0;
 }
 

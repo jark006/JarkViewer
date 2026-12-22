@@ -282,7 +282,7 @@ private:
             ImGui::SameLine();
             if (ImGui::Button(jarkUtils::wstringToUtf8(
                 getUIStringW(UIStringWideId::ChooseTargetFolder).str()).c_str())) {
-                const std::wstring chosen = jarkUtils::SelectFolder(GetActiveWindow());
+                const std::wstring chosen = jarkUtils::SelectFolder(jark::ui::UiHost::instance().dialogOwner());
                 if (!chosen.empty())
                     parameter.copyTargetDir = chosen;
             }
@@ -295,7 +295,7 @@ private:
             ImGui::SameLine();
             if (ImGui::Button(jarkUtils::wstringToUtf8(
                 getUIStringW(UIStringWideId::ChooseExternalEditor).str()).c_str())) {
-                const std::wstring chosen = jarkUtils::SelectFile(GetActiveWindow(), UIStringWideId::ChooseExternalEditor);
+                const std::wstring chosen = jarkUtils::SelectFile(jark::ui::UiHost::instance().dialogOwner(), UIStringWideId::ChooseExternalEditor);
                 if (!chosen.empty())
                     parameter.externalEditor = chosen;
             }
@@ -715,25 +715,28 @@ private:
         if (checking) {
             if (ImGui::Button(getUIString(UIStringId::CancelCheck))) service.cancel();
         }
-        else if (ImGui::Button(getUIString(result.state == jark::UpdateState::Available ? 233 : 234))) {
+        else if (ImGui::Button(getUIString(result.state == jark::UpdateState::Available
+            ? UIStringId::GoToDownload : UIStringId::OpenReleasesPage))) {
             const auto url = result.releaseUrl.empty() ? std::wstring(jark::kReleasesUrl) : result.releaseUrl;
             updateBrowserFailed_ = !jark::openUpdateReleasePage(url);
         }
         const auto actionMin = ImGui::GetItemRectMin(), actionMax = ImGui::GetItemRectMax();
 
-        uint32_t status = 0;
+        std::optional<UIStringId> statusId;
         switch (result.state) {
-        case jark::UpdateState::Checking: status = 228; break;
-        case jark::UpdateState::Available: status = 229; break;
-        case jark::UpdateState::Current: status = 230; break;
-        case jark::UpdateState::Ahead: status = 231; break;
-        case jark::UpdateState::Failed: status = 232; break;
-        case jark::UpdateState::Cancelled: status = 237; break;
+        case jark::UpdateState::Checking: statusId = UIStringId::CheckingForUpdates; break;
+        case jark::UpdateState::Available: statusId = UIStringId::NewVersionAvailable; break;
+        case jark::UpdateState::Current: statusId = UIStringId::LatestStableReleaseInstalled; break;
+        case jark::UpdateState::Ahead: statusId = UIStringId::YourVersionIsNewer; break;
+        case jark::UpdateState::Failed: statusId = UIStringId::UpdateCheckFailedRetry; break;
+        case jark::UpdateState::Cancelled: statusId = UIStringId::UpdateCheckCancelled; break;
         default: break;
         }
-        if (status) ImGui::TextWrapped("%s", getUIString(status));
-        if (result.error != jark::UpdateError::None) {
-            ImGui::TextWrapped("%s", getUIString(238 + static_cast<uint32_t>(result.error)));
+        if (statusId)
+            ImGui::TextWrapped("%s", getUIString(*statusId));
+
+        if (const auto errorId = updateErrorStringId(result.error)) {
+            ImGui::TextWrapped("%s", getUIString(*errorId));
             if (!result.diagnostics.empty() && ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", result.diagnostics.c_str());
         }
@@ -754,6 +757,19 @@ private:
                 updateTestState_ = text;
                 jark::writeUpdateTestFile(L"update-ui.txt", text);
             }
+        }
+    }
+
+    static std::optional<UIStringId> updateErrorStringId(jark::UpdateError error) {
+        switch (error) {
+        case jark::UpdateError::Network: return UIStringId::NetworkConnectionFailed;
+        case jark::UpdateError::Timeout: return UIStringId::ConnectionTimedOut;
+        case jark::UpdateError::RateLimit: return UIStringId::ServiceDeniedOrRateLimited;
+        case jark::UpdateError::Http: return UIStringId::TheServerReturnedAn;
+        case jark::UpdateError::InvalidResponse: return UIStringId::InvalidUpdateInformation;
+        case jark::UpdateError::None:
+        default:
+            return std::nullopt;
         }
     }
 

@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <windows.h>
 #include <imm.h>        // HIMC（输入法上下文）
@@ -170,6 +171,7 @@ namespace jark::ui {
         void applyStyleSizes();
         void updateImeAssociation(bool wantTextInput);
         void updateLocalization();
+        void flushRetiredTextures();
         static std::string systemFontPath(const wchar_t* fileName);
         static void createModalPlatformWindow(ImGuiViewport* viewport);
         static LRESULT CALLBACK modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -207,9 +209,11 @@ namespace jark::ui {
         uint64_t contextGeneration_ = 0;
         int language_ = -1;
         bool uiVisible_ = false;
+        bool inFrame_ = false;
         int pendingUiFrames_ = 0;
         std::chrono::steady_clock::time_point nextCaretRefresh_{};
         std::unordered_map<int, TextureEntry> textures_;
+        std::vector<TextureEntry> retiredTextures_;
         std::unordered_map<ImGuiID, ModalWindow> modalWindows_;
         void (*platformCreateWindow_)(ImGuiViewport*) = nullptr;
         bool ownerDisabled_ = false;

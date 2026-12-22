@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <mutex>
 
 // 整个工程只有这里定义 STB_TRUETYPE_IMPLEMENTATION
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -20,32 +21,47 @@ namespace {
         return value < low ? low : (value > high ? high : value);
     }
 
-    // UTF-8 解码：返回码点，i 前进到下一个字符
+    // UTF-8 解码：校验续字节与编码范围，返回码点并前进到下一个字符
     int decodeUtf8(const std::string& text, size_t& index) {
+        const auto isCont = [](uint8_t b) noexcept { return (b & 0xC0u) == 0x80u; };
         const auto byte = static_cast<uint8_t>(text[index]);
         if (byte < 0x80) {
             ++index;
             return byte;
         }
         if ((byte & 0xE0) == 0xC0 && index + 1 < text.size()) {
-            const int codePoint = ((byte & 0x1F) << 6) | (static_cast<uint8_t>(text[index + 1]) & 0x3F);
-            index += 2;
-            return codePoint;
+            const auto b1 = static_cast<uint8_t>(text[index + 1]);
+            if (isCont(b1)) {
+                const int codePoint = ((byte & 0x1F) << 6) | (b1 & 0x3F);
+                if (codePoint >= 0x80) {
+                    index += 2;
+                    return codePoint;
+                }
+            }
         }
-        if ((byte & 0xF0) == 0xE0 && index + 2 < text.size()) {
-            const int codePoint = ((byte & 0x0F) << 12) |
-                ((static_cast<uint8_t>(text[index + 1]) & 0x3F) << 6) |
-                (static_cast<uint8_t>(text[index + 2]) & 0x3F);
-            index += 3;
-            return codePoint;
+        else if ((byte & 0xF0) == 0xE0 && index + 2 < text.size()) {
+            const auto b1 = static_cast<uint8_t>(text[index + 1]);
+            const auto b2 = static_cast<uint8_t>(text[index + 2]);
+            if (isCont(b1) && isCont(b2)) {
+                const int codePoint = ((byte & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+                if (codePoint >= 0x800 && !(codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+                    index += 3;
+                    return codePoint;
+                }
+            }
         }
-        if ((byte & 0xF8) == 0xF0 && index + 3 < text.size()) {
-            const int codePoint = ((byte & 0x07) << 18) |
-                ((static_cast<uint8_t>(text[index + 1]) & 0x3F) << 12) |
-                ((static_cast<uint8_t>(text[index + 2]) & 0x3F) << 6) |
-                (static_cast<uint8_t>(text[index + 3]) & 0x3F);
-            index += 4;
-            return codePoint;
+        else if ((byte & 0xF8) == 0xF0 && index + 3 < text.size()) {
+            const auto b1 = static_cast<uint8_t>(text[index + 1]);
+            const auto b2 = static_cast<uint8_t>(text[index + 2]);
+            const auto b3 = static_cast<uint8_t>(text[index + 3]);
+            if (isCont(b1) && isCont(b2) && isCont(b3)) {
+                const int codePoint = ((byte & 0x07) << 18) | ((b1 & 0x3F) << 12) |
+                    ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+                if (codePoint >= 0x10000 && codePoint <= 0x10FFFF) {
+                    index += 4;
+                    return codePoint;
+                }
+            }
         }
 
         ++index;
@@ -60,30 +76,37 @@ namespace {
         return std::wstring(windowsDir) + L"\\Fonts\\";
     }
 
-    // 字体文件数据按完整路径进程内共享：TextRenderer 可能有多个实例（EXIF 面板、占位界面），
-    // 每个实例只保留自己的 stbtt_fontinfo 与字形缓存，不重复把几十 MB 的 ttf 读进内存。
-    // 仅在界面线程使用（TextRenderer 的既有约束）。
+    // 字体文件数据按完整路径进程内共享：加互斥锁保护并发访问，并在锁外读盘。
     std::shared_ptr<const std::vector<uint8_t>> sharedFontData(const std::wstring& filePath) {
+        static std::mutex cacheMutex;
         static std::unordered_map<std::wstring, std::shared_ptr<const std::vector<uint8_t>>> cache;
 
-        const auto cached = cache.find(filePath);
-        if (cached != cache.end())
-            return cached->second;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex);
+            const auto cached = cache.find(filePath);
+            if (cached != cache.end())
+                return cached->second;
+        }
 
         std::shared_ptr<const std::vector<uint8_t>> data;
-        std::ifstream file(filePath, std::ios::binary | std::ios::ate);
+        std::ifstream file(std::filesystem::path(filePath), std::ios::binary | std::ios::ate);
         if (file.is_open()) {
-            const auto fileSize = static_cast<size_t>(file.tellg());
-            if (fileSize > 0 && fileSize <= (64u << 20)) {
-                auto bytes = std::make_shared<std::vector<uint8_t>>(fileSize);
-                file.seekg(0);
-                file.read(reinterpret_cast<char*>(bytes->data()), static_cast<std::streamsize>(fileSize));
-                if (file)
-                    data = std::move(bytes);
+            const auto rawPos = file.tellg();
+            if (rawPos > 0) {
+                const auto fileSize = static_cast<size_t>(rawPos);
+                if (fileSize <= (64u << 20)) {
+                    auto bytes = std::make_shared<std::vector<uint8_t>>(fileSize);
+                    file.seekg(0);
+                    file.read(reinterpret_cast<char*>(bytes->data()), static_cast<std::streamsize>(fileSize));
+                    if (file)
+                        data = std::move(bytes);
+                }
             }
         }
-        cache.emplace(filePath, data);
-        return data;
+
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        auto [it, inserted] = cache.emplace(filePath, data);
+        return it->second;
     }
 
 } // namespace
@@ -309,6 +332,7 @@ cv::Size TextRenderer::measure(const char* utf8) const {
     size_t index = 0;
     float width = 0.0f;
     int previous = 0;
+    const FontFace* previousFace = nullptr;
 
     while (index < text.size()) {
         const int codePoint = decodeUtf8(text, index);
@@ -317,6 +341,7 @@ cv::Size TextRenderer::measure(const char* utf8) const {
             maxWidth = std::max(maxWidth, static_cast<int>(std::ceil(width)));
             width = 0.0f;
             previous = 0;
+            previousFace = nullptr;
             ++lines;
             continue;
         }
@@ -324,12 +349,13 @@ cv::Size TextRenderer::measure(const char* utf8) const {
         const FontFace& face = pickFace(codePoint);
         const Glyph& glyph = glyphFor(face, codePoint);
 
-        if (previous != 0)
+        if (previous != 0 && previousFace == &face)
             width += stbtt_GetCodepointKernAdvance(face.info, previous, codePoint) *
             stbtt_ScaleForPixelHeight(face.info, static_cast<float>(size_));
 
         width += glyph.advance;
         previous = codePoint;
+        previousFace = &face;
     }
 
     maxWidth = std::max(maxWidth, static_cast<int>(std::ceil(width)));
@@ -353,7 +379,7 @@ bool TextRenderer::hasGlyph(int codePoint) {
 
 void TextRenderer::blendGlyph(cv::Mat& image, int x, int y, const Glyph& glyph,
     const intUnion& colorRef, uint8_t coverageLimit) {
-    if (glyph.width <= 0 || glyph.height <= 0 || image.empty())
+    if (glyph.width <= 0 || glyph.height <= 0 || image.empty() || image.depth() != CV_8U)
         return;
 
     intUnion color = colorRef; // 拷贝一份：intUnion 的 operator[] 只有非 const 版本
@@ -382,12 +408,27 @@ void TextRenderer::blendGlyph(cv::Mat& image, int x, int y, const Glyph& glyph,
                 continue;
 
             uint8_t* pixel = targetRow + static_cast<size_t>(targetX) * channels;
-            const int inverse = 255 - coverage;
-            pixel[0] = static_cast<uint8_t>((pixel[0] * inverse + color[0] * coverage + 127) / 255);
-            pixel[1] = static_cast<uint8_t>((pixel[1] * inverse + color[1] * coverage + 127) / 255);
-            pixel[2] = static_cast<uint8_t>((pixel[2] * inverse + color[2] * coverage + 127) / 255);
-            if (channels == 4)
-                pixel[3] = 255;
+            if (channels == 3) {
+                const int inverse = 255 - coverage;
+                pixel[0] = static_cast<uint8_t>((pixel[0] * inverse + color[0] * coverage + 127) / 255);
+                pixel[1] = static_cast<uint8_t>((pixel[1] * inverse + color[1] * coverage + 127) / 255);
+                pixel[2] = static_cast<uint8_t>((pixel[2] * inverse + color[2] * coverage + 127) / 255);
+            }
+            else {
+                // 标准 Porter-Duff source-over 混合，避免透明底图上字形边缘出现暗色锯齿边。
+                const uint32_t srcA = static_cast<uint32_t>(coverage);
+                const uint32_t dstA = static_cast<uint32_t>(pixel[3]);
+                const uint32_t invSrcA = 255u - srcA;
+                const uint32_t outANum = srcA * 255u + dstA * invSrcA;
+                if (outANum > 0) {
+                    for (int c = 0; c < 3; ++c) {
+                        const uint32_t num = static_cast<uint32_t>(color[c]) * srcA * 255u +
+                            static_cast<uint32_t>(pixel[c]) * dstA * invSrcA;
+                        pixel[c] = static_cast<uint8_t>((num + outANum / 2u) / outANum);
+                    }
+                    pixel[3] = static_cast<uint8_t>((outANum + 127u) / 255u);
+                }
+            }
         }
     }
 }
@@ -409,6 +450,7 @@ void TextRenderer::drawLine(cv::Mat& image, int x, int y, const std::string& lin
 
     float penX = 0.0f; // 相对行首的笔位置
     int previous = 0;
+    const FontFace* previousFace = nullptr;
 
     size_t index = 0;
     while (index < line.size()) {
@@ -416,7 +458,7 @@ void TextRenderer::drawLine(cv::Mat& image, int x, int y, const std::string& lin
         const FontFace& face = pickFace(codePoint);
         const Glyph& glyph = glyphFor(face, codePoint);
 
-        if (previous != 0) {
+        if (previous != 0 && previousFace == &face) {
             penX += stbtt_GetCodepointKernAdvance(face.info, previous, codePoint) *
                 stbtt_ScaleForPixelHeight(face.info, static_cast<float>(size_));
         }
@@ -431,6 +473,7 @@ void TextRenderer::drawLine(cv::Mat& image, int x, int y, const std::string& lin
 
         penX += glyph.advance;
         previous = codePoint;
+        previousFace = &face;
     }
 }
 
@@ -457,11 +500,12 @@ std::vector<std::string> TextRenderer::wrapText(const char* utf8, int maxWidth) 
     if (!utf8 || !*utf8)
         return lines;
 
-    // 宽度按字增量累加，避免每加一个字都重新测量整行
+    // 宽度按字增量累加，避免每加一个字都重新测量整行；跨字体或折行首字不套用前一字距。
     const std::string text(utf8);
     std::string currentLine;
     float lineWidth = 0.0f;
     int previous = 0;
+    const FontFace* previousFace = nullptr;
 
     size_t index = 0;
     while (index < text.size()) {
@@ -474,29 +518,39 @@ std::vector<std::string> TextRenderer::wrapText(const char* utf8, int maxWidth) 
             currentLine.clear();
             lineWidth = 0.0f;
             previous = 0;
+            previousFace = nullptr;
             continue;
         }
 
         const FontFace& face = pickFace(codePoint);
         const float scale = stbtt_ScaleForPixelHeight(face.info, static_cast<float>(size_));
-        float glyphWidth = 0.0f;
-        if (previous != 0)
-            glyphWidth += stbtt_GetCodepointKernAdvance(face.info, previous, codePoint) * scale;
-        glyphWidth += glyphAdvance(face, codePoint);
+        const float advance = glyphAdvance(face, codePoint);
+        float kern = 0.0f;
+        if (previous != 0 && previousFace == &face)
+            kern = stbtt_GetCodepointKernAdvance(face.info, previous, codePoint) * scale;
 
-        if (maxWidth > 0 && !currentLine.empty() && lineWidth + glyphWidth > maxWidth) {
+        if (maxWidth > 0 && !currentLine.empty() && lineWidth + kern + advance > maxWidth) {
             lines.push_back(std::move(currentLine));
             currentLine.clear();
             lineWidth = 0.0f;
+            kern = 0.0f;
         }
 
         currentLine += character;
-        lineWidth += glyphWidth;
+        lineWidth += kern + advance;
         previous = codePoint;
+        previousFace = &face;
     }
 
     lines.push_back(std::move(currentLine));
     return lines;
+}
+
+int TextRenderer::wrappedLineCount(const char* utf8, int maxWidth) const {
+    if (!utf8 || !*utf8 || !ensureLoaded())
+        return 1;
+    const auto lines = wrapText(utf8, maxWidth);
+    return (std::max)(1, static_cast<int>(lines.size()));
 }
 
 void TextRenderer::putAlignLeft(cv::Mat& image, cv::Rect rect, const char* utf8,

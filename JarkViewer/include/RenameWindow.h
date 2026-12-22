@@ -102,6 +102,47 @@ public:
         host.endModalWindow(visible_);
     }
 
+    // 校验待重命名主体（不含扩展名）：独立公开以便离线自检。
+    static bool isValidStem(const std::wstring& name) {
+        constexpr std::wstring_view invalidChars = L"\\/:*?\"<>|";
+        if (name.empty() ||
+            name.find_first_of(invalidChars) != std::wstring::npos ||
+            name.back() == L'.' || name.back() == L' ' ||
+            name.size() > 200)
+            return false;
+        for (wchar_t ch : name) {
+            if (ch < 0x20)
+                return false;
+        }
+        return !isReservedDeviceName(name);
+    }
+
+    static bool isReservedDeviceName(const std::wstring& name) {
+        // Windows 在首个点号前剥离扩展名并忽略前段末尾空格后识别保留设备名（CON.foo、NUL .txt 均非法）。
+        std::wstring_view base = name;
+        if (const size_t dot = base.find(L'.'); dot != std::wstring_view::npos)
+            base = base.substr(0, dot);
+        while (!base.empty() && base.back() == L' ')
+            base.remove_suffix(1);
+        if (base.empty())
+            return false;
+
+        std::wstring upper;
+        upper.reserve(base.size());
+        for (wchar_t c : base)
+            upper.push_back(static_cast<wchar_t>(std::towupper(c)));
+
+        static constexpr const wchar_t* kReserved[] = {
+            L"CON", L"PRN", L"AUX", L"NUL",
+            L"COM1", L"COM2", L"COM3", L"COM4", L"COM5", L"COM6", L"COM7", L"COM8", L"COM9",
+            L"LPT1", L"LPT2", L"LPT3", L"LPT4", L"LPT5", L"LPT6", L"LPT7", L"LPT8", L"LPT9" };
+        for (const wchar_t* reserved : kReserved) {
+            if (upper == reserved)
+                return true;
+        }
+        return false;
+    }
+
 private:
     void apply() {
         errorText_.clear();
@@ -116,7 +157,8 @@ private:
         const std::wstring newPath = (oldPath.parent_path() /
             (name + oldPath.extension().wstring())).wstring();
 
-        if (_wcsicmp(newPath.c_str(), path_.c_str()) == 0) { // 没改名，直接关
+        // 区分大小写比较：允许仅修改大小写的重命名（a.jpg -> A.jpg），仅完全一致时才跳过。
+        if (newPath == path_) {
             close();
             return;
         }
@@ -126,12 +168,7 @@ private:
     }
 
     std::string validate(const std::wstring& name) const {
-        constexpr std::wstring_view invalidChars = L"\\/:*?\"<>|";
-        if (name.empty() ||
-            name.find_first_of(invalidChars) != std::wstring::npos ||
-            name.back() == L'.' || name.back() == L' ' ||
-            name.size() > 200 ||
-            isReservedDeviceName(name))
+        if (!isValidStem(name))
             return getUIString(UIStringId::InvalidNameEmptyIllegal);
 
         const std::filesystem::path oldPath(path_);
@@ -142,23 +179,6 @@ private:
             return getUIString(UIStringId::AFileWithThis);
 
         return {};
-    }
-
-    static bool isReservedDeviceName(const std::wstring& name) {
-        std::wstring upper;
-        upper.reserve(name.size());
-        for (wchar_t c : name)
-            upper.push_back(static_cast<wchar_t>(std::towupper(c)));
-
-        static constexpr const wchar_t* kReserved[] = {
-            L"CON", L"PRN", L"AUX", L"NUL",
-            L"COM1", L"COM2", L"COM3", L"COM4", L"COM5", L"COM6", L"COM7", L"COM8", L"COM9",
-            L"LPT1", L"LPT2", L"LPT3", L"LPT4", L"LPT5", L"LPT6", L"LPT7", L"LPT8", L"LPT9" };
-        for (const wchar_t* reserved : kReserved) {
-            if (upper == reserved)
-                return true;
-        }
-        return false;
     }
 
     bool visible_ = false;

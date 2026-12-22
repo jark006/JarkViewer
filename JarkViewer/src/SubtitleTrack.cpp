@@ -25,6 +25,28 @@ namespace jark {
 namespace {
 
 constexpr int kSubtitleIoBufferSize = 4096;
+constexpr size_t kMaxSubtitleFileBytes = 32ull << 20;
+constexpr size_t kMaxSubtitleCues = 50000;
+constexpr size_t kMaxCueTextBytes = 4096;
+
+std::string truncateCueUtf8(std::string text) {
+    if (text.size() <= kMaxCueTextBytes)
+        return text;
+    size_t end = kMaxCueTextBytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0u) == 0x80u)
+        --end;
+    if (end < text.size()) {
+        const unsigned char lead = static_cast<unsigned char>(text[end]);
+        size_t seqLen = 1;
+        if ((lead & 0xE0u) == 0xC0u) seqLen = 2;
+        else if ((lead & 0xF0u) == 0xE0u) seqLen = 3;
+        else if ((lead & 0xF8u) == 0xF0u) seqLen = 4;
+        if (end + seqLen <= kMaxCueTextBytes)
+            end += seqLen;
+    }
+    text.resize(end);
+    return text;
+}
 
 struct SubtitleBufferContext {
     const uint8_t* data = nullptr;
@@ -40,7 +62,8 @@ int subtitleIoRead(void* opaque, uint8_t* buffer, int bufferSize) {
     const size_t toCopy = (std::min)(static_cast<size_t>(bufferSize), remaining);
     if (toCopy == 0)
         return AVERROR_EOF;
-    std::memcpy(buffer, ctx->data + ctx->offset, toCopy);
+    if (!safeMappedCopy(buffer, ctx->data + ctx->offset, toCopy))
+        return AVERROR(EIO);
     ctx->offset += toCopy;
     return static_cast<int>(toCopy);
 }
@@ -53,13 +76,24 @@ int64_t subtitleIoSeek(void* opaque, int64_t offset, int whence) {
     if (whence == AVSEEK_SIZE)
         return size;
     const int64_t current = static_cast<int64_t>(ctx->offset);
+    const int baseWhence = whence & ~AVSEEK_FORCE;
     int64_t target = 0;
-    if (whence == SEEK_SET) target = offset;
-    else if (whence == SEEK_CUR) target = current + offset;
-    else if (whence == SEEK_END) target = size + offset;
-    else return AVERROR(EINVAL);
-    if (target < 0 || target > size)
+    if (baseWhence == SEEK_SET) {
+        if (offset < 0 || offset > size) return AVERROR(EINVAL);
+        target = offset;
+    }
+    else if (baseWhence == SEEK_CUR) {
+        if (offset < 0) { if (offset < -current) return AVERROR(EINVAL); }
+        else if (offset > size - current) return AVERROR(EINVAL);
+        target = current + offset;
+    }
+    else if (baseWhence == SEEK_END) {
+        if (offset > 0 || offset < -size) return AVERROR(EINVAL);
+        target = size + offset;
+    }
+    else {
         return AVERROR(EINVAL);
+    }
     ctx->offset = static_cast<size_t>(target);
     return target;
 }
@@ -196,14 +230,13 @@ std::string assRectText(const char* raw) {
     if (value.starts_with("Dialogue:")) {
         value.remove_prefix(9);
         size_t comma = 0;
-        // FFmpeg may include the Dialogue prefix but omit the trailing Effect field.
         for (int i = 0; i < 9; ++i) {
             comma = value.find(',', comma);
-            if (comma == std::string_view::npos) break;
+            if (comma == std::string_view::npos)
+                return {}; // 逗号不足 9 个说明结构残缺，不能把时间/样式元数据当台词显示
             ++comma;
         }
-        if (comma < value.size()) value.remove_prefix(comma);
-        else return cleanAssText(value);
+        value.remove_prefix(comma);
     }
     else {
         // AVSubtitleRect::ass commonly carries the decoded event without its
@@ -212,17 +245,18 @@ std::string assRectText(const char* raw) {
         size_t comma = 0;
         for (int i = 0; i < 8; ++i) {
             comma = value.find(',', comma);
-            if (comma == std::string_view::npos) return cleanAssText(value);
+            if (comma == std::string_view::npos)
+                return {};
             ++comma;
         }
         value.remove_prefix(comma);
     }
-    return cleanAssText(value);
+    return truncateCueUtf8(cleanAssText(value));
 }
 
 bool parseSrt(std::string_view data, SubtitleTrack::Track& track) {
     size_t pos = 0;
-    while (pos < data.size()) {
+    while (pos < data.size() && track.cues.size() < kMaxSubtitleCues) {
         size_t end = data.find('\n', pos);
         if (end == std::string_view::npos) end = data.size();
         std::string line = trim(data.substr(pos, end - pos));
@@ -242,15 +276,23 @@ bool parseSrt(std::string_view data, SubtitleTrack::Track& track) {
             line = trim(data.substr(pos, end - pos));
             pos = end < data.size() ? end + 1 : end;
             if (line.empty()) break;
-            if (!text.empty()) text.push_back('\n');
-            // SRT's common HTML emphasis tags are removed while preserving their text.
-            bool tag = false;
-            for (char ch : line) {
-                if (ch == '<') tag = true;
-                else if (ch == '>') tag = false;
-                else if (!tag) text.push_back(ch);
+            if (!text.empty() && text.size() < kMaxCueTextBytes) text.push_back('\n');
+            // 仅剥离合法 HTML 标签（如 <i>、</b>、<font ...>），保留数学符号 "x < 5" 或 "<3"。
+            for (size_t i = 0; i < line.size() && text.size() < kMaxCueTextBytes; ++i) {
+                if (line[i] == '<' && i + 1 < line.size()) {
+                    const unsigned char next = static_cast<unsigned char>(line[i + 1]);
+                    if (next == '/' || std::isalpha(next)) {
+                        const size_t close = line.find('>', i + 2);
+                        if (close != std::string::npos && close - i <= 128) {
+                            i = close;
+                            continue;
+                        }
+                    }
+                }
+                text.push_back(line[i]);
             }
         }
+        text = truncateCueUtf8(std::move(text));
         if (!text.empty()) track.cues.push_back({ start, finish, std::move(text) });
     }
     return !track.cues.empty();
@@ -329,8 +371,9 @@ bool parseAss(std::string_view data, SubtitleTrack::Track& track) {
             !parseHmsFraction(trim(values[endField]), false, finish) ||
             finish <= start)
             continue;
-        std::string text = cleanAssText(values[textField]);
-        if (!text.empty()) track.cues.push_back({ start, finish, std::move(text) });
+        std::string text = truncateCueUtf8(cleanAssText(values[textField]));
+        if (!text.empty() && track.cues.size() < kMaxSubtitleCues)
+            track.cues.push_back({ start, finish, std::move(text) });
     }
     return !track.cues.empty();
 }
@@ -420,48 +463,54 @@ void loadEmbedded(const std::filesystem::path& path, std::vector<SubtitleTrack::
     if (embedded.empty())
         return;
 
-    AVPacket* packet = av_packet_alloc();
+    struct PacketDeleter { void operator()(AVPacket* p) const { av_packet_free(&p); } };
+    std::unique_ptr<AVPacket, PacketDeleter> packet(av_packet_alloc());
     if (!packet) return;
-    while (!stopToken.stop_requested() && av_read_frame(format, packet) >= 0) {
+    while (!stopToken.stop_requested() && av_read_frame(format, packet.get()) >= 0) {
+        struct UnrefPacket { AVPacket* p; ~UnrefPacket() { av_packet_unref(p); } } unrefGuard{ packet.get() };
         const auto found = trackByStream.find(packet->stream_index);
         if (found != trackByStream.end()) {
             auto& entry = embedded[found->second];
+            if (entry.track.cues.size() >= kMaxSubtitleCues)
+                continue;
             const AVStream* stream = format->streams[packet->stream_index];
-            AVSubtitle subtitle{};
+            struct SubtitleGuard {
+                AVSubtitle value{};
+                bool active = false;
+                ~SubtitleGuard() { if (active) avsubtitle_free(&value); }
+            } subGuard;
             int got = 0;
-            if (avcodec_decode_subtitle2(entry.codec.get(), &subtitle, &got, packet) >= 0 && got) {
+            if (avcodec_decode_subtitle2(entry.codec.get(), &subGuard.value, &got, packet.get()) >= 0 && got) {
+                subGuard.active = true;
                 int64_t base = 0;
                 bool validBase = true;
                 if (packet->pts != AV_NOPTS_VALUE && stream->time_base.num > 0 && stream->time_base.den > 0) {
                     base = av_rescale_q(packet->pts, stream->time_base, AVRational{ 1, 1000 });
                     validBase = (base != AV_NOPTS_VALUE);
                 }
-                if (validBase && subtitle.rects) {
-                    const int64_t startDisp = static_cast<int64_t>(subtitle.start_display_time);
-                    const int64_t endDisp = subtitle.end_display_time > subtitle.start_display_time
-                        ? static_cast<int64_t>(subtitle.end_display_time)
+                if (validBase && subGuard.value.rects) {
+                    const int64_t startDisp = static_cast<int64_t>(subGuard.value.start_display_time);
+                    const int64_t endDisp = subGuard.value.end_display_time > subGuard.value.start_display_time
+                        ? static_cast<int64_t>(subGuard.value.end_display_time)
                         : startDisp + 4000LL;
                     constexpr int64_t kMaxI64 = (std::numeric_limits<int64_t>::max)();
                     if (base <= kMaxI64 - endDisp) {
                         const int64_t start = base + startDisp;
                         const int64_t finish = base + endDisp;
-                        for (unsigned i = 0; i < subtitle.num_rects; ++i) {
-                            const AVSubtitleRect* rect = subtitle.rects[i];
+                        for (unsigned i = 0; i < subGuard.value.num_rects && entry.track.cues.size() < kMaxSubtitleCues; ++i) {
+                            const AVSubtitleRect* rect = subGuard.value.rects[i];
                             if (!rect) continue;
                             const char* raw = rect->ass ? rect->ass : rect->text;
                             if (!raw) continue;
-                            std::string text = rect->ass ? assRectText(raw) : trim(raw);
+                            std::string text = rect->ass ? assRectText(raw) : truncateCueUtf8(trim(raw));
                             if (text.empty()) continue;
                             entry.track.cues.push_back({ start, finish, std::move(text) });
                         }
                     }
                 }
-                avsubtitle_free(&subtitle);
             }
         }
-        av_packet_unref(packet);
     }
-    av_packet_free(&packet);
     for (auto& entry : embedded) {
         if (entry.track.cues.empty()) continue;
         finalizeTrack(entry.track);
@@ -490,48 +539,66 @@ void SubtitleTrack::load(const std::filesystem::path& videoPath) {
     clear();
     loading_.store(true, std::memory_order_release);
     worker_ = std::jthread([this, videoPath](std::stop_token stopToken) {
-        std::vector<Track> loaded;
-        loadEmbedded(videoPath, loaded, stopToken);
-        if (stopToken.stop_requested()) return;
-        // Keep same-name sidecars available as selectable tracks even when the
-        // container has subtitles. Embedded tracks stay first and remain default.
-        const auto stem = videoPath.parent_path() / videoPath.stem();
-        for (const bool extraDot : { false, true }) {
-            bool sidecarLoaded = false;
-            for (const auto& extension : { L".srt", L".ass", L".ssa" }) {
-                if (stopToken.stop_requested()) return;
-                auto path = stem;
-                if (extraDot) path += L".";
-                path += extension;
-                Track track;
-                if (parseFile(path, track)) {
-                    loaded.push_back(std::move(track));
-                    sidecarLoaded = true;
-                    break;
-                }
-            }
-            if (sidecarLoaded) break;
-        }
+        struct LoadingReset {
+            std::atomic<bool>& flag;
+            ~LoadingReset() { flag.store(false, std::memory_order_release); }
+        } resetGuard{ loading_ };
 
-        if (!loaded.empty()) {
-            std::lock_guard lock(mutex_);
-            tracks_ = std::move(loaded);
-            selected_ = 0;
+        try {
+            std::vector<Track> loaded;
+            loadEmbedded(videoPath, loaded, stopToken);
+            if (stopToken.stop_requested()) return;
+            // Keep same-name sidecars available as selectable tracks even when the
+            // container has subtitles. Embedded tracks stay first and remain default.
+            const auto stem = videoPath.parent_path() / videoPath.stem();
+            for (const bool extraDot : { false, true }) {
+                bool sidecarLoaded = false;
+                for (const auto& extension : { L".srt", L".ass", L".ssa" }) {
+                    if (stopToken.stop_requested()) return;
+                    auto path = stem;
+                    if (extraDot) path += L".";
+                    path += extension;
+                    Track track;
+                    if (parseFile(path, track)) {
+                        loaded.push_back(std::move(track));
+                        sidecarLoaded = true;
+                        break;
+                    }
+                }
+                if (sidecarLoaded) break;
+            }
+
+            if (!loaded.empty() && !stopToken.stop_requested()) {
+                std::lock_guard lock(mutex_);
+                tracks_ = std::move(loaded);
+                selected_ = 0;
+            }
         }
-        loading_.store(false, std::memory_order_release);
+        catch (...) {
+            // 防止异常逃逸出 std::jthread 导致 std::terminate
+        }
     });
 }
 
 bool SubtitleTrack::parseFile(const std::filesystem::path& path, Track& track) {
     track = {};
-    std::error_code sizeError;
-    const auto fileSize = std::filesystem::file_size(path, sizeError);
-    if (sizeError || fileSize > (32ull << 20))
-        return false;
     std::ifstream file(path, std::ios::binary);
     if (!file)
         return false;
-    std::string data((std::istreambuf_iterator<char>(file)), {});
+    // 定长分块限额读取（<= 32 MiB），消除 file_size 与 istreambuf_iterator 之间的 TOCTOU 无界读风险。
+    std::string data;
+    char chunk[65536];
+    while (file) {
+        file.read(chunk, sizeof(chunk));
+        const std::streamsize got = file.gcount();
+        if (got <= 0)
+            break;
+        if (static_cast<size_t>(got) > kMaxSubtitleFileBytes - data.size())
+            return false;
+        data.append(chunk, static_cast<size_t>(got));
+    }
+    if (data.empty())
+        return false;
     if (data.starts_with("\xEF\xBB\xBF"))
         data.erase(0, 3);
     track.name = utf8Path(path.filename());

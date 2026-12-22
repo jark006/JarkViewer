@@ -48,6 +48,8 @@ public:
     virtual void OnWindowCreated() {}
     // 同设备硬解必须等 UI 的设备就绪，避免另建解码设备造成回读再上传。
     virtual void OnDeviceCreated() {}
+    // D3D11 设备丢失（TDR）重建成功后回调，子类可刷新依赖设备或画布的状态。
+    virtual void OnDeviceRecovered() {}
 
     // 0 表示按当前屏幕节拍推进；非0仅为空闲业务轮询时间，输入仍立即唤醒。
     virtual DWORD frameWaitMilliseconds() const { return 0; }
@@ -70,6 +72,7 @@ protected:
     HRESULT CreateDeviceResources();
     void CreateWindowSizeDependentResources();
     void DiscardDeviceResources();
+    bool recoverLostDevice();
 
     // CPU 画布数据上传到暂存纹理
     void PresentCanvas(const uint8_t* data, int width, int height, int stride);
@@ -213,4 +216,5 @@ protected:
     bool m_contextMenuOpen = false;
     POINT m_contextMenuPosition{};
     bool m_trackingMouseLeave = false; // 每窗口独立跟踪 WM_MOUSELEAVE，避免跨窗口交接残留旧 HWND
+    bool m_recoveringDevice = false;   // 防止 TDR 设备重建期间重入
 };

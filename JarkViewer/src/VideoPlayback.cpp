@@ -123,6 +123,36 @@ bool VideoPlayback::waitingForFrame() const noexcept {
         pendingPreview_ || resumeAfterScrub_);
 }
 
+bool VideoPlayback::reopenPlayer(bool softwareOnly, bool startPaused, int selectedAudioStreamIndex) {
+    if (!mapping_ || !mapping_->isOpen() || mapping_->isEmpty())
+        return false;
+
+    // 切音轨/软解回退复用已有文件映射、字幕与封面，不重扫字幕也不重置用户字幕选择。
+    if (player_)
+        player_->stop();
+    player_.reset();
+
+    const float volume = static_cast<float>(volumePercent_) / 100.0f;
+    auto player = MediaPlayer::create();
+    if (!player || !player->start(mapping_->view(), volume, outputDevice_, softwareOnly, startPaused,
+            selectedAudioStreamIndex)) {
+        error_ = Error::DecodeFailed;
+        return false;
+    }
+
+    softwareOnly_ = softwareOnly;
+    player_ = std::move(player);
+    player_->getVideoSize(videoWidth_, videoHeight_);
+    durationMs_ = player_->durationMs();
+    hasAudio_ = player_->hasAudio();
+    hasVideo_ = player_->hasVideo();
+    player_->setSpectrumEnabled(!hasVideo_);
+    infoText_ = buildInfoText(selectedAudioStreamIndex);
+    atEnd_ = false;
+    error_ = Error::None;
+    return true;
+}
+
 bool VideoPlayback::fallbackToSoftware() {
     if (!player_ || softwareOnly_)
         return false;
@@ -131,10 +161,8 @@ bool VideoPlayback::fallbackToSoftware() {
     const bool scrubbing = scrubbing_;
     const bool resumeAfter = resumeAfterScrub_;
     const int selectedAudio = selectedAudioStreamIndex();
-    const std::wstring path = path_;
-    ID3D11Device* device = outputDevice_;
     JARK_LOG("播放器: GPU 呈现不支持此格式/驱动，回退软件解码，位置 {}ms", target);
-    if (!open(path, device, true, true, selectedAudio))
+    if (!reopenPlayer(true, true, selectedAudio))
         return false;
     // 重开时已在线程启动前暂停音频/系统时钟，等实际落点后才恢复。
     player_->seek(target, MediaPlayer::SeekMode::Exact);
@@ -169,9 +197,9 @@ bool VideoPlayback::finishFrameUpdate(bool updated) {
             landingMinPtsMs_ = -1; // 兜底：目标附近没有帧时也要恢复播放
     }
 
-    // 恢复播放只发生在"松手之后的精确落位完成"这一刻。拖动期间绝不能走这条：
-    // 拖动中本来就该停着（时钟与声音都停），一恢复画面就跟着往前跑了
-    if (resumeAfterScrub_ && !scrubbing_ && landingMinPtsMs_ < 0) {
+    // 恢复播放只发生在"松手/切轨之后的精确落位完成且异步 seek 已生效"这一刻：
+    // 纯音频切轨同样必须等待 audioAppliedSerial == seekSerial，避免漏出 0ms 处片段。
+    if (resumeAfterScrub_ && !scrubbing_ && landingMinPtsMs_ < 0 && !player_->seekPending()) {
         resumeAfterScrub_ = false;
         player_->resume();
     }
@@ -207,18 +235,27 @@ void VideoPlayback::togglePlay() {
     if (atEnd_) {
         // 结尾暂停态：从头重播（否则这一下按下去毫无反应，像坏了）
         atEnd_ = false;
+        resumeAfterScrub_ = false;
+        landingMinPtsMs_ = -1;
         player_->seek(0);
         player_->resume();
         return;
     }
 
-    if (player_->isPaused())
+    if (player_->isPaused()) {
+        resumeAfterScrub_ = false;
+        landingMinPtsMs_ = -1;
         player_->resume();
-    else
-        player_->pause();
+    }
+    else {
+        pause();
+    }
 }
 
 void VideoPlayback::pause() {
+    resumeAfterScrub_ = false;
+    landingMinPtsMs_ = -1;
+    pendingPreview_ = false;
     if (player_)
         player_->pause();
 }
@@ -231,6 +268,8 @@ void VideoPlayback::resume() {
         togglePlay();
         return;
     }
+    resumeAfterScrub_ = false;
+    landingMinPtsMs_ = -1;
     player_->resume();
 }
 
@@ -239,6 +278,10 @@ void VideoPlayback::seekTo(int64_t ms) {
         return;
 
     atEnd_ = false;                                         // 从结尾拖回来要能继续播
+    landingMinPtsMs_ = -1;
+    pendingPreview_ = false;
+    if (!scrubbing_)
+        resumeAfterScrub_ = false;
     player_->seek(ms, MediaPlayer::SeekMode::Exact);
 }
 
@@ -254,6 +297,9 @@ void VideoPlayback::stepFrame(int direction) {
         return;
 
     atEnd_ = false;
+    resumeAfterScrub_ = false;
+    landingMinPtsMs_ = -1;
+    pendingPreview_ = false;
 
     // 纯音频没有帧可步进：同一个键退化成 ±kNudgeMs 跳转，键位语义（暂停中按住左右）
     // 在音频上仍然有个说得过去的行为，界面那边的分支就不用为音频另写一套
@@ -370,10 +416,8 @@ bool VideoPlayback::selectAudioStream(int streamIndex) {
 
     const int64_t target = positionMs();
     const bool wasPlaying = isPlaying();
-    const std::wstring path = path_;
-    ID3D11Device* device = outputDevice_;
     const bool softwareOnly = softwareOnly_;
-    if (!open(path, device, softwareOnly, true, streamIndex))
+    if (!reopenPlayer(softwareOnly, true, streamIndex))
         return false;
 
     atEnd_ = false;
@@ -397,12 +441,12 @@ std::string VideoPlayback::buildInfoText(int selectedAudioStreamIndex) {
         return {};
 
     const auto& cover = decoder->info().coverImageData;
-    if (!hasVideo_ && !cover.empty()) {
+    if (!hasVideo_ && !cover.empty() && cover.size() <= (32u << 20) && coverImage_.empty()) {
         try {
             coverImage_ = cv::imdecode(cover, cv::IMREAD_COLOR);
         }
-        catch (const cv::Exception& error) {
-            // 封面损坏不应中断音乐，仍可显示频谱与文件信息。
+        catch (const std::exception& error) {
+            // 封面损坏或内存不足不应中断音乐，仍可显示频谱与文件信息。
             JARK_LOG("播放器: 内嵌封面解码失败 {}", error.what());
         }
     }

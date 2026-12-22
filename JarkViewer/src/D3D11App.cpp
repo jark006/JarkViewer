@@ -97,13 +97,27 @@ void D3D11App::loadSettings() {
         }
     }
     else if (setting.showCmd == SW_NORMAL) {
-        int screenWidth = (::GetSystemMetrics(SM_CXFULLSCREEN));
-        int screenHeight = (::GetSystemMetrics(SM_CYFULLSCREEN));
-
-        if (setting.rect.left >= screenWidth || setting.rect.bottom >= screenHeight ||
-            (setting.rect.right - setting.rect.left) >= screenWidth ||
-            (setting.rect.bottom - setting.rect.top) >= screenHeight) {
-            setting.rect = { screenWidth / 4, screenHeight / 4, screenWidth * 3 / 4, 100 + screenHeight * 3 / 4 };
+        HMONITOR fallbackMonitor = ::MonitorFromRect(&setting.rect, MONITOR_DEFAULTTONEAREST);
+        if (!fallbackMonitor)
+            fallbackMonitor = ::MonitorFromPoint({ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO info{ .cbSize = sizeof(MONITORINFO) };
+        if (fallbackMonitor && ::GetMonitorInfoW(fallbackMonitor, &info)) {
+            const int workWidth = info.rcWork.right - info.rcWork.left;
+            const int workHeight = info.rcWork.bottom - info.rcWork.top;
+            RECT overlap{};
+            const bool hasOverlap = ::IntersectRect(&overlap, &setting.rect, &info.rcWork) != FALSE &&
+                (overlap.right - overlap.left) >= 64 && (overlap.bottom - overlap.top) >= 64;
+            const int curWidth = setting.rect.right - setting.rect.left;
+            const int curHeight = setting.rect.bottom - setting.rect.top;
+            if (!hasOverlap || curWidth > workWidth || curHeight > workHeight) {
+                const int width = std::clamp(curWidth, (std::min)(400, workWidth), workWidth);
+                const int height = std::clamp(curHeight, (std::min)(300, workHeight), workHeight);
+                setting.rect = {
+                    info.rcWork.left + (workWidth - width) / 2,
+                    info.rcWork.top + (workHeight - height) / 2,
+                    info.rcWork.left + (workWidth + width) / 2,
+                    info.rcWork.top + (workHeight + height) / 2 };
+            }
         }
     }
 }
@@ -178,8 +192,11 @@ HRESULT D3D11App::Initialize(HINSTANCE hInstance) {
         refreshUiScale();
         OnWindowCreated(); // 窗口句柄已就绪：让业务层先把耗时工作派出去，与下面建资源并行
         hr = CreateDeviceResources();
-        if (FAILED(hr))
+        if (FAILED(hr)) {
+            DestroyWindow(m_hWnd);
+            m_hWnd = nullptr;
             return hr;
+        }
         OnDeviceCreated();
 
         jark::ui::UiHost::instance().init(m_hWnd, m_pD3DDevice, m_pD3DDeviceContext, m_pSwapChain);
@@ -448,7 +465,12 @@ void D3D11App::CreateWindowSizeDependentResources() {
         m_hdrSwapChainActive = false;
         hr = m_pSwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
     }
-    assert(hr == S_OK);
+    if (FAILED(hr)) {
+        JARK_LOG("ResizeBuffers 失败 hr=0x{:08X}", static_cast<uint32_t>(hr));
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+            recoverLostDevice();
+        return;
+    }
 
     if (m_hdrSwapChainActive) {
         IDXGISwapChain3* swapChain3 = nullptr;
@@ -477,12 +499,14 @@ void D3D11App::PresentCanvas(const uint8_t* data, int width, int height, int str
         ensureSwapChainHdrMode(false);
     m_gpuCanvasActive = false;
     CancelCanvasTransition();
-    if (!m_pSwapChain || !m_pD3DDeviceContext)
+    if (!m_pSwapChain || !m_pD3DDeviceContext || !data || width <= 0 || height <= 0 || stride < width * 4)
         return;
 
     // 尺寸不匹配时重建
     if ((UINT)width != m_stagingWidth || (UINT)height != m_stagingHeight)
         CreateWindowSizeDependentResources();
+    if ((UINT)width != m_stagingWidth || (UINT)height != m_stagingHeight)
+        return;
 
     // 正常 GPU 路径不分配整窗 staging；仅在离屏动画/兼容路径真正上传时创建。
     if (!m_pStagingTexture) {
@@ -502,15 +526,15 @@ void D3D11App::PresentCanvas(const uint8_t* data, int width, int height, int str
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     HRESULT hr = m_pD3DDeviceContext->Map(m_pStagingTexture, 0, D3D11_MAP_WRITE, 0, &mapped);
     if (SUCCEEDED(hr)) {
-        const int rowBytes = width * 4;
-        if ((int)mapped.RowPitch == stride) {
-            memcpy(mapped.pData, data, (size_t)rowBytes * height);
+        const size_t rowBytes = static_cast<size_t>(width) * 4;
+        if (static_cast<size_t>(mapped.RowPitch) == rowBytes && static_cast<size_t>(stride) == rowBytes) {
+            memcpy(mapped.pData, data, rowBytes * static_cast<size_t>(height));
         } else {
             const uint8_t* src = data;
-            uint8_t* dst = (uint8_t*)mapped.pData;
+            uint8_t* dst = static_cast<uint8_t*>(mapped.pData);
             for (int y = 0; y < height; y++) {
                 memcpy(dst, src, rowBytes);
-                src += stride;
+                src += static_cast<size_t>(stride);
                 dst += mapped.RowPitch;
             }
         }
@@ -789,19 +813,21 @@ void D3D11App::PresentFrame() {
     }
 
     if (m_comparisonCanvasActive) {
-        const uint32_t color = GlobalVar::currentTheme.BG;
-        const float clear[4]{ ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
-            (color & 255) / 255.0f, 1.0f };
-        m_pD3DDeviceContext->ClearRenderTargetView(m_pBackBufferRTV, clear);
-        for (size_t i = 0; i < m_comparisonCanvasCount; ++i) {
-            if (m_compareCanvases[i]) {
-                const auto& item = m_comparisonViewports[i];
-                m_compareCanvases[i]->drawViewport(m_pBackBufferRTV,
-                    { item.width, item.height }, { item.x, item.y });
+        if (m_pBackBufferRTV) {
+            const uint32_t color = GlobalVar::currentTheme.BG;
+            const float clear[4]{ ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
+                (color & 255) / 255.0f, 1.0f };
+            m_pD3DDeviceContext->ClearRenderTargetView(m_pBackBufferRTV, clear);
+            for (size_t i = 0; i < m_comparisonCanvasCount; ++i) {
+                if (m_compareCanvases[i]) {
+                    const auto& item = m_comparisonViewports[i];
+                    m_compareCanvases[i]->drawViewport(m_pBackBufferRTV,
+                        { item.width, item.height }, { item.x, item.y });
+                }
             }
         }
     }
-    else if (m_gpuCanvasActive && m_gpuCanvas) {
+    else if (m_gpuCanvasActive && m_gpuCanvas && m_pBackBufferRTV) {
         m_gpuCanvas->draw(m_pBackBufferRTV, { static_cast<int>(m_stagingWidth), static_cast<int>(m_stagingHeight) });
     }
     else if (m_pStagingTexture) {
@@ -841,9 +867,34 @@ void D3D11App::PresentFrame() {
     const HRESULT presentResult = m_pSwapChain->Present(0, 0);
     m_framePresented = true;
     m_framePacer.advance(started, jark::FramePacer::Clock::now());
-    if (FAILED(presentResult))
+    if (FAILED(presentResult)) {
         JARK_LOG("Present 失败 hr=0x{:08X} 设备原因=0x{:08X}", static_cast<uint32_t>(presentResult),
             static_cast<uint32_t>(m_pD3DDevice ? m_pD3DDevice->GetDeviceRemovedReason() : 0));
+        if (presentResult == DXGI_ERROR_DEVICE_REMOVED || presentResult == DXGI_ERROR_DEVICE_RESET)
+            recoverLostDevice();
+    }
+}
+
+bool D3D11App::recoverLostDevice() {
+    if (m_recoveringDevice || m_destroying || !m_hWnd || !IsWindow(m_hWnd))
+        return false;
+    m_recoveringDevice = true;
+    JARK_LOG("检测到 D3D11 设备丢失（TDR），尝试重建设备资源");
+    jark::ui::UiHost::instance().shutdown();
+    DiscardDeviceResources();
+    const HRESULT hr = CreateDeviceResources();
+    if (SUCCEEDED(hr)) {
+        jark::ui::UiHost::instance().init(m_hWnd, m_pD3DDevice, m_pD3DDeviceContext, m_pSwapChain);
+        OnDeviceRecovered();
+        m_presentRequested = true;
+        jark::ui::UiHost::instance().requestUiFrames();
+        JARK_LOG("D3D11 设备资源重建成功");
+    }
+    else {
+        JARK_LOG("D3D11 设备资源重建失败 hr=0x{:08X}", static_cast<uint32_t>(hr));
+    }
+    m_recoveringDevice = false;
+    return SUCCEEDED(hr);
 }
 
 void D3D11App::PresentUiOnly() {
@@ -1198,13 +1249,18 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         jark::ui::UiHost::instance().requestUiFrames();
         break;
 
-    case WM_SETTINGCHANGE:
-        GlobalVar::isSystemDarkMode = jarkUtils::getSystemDarkMode();
-        GlobalVar::isCurrentUIDarkMode = GlobalVar::settingParameter.UI_Mode == 0 ? GlobalVar::isSystemDarkMode : (GlobalVar::settingParameter.UI_Mode == 2);
-        GlobalVar::isNeedUpdateTheme = true;
-        pApp->markPresentRequested();
-        jark::ui::UiHost::instance().requestUiFrames();
+    case WM_SETTINGCHANGE: {
+        const bool nextSystemDark = jarkUtils::getSystemDarkMode();
+        const bool nextUiDark = GlobalVar::settingParameter.UI_Mode == 0 ? nextSystemDark : (GlobalVar::settingParameter.UI_Mode == 2);
+        if (nextSystemDark != GlobalVar::isSystemDarkMode || nextUiDark != GlobalVar::isCurrentUIDarkMode) {
+            GlobalVar::isSystemDarkMode = nextSystemDark;
+            GlobalVar::isCurrentUIDarkMode = nextUiDark;
+            GlobalVar::isNeedUpdateTheme = true;
+            pApp->markPresentRequested();
+            jark::ui::UiHost::instance().requestUiFrames();
+        }
         break;
+    }
 
     case WM_CLOSE:
         if (pApp->OnRequestClose())

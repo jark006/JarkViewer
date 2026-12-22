@@ -219,8 +219,11 @@ bool looksLikeWebUiParameters(std::string_view text) {
 std::string formatWebUiParameters(std::string_view text) {
     std::string prompt(text);
 
-    if (const auto index = prompt.find("parameters"); index != std::string::npos)
-        prompt.replace(index, 11, getUIString(UIStringId::PositivePrompt)); // 正向提示词
+    // 仅在开头匹配 "parameters" 前缀（后跟分隔符），避免正文中出现单词 "parameters" 时被误删错位。
+    if (prompt.starts_with("parameters") && prompt.size() >= 11 &&
+        (prompt[10] == ':' || prompt[10] == '\n' || prompt[10] == '\r' ||
+            prompt[10] == ' ' || prompt[10] == '\t' || prompt[10] == '\0'))
+        prompt.replace(0, 11, getUIString(UIStringId::PositivePrompt)); // 正向提示词
     else
         prompt.insert(0, getUIString(UIStringId::PositivePrompt));
 

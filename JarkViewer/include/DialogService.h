@@ -61,6 +61,9 @@ public:
         std::string details = {});
     void notice(UIStringWideId message, DialogSeverity severity = DialogSeverity::Information,
         UIStringWideId title = UIStringWideId::Jarkviewer);
+    // 窗口/D3D 初始化失败等无 ImGui 消息循环场景的原生弹窗兜底。
+    void noticeNative(UIStringWideId message, DialogSeverity severity = DialogSeverity::Information,
+        UIStringWideId title = UIStringWideId::Jarkviewer);
 
     // 每帧由 DrawUi 最后调用，保证弹窗位于其它业务窗口之上。
     void draw();

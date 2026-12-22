@@ -103,11 +103,11 @@ struct MediaPlayer::Impl {
     // 暂停不用另外处理），没有声卡时按墙上时间累计（暂停时停止累计）。
     // 起播与 seek 时重设基线。
     mutable std::mutex clockMutex;
-    int64_t clockBaseMs = 0;
+    mutable int64_t clockBaseMs = 0;
     int64_t audioBaseFrames = 0;
-    int64_t sysElapsedMs = 0;
-    std::chrono::steady_clock::time_point sysSegmentStart;
-    bool sysRunning = false;
+    mutable int64_t sysElapsedMs = 0;
+    mutable std::chrono::steady_clock::time_point sysSegmentStart;
+    mutable bool sysRunning = false;
 
     // —— seek 命令 ——
     // 目标、模式与序号在 seekMutex 下成组发布，避免读到上一序号与下一目标的混合状态。
@@ -144,6 +144,15 @@ struct MediaPlayer::Impl {
     int64_t mediaStartMs = 0;
     int64_t mediaDurationMs = 0;
     int64_t frameStepMs = 33;
+    double exactFrameDurationMs = 33.333333;
+    // 单帧步进连按合并锚点：避免在途异步 seek 未落位时连按回退到旧 PTS，且兼容 23.976fps 交替 41/42ms 间隔。
+    std::optional<double> stepAnchorMs;
+    bool audioDeviceFailed = false;
+    // 播放态精确 seek 期间短暂挂起声卡恢复，等视频侧落位（或短超时）后再同步推进主时钟，减少音画短暂失步跳帧。
+    std::atomic<bool> audioHoldForSeek{ false };
+    // 记录最近一次有效时钟值，声卡突发 OnVoiceError 掉线时无缝切换到系统时钟不回跳。
+    mutable int64_t lastAudioClockMs = 0;
+    mutable bool audioFallbackActive = false;
 
     // 实时频谱：分析器在 start() 里建（那时线程还没起）、stop() 里随线程一起收，
     // 指针本身在整个播放会话里是稳定的，所以音频线程可以直接解引用；
@@ -156,15 +165,25 @@ struct MediaPlayer::Impl {
         std::lock_guard<std::mutex> lock(clockMutex);
 
         int64_t elapsed = 0;
-        if (audio) {
+        if (audio && !audio->hasError() && !audioFallbackActive) {
             const int64_t played = audio->playedFrames() - audioBaseFrames;
             elapsed = played > 0 ? played * 1000 / MediaDecoder::kOutputSampleRate : 0;
-        }
-        else if (sysRunning) {
-            elapsed = sysElapsedMs + elapsedMs(sysSegmentStart);
+            lastAudioClockMs = clockBaseMs + (elapsed > 0 ? elapsed : 0);
         }
         else {
-            elapsed = sysElapsedMs;
+            if (audio && audio->hasError() && !audioFallbackActive) {
+                audioFallbackActive = true;
+                clockBaseMs = lastAudioClockMs > 0 ? lastAudioClockMs : clockBaseMs;
+                sysElapsedMs = 0;
+                sysSegmentStart = std::chrono::steady_clock::now();
+                sysRunning = !paused.load();
+            }
+            if (sysRunning) {
+                elapsed = sysElapsedMs + elapsedMs(sysSegmentStart);
+            }
+            else {
+                elapsed = sysElapsedMs;
+            }
         }
 
         int64_t clock = clockBaseMs + (elapsed > 0 ? elapsed : 0);
@@ -182,11 +201,15 @@ struct MediaPlayer::Impl {
         std::lock_guard<std::mutex> lock(clockMutex);
         audioBaseFrames = audio ? audio->playedFrames() : 0;
         clockBaseMs = target;
+        lastAudioClockMs = target;
+        sysElapsedMs = 0;
+        sysSegmentStart = std::chrono::steady_clock::now();
     }
 
     void rebaseClockForSystemClock(int64_t target) {
         std::lock_guard<std::mutex> lock(clockMutex);
         clockBaseMs = target;
+        lastAudioClockMs = target;
         sysElapsedMs = 0;
         sysSegmentStart = std::chrono::steady_clock::now();
     }
@@ -197,10 +220,11 @@ struct MediaPlayer::Impl {
         {
             std::lock_guard seekLock(seekMutex);
             std::lock_guard queueLock(queueMutex);
-            // 发布命令时就作废旧帧；否则 UI 会在 worker 真正处理 seek 前取出旧位置的帧，
-            // 把它误认为落点（暂停态 seek 偶尔向前跳两三帧就是这条竞态）。
+            // 发布命令时立即作废旧帧并置位 landingPending，消除 UI 在 worker 唤醒前的竞态窗口。
             videoQueue.clear();
             queuedVideoBytes = 0;
+            if (videoDecoder)
+                landingPending.store(true);
             seekTargetMs.store(target);
             seekExact.store(exact);
             seekSerial.fetch_add(1);
@@ -247,8 +271,8 @@ struct MediaPlayer::Impl {
             if (audioSeenSerial != seekSerial.load())
                 return SubmitResult::Seek;
 
-            if (!audio)
-                return SubmitResult::Ok; // 没有输出设备：静音播放，样本直接丢掉
+            if (!audio || audio->hasError())
+                return SubmitResult::Ok; // 无输出设备或设备掉线：退回系统时钟，样本不再阻塞队列
 
             if (audio->queuedFrames() >= AudioOutput::kMaxQueuedFrames ||
                 audio->queuedBuffers() >= AudioOutput::kMaxQueuedBuffers) {
@@ -357,7 +381,7 @@ struct MediaPlayer::Impl {
 
     void applyVideoSeek(const SeekCommand& command) {
         const int64_t target = command.targetMs;
-        videoDecoder->seek(target);
+        const bool seekOk = videoDecoder->seek(target);
 
         {
             std::lock_guard<std::mutex> lock(queueMutex);
@@ -367,8 +391,8 @@ struct MediaPlayer::Impl {
 
         lastFramePtsMs.store(target);
         lastDecodedVideoPtsMs.store(target);
-        videoEof.store(false);
-        videoDecodeFinished.store(false);
+        videoEof.store(!seekOk);
+        videoDecodeFinished.store(!seekOk);
         previewHold = false;
         previewMode = !command.exact;
         // 精确落点要从关键帧向前解码到目标；预览模式不动这个过滤器，
@@ -377,14 +401,16 @@ struct MediaPlayer::Impl {
         // 解码器侧也在转换之前丢一遍（界线放宽一帧：覆盖目标时刻的那一帧正好在界线之上，
         // 不能被它误杀），落点耗时的大头就在这儿
         videoDecoder->setSkipBeforeMs(command.exact ? target - frameStepMs : -1);
-        landingPending.store(true);
+        landingPending.store(seekOk);
 
-        if (!audio)
-            rebaseClockForSystemClock(target); // 没有声卡：时钟基线由视频这一侧搬
+        if (!audio || audio->hasError())
+            rebaseClockForSystemClock(target); // 没有声卡或声卡已掉线：时钟基线由视频这一侧搬
 
         videoAppliedSerial.store(videoSeenSerial);
         queueSpaceAvailable.notify_all();
-        JARK_LOG("player: video seek -> {} ms ({})", target, command.exact ? "精确" : "关键帧预览");
+        queueNotEmpty.notify_all();
+        JARK_LOG("player: video seek -> {} ms ({}, ok={})", target,
+            command.exact ? "精确" : "关键帧预览", seekOk);
     }
 
     void audioLoop(std::stop_token stopToken) {
@@ -497,15 +523,22 @@ struct MediaPlayer::Impl {
     }
 
     void applyAudioSeek(int64_t target) {
-        if (audio)
+        const bool wasPlaying = !paused.load();
+        if (audio) {
             audio->flush(); // 丢掉旧位置排队的音频（保留"在播/暂停"的意图）
+            // 播放态有视频时短暂暂停音频时钟起跑，等视频落点帧就绪后再恢复，避免音频抢跑导致 1~2 秒跳帧追赶。
+            if (wasPlaying && videoDecoder && !audio->hasError()) {
+                audio->pause();
+                audioHoldForSeek.store(true);
+            }
+        }
 
-        audioDecoder->seek(target);
+        const bool seekOk = audioDecoder->seek(target);
         // 与视频同一个机制：目标之前的样本由解码器丢掉（含"落点还在目标之前"的整批），
         // 时钟基线随即按目标重设，两边才对得上
         audioDecoder->setSkipBeforeMs(target);
-        audioEof = false;
-        audioDecodeFinished.store(false);
+        audioEof = !seekOk;
+        audioDecodeFinished.store(!seekOk);
         submittedAudioFrames = safeMsToAudioFrames(target);
         // 频谱历史原地作废：里面全是旧位置的帧，取出来的画面与新的播放位置对不上
         if (spectrum)
@@ -513,7 +546,7 @@ struct MediaPlayer::Impl {
 
         // 时钟基线交给音频这一侧：已播样本数从"当下读到的值"重新起算，
         // 不依赖 FlushSourceBuffers 会不会把 SamplesPlayed 清零（各版本行为不一致）
-        if (audio)
+        if (audio && !audio->hasError())
             rebaseClockForAudio(target);
         else if (!videoDecoder)
             // 没有声卡**又没有视频线程**（纯音频 + 声卡创建失败）：这一侧是唯一的时钟写者，
@@ -521,7 +554,7 @@ struct MediaPlayer::Impl {
             rebaseClockForSystemClock(target);
 
         audioAppliedSerial.store(audioSeenSerial);
-        JARK_LOG("player: audio seek -> {} ms", target);
+        JARK_LOG("player: audio seek -> {} ms (ok={})", target, seekOk);
     }
 };
 
@@ -572,9 +605,15 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
         ? std::make_unique<AudioSpectrumAnalyzer>(MediaDecoder::kOutputSampleRate)
         : nullptr;
     impl_->spectrumEnabled.store(false);
-    impl_->frameStepMs = info.frameRate > 0.0
-        ? (std::max)(int64_t{ 1 }, static_cast<int64_t>(std::llround(1000.0 / info.frameRate)))
-        : 33;
+    impl_->exactFrameDurationMs = (std::isfinite(info.frameRate) && info.frameRate > 0.0 && info.frameRate <= 1000.0)
+        ? std::clamp(1000.0 / info.frameRate, 1.0, 1000.0)
+        : 33.333333;
+    impl_->frameStepMs = std::clamp<int64_t>(static_cast<int64_t>(std::llround(impl_->exactFrameDurationMs)), 1, 1000);
+    impl_->stepAnchorMs.reset();
+    impl_->audioDeviceFailed = false;
+    impl_->audioHoldForSeek.store(false);
+    impl_->lastAudioClockMs = impl_->mediaStartMs;
+    impl_->audioFallbackActive = false;
     impl_->stopRequested.store(false);
     impl_->videoDecodeFinished.store(impl_->videoDecoder == nullptr); // 没有视频线程 = 已经"解完"
     impl_->audioDecodeFinished.store(!impl_->audioDecoder);
@@ -677,7 +716,8 @@ void MediaPlayer::stop() {
 }
 
 bool MediaPlayer::isRunning() const noexcept {
-    return impl_->videoDecoder != nullptr && !impl_->videoDecodeFinished.load();
+    return (impl_->videoDecoder != nullptr && !impl_->videoDecodeFinished.load()) ||
+        (impl_->audioDecoder != nullptr && !impl_->audioDecodeFinished.load());
 }
 
 bool MediaPlayer::hasFinished() const noexcept {
@@ -762,9 +802,8 @@ bool MediaPlayer::acquireFrame(VideoFrame& frame) {
         const bool landingOnly = impl_->landingPending.load();
 
         // 暂停态 seek/步进/拖完进度条时时钟已冻结，队列头就是 videoLoop 过滤后的真实落点帧；
-        // VFR 或低帧率视频的落点帧 ptsMs 常晚于 clock + 20ms，必须直接交付，避免永久冻结与 100% UI 自旋。
-        // 正常播放中仍按原 PTS 等待视频（保留纯音频前导空段语义）。
-        const bool pausedLanding = landingOnly && impl_->paused.load();
+        // 播放态 seek 且音频被短暂挂起等待视频落位时，同样直接交付首落点帧并同步唤醒音频。
+        const bool pausedLanding = landingOnly && (impl_->paused.load() || impl_->audioHoldForSeek.load());
         while (!impl_->videoQueue.empty() &&
             (impl_->videoQueue.front().ptsMs <= clock + kFrameLeadMs || pausedLanding)) {
             auto& front = impl_->videoQueue.front();
@@ -777,9 +816,16 @@ bool MediaPlayer::acquireFrame(VideoFrame& frame) {
 
             if (landingOnly) {
                 impl_->landingPending.store(false);
+                if (impl_->audioHoldForSeek.exchange(false) && impl_->audio && !impl_->paused.load())
+                    impl_->audio->resume();
                 JARK_LOG("player: 落点帧已交出 pts={}ms 时钟={}ms", impl_->lastFramePtsMs.load(), clock);
                 break;
             }
+        }
+        // 若视频已到达 EOF 且队列为空，不能让挂起的音频时钟永久卡住
+        if (impl_->videoQueue.empty() && impl_->videoDecodeFinished.load() &&
+            impl_->audioHoldForSeek.exchange(false) && impl_->audio && !impl_->paused.load()) {
+            impl_->audio->resume();
         }
     }
 
@@ -820,7 +866,8 @@ void MediaPlayer::pause() {
     if ((!impl_->videoDecoder && !impl_->audioDecoder) || impl_->paused.exchange(true))
         return;
 
-    if (impl_->audio) {
+    impl_->audioHoldForSeek.store(false);
+    if (impl_->audio && !impl_->audio->hasError() && !impl_->audioFallbackActive) {
         impl_->audio->pause(); // voice 停在原采样点，时钟跟着停
     }
     else {
@@ -836,7 +883,9 @@ void MediaPlayer::resume() {
     if ((!impl_->videoDecoder && !impl_->audioDecoder) || !impl_->paused.exchange(false))
         return;
 
-    if (impl_->audio) {
+    impl_->stepAnchorMs.reset();
+    impl_->audioHoldForSeek.store(false);
+    if (impl_->audio && !impl_->audio->hasError() && !impl_->audioFallbackActive) {
         impl_->audio->resume();
     }
     else {
@@ -854,6 +903,7 @@ bool MediaPlayer::seek(int64_t ms, SeekMode mode) {
     if (!impl_->videoDecoder && !impl_->audioDecoder)
         return false;
 
+    impl_->stepAnchorMs.reset();
     int64_t target = (std::max)(impl_->mediaStartMs, ms);
     if (impl_->mediaDurationMs > 0) {
         // 有视频时目标夹到最后一帧的位置：再往后就只剩"目标之后没有帧"的空档，
@@ -872,6 +922,12 @@ bool MediaPlayer::seekLandingPending() const noexcept {
     return impl_->landingPending.load();
 }
 
+bool MediaPlayer::seekPending() const noexcept {
+    const uint64_t serial = impl_->seekSerial.load();
+    return (impl_->videoDecoder && impl_->videoAppliedSerial.load() != serial) ||
+        (impl_->audioDecoder && impl_->audioAppliedSerial.load() != serial);
+}
+
 bool MediaPlayer::stepFrame(int direction) {
     if (!impl_->videoDecoder)
         return false;
@@ -880,9 +936,32 @@ bool MediaPlayer::stepFrame(int direction) {
 
     pause();
 
+    const double exactStep = impl_->exactFrameDurationMs > 0.0 ? impl_->exactFrameDurationMs : 33.333333;
     const int64_t step = impl_->frameStepMs > 0 ? impl_->frameStepMs : 33;
-    const int64_t target = impl_->lastFramePtsMs.load() + (direction > 0 ? step : -step);
-    return seek(target);
+    // 连按单帧步进时基于缓存锚点累积（而非已过时的 lastFramePtsMs），
+    // 并在倒退时用 +0.4*step 补偿 23.976fps 交替 41/42ms 间隔下 dropBeforeMs 误留前两帧的问题。
+    if (!impl_->stepAnchorMs.has_value() || !impl_->landingPending.load())
+        impl_->stepAnchorMs = static_cast<double>(impl_->lastFramePtsMs.load());
+
+    double nextAnchor = *impl_->stepAnchorMs + (direction > 0 ? exactStep : -exactStep);
+    const double minAnchor = static_cast<double>(impl_->mediaStartMs);
+    const double maxAnchor = impl_->mediaDurationMs > 0
+        ? static_cast<double>((std::max)(impl_->mediaStartMs, impl_->mediaDurationMs - step))
+        : nextAnchor;
+    nextAnchor = std::clamp(nextAnchor, minAnchor, maxAnchor);
+    impl_->stepAnchorMs = nextAnchor;
+
+    int64_t target = static_cast<int64_t>(std::llround(nextAnchor));
+    if (direction < 0 && nextAnchor > minAnchor + exactStep * 0.5) {
+        target = static_cast<int64_t>(std::llround(nextAnchor + static_cast<double>(step) * 0.4));
+    }
+    target = (std::max)(impl_->mediaStartMs, target);
+    if (impl_->mediaDurationMs > 0) {
+        const int64_t upper = (std::max)(impl_->mediaStartMs, impl_->mediaDurationMs - step);
+        target = (std::min)(target, upper);
+    }
+    impl_->requestSeek(target, true);
+    return true;
 }
 
 int64_t MediaPlayer::durationMs() const noexcept {

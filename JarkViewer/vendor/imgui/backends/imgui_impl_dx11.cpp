@@ -736,12 +736,15 @@ void ImGui_ImplDX11_SetSwapChainDescs(const DXGI_SWAP_CHAIN_DESC* desc_templates
 // [JarkViewer 本地修改] CreateSwapChainForHwnd allows the last frame to keep its pixel size during resize.
 void ImGui_ImplDX11_SetViewportSwapChainDesc(const DXGI_SWAP_CHAIN_DESC1& desc)
 {
-    ImGui_ImplDX11_GetBackendData()->ViewportSwapChainDesc = desc;
+    if (ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData())
+        bd->ViewportSwapChainDesc = desc;
 }
 
 static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
 {
     ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
+    if (bd == nullptr)
+        return;
     ImGui_ImplDX11_ViewportData* vd = IM_NEW(ImGui_ImplDX11_ViewportData)();
     viewport->RendererUserData = vd;
 
@@ -750,6 +753,9 @@ static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
     HWND hwnd = viewport->PlatformHandleRaw ? (HWND)viewport->PlatformHandleRaw : (HWND)viewport->PlatformHandle;
     IM_ASSERT(hwnd != 0);
     IM_ASSERT(vd->SwapChain == nullptr && vd->RTView == nullptr);
+
+    const UINT target_width = viewport->Size.x > 1.0f ? (UINT)viewport->Size.x : 1u;
+    const UINT target_height = viewport->Size.y > 1.0f ? (UINT)viewport->Size.y : 1u;
 
     // Create swap chain
     HRESULT hr = DXGI_ERROR_UNSUPPORTED;
@@ -760,27 +766,31 @@ static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
         if (SUCCEEDED(hr))
         {
             DXGI_SWAP_CHAIN_DESC1 desc = bd->ViewportSwapChainDesc;
-            desc.Width = (UINT)viewport->Size.x;
-            desc.Height = (UINT)viewport->Size.y;
+            desc.Width = target_width;
+            desc.Height = target_height;
             IDXGISwapChain1* swap_chain = nullptr;
             hr = factory->CreateSwapChainForHwnd(bd->pd3dDevice, hwnd, &desc, nullptr, nullptr, &swap_chain);
             factory->Release();
-            vd->SwapChain = swap_chain;
-            if (desc.Scaling == DXGI_SCALING_NONE)
-                vd->UnscaledSwapChain = swap_chain;
+            if (SUCCEEDED(hr) && swap_chain != nullptr)
+            {
+                vd->SwapChain = swap_chain;
+                if (desc.Scaling == DXGI_SCALING_NONE)
+                    vd->UnscaledSwapChain = swap_chain;
+            }
         }
     }
-    else
+    if (FAILED(hr) || vd->SwapChain == nullptr)
     {
+        vd->UnscaledSwapChain = nullptr;
         for (const DXGI_SWAP_CHAIN_DESC& sd_template : bd->SwapChainDescsForViewports)
         {
             IM_ASSERT(sd_template.BufferDesc.Width == 0 && sd_template.BufferDesc.Height == 0 && sd_template.OutputWindow == nullptr);
             DXGI_SWAP_CHAIN_DESC sd = sd_template;
-            sd.BufferDesc.Width = (UINT)viewport->Size.x;
-            sd.BufferDesc.Height = (UINT)viewport->Size.y;
+            sd.BufferDesc.Width = target_width;
+            sd.BufferDesc.Height = target_height;
             sd.OutputWindow = hwnd;
             hr = bd->pFactory->CreateSwapChain(bd->pd3dDevice, &sd, &vd->SwapChain);
-            if (SUCCEEDED(hr))
+            if (SUCCEEDED(hr) && vd->SwapChain != nullptr)
                 break;
         }
     }
@@ -790,10 +800,12 @@ static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
     // Create the render target
     if (vd->SwapChain != nullptr)
     {
-        ID3D11Texture2D* pBackBuffer;
-        vd->SwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer));
-        bd->pd3dDevice->CreateRenderTargetView(pBackBuffer, nullptr, &vd->RTView);
-        pBackBuffer->Release();
+        ID3D11Texture2D* pBackBuffer = nullptr;
+        if (SUCCEEDED(vd->SwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer))) && pBackBuffer != nullptr)
+        {
+            bd->pd3dDevice->CreateRenderTargetView(pBackBuffer, nullptr, &vd->RTView);
+            pBackBuffer->Release();
+        }
     }
 }
 
@@ -817,6 +829,11 @@ static void ImGui_ImplDX11_SetWindowSize(ImGuiViewport* viewport, ImVec2 size)
 {
     ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
     ImGui_ImplDX11_ViewportData* vd = (ImGui_ImplDX11_ViewportData*)viewport->RendererUserData;
+    if (bd == nullptr || vd == nullptr)
+        return;
+    // FLIP_DISCARD 下必须先解绑 OM 阶段可能仍持有的 RTV，否则 ResizeBuffers 会返回 DXGI_ERROR_INVALID_CALL。
+    if (bd->pd3dDeviceContext != nullptr)
+        bd->pd3dDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
     if (vd->RTView)
     {
         vd->RTView->Release();
@@ -824,10 +841,17 @@ static void ImGui_ImplDX11_SetWindowSize(ImGuiViewport* viewport, ImVec2 size)
     }
     if (vd->SwapChain)
     {
+        const UINT target_width = size.x > 1.0f ? (UINT)size.x : 1u;
+        const UINT target_height = size.y > 1.0f ? (UINT)size.y : 1u;
+        HRESULT hr = vd->SwapChain->ResizeBuffers(0, target_width, target_height, DXGI_FORMAT_UNKNOWN, 0);
+        if (FAILED(hr))
+        {
+            fprintf(stderr, "ImGui_ImplDX11_SetWindowSize() ResizeBuffers failed (0x%08lX).\n", (unsigned long)hr);
+            return;
+        }
         ID3D11Texture2D* pBackBuffer = nullptr;
-        vd->SwapChain->ResizeBuffers(0, (UINT)size.x, (UINT)size.y, DXGI_FORMAT_UNKNOWN, 0);
-        vd->SwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer));
-        if (pBackBuffer == nullptr) { fprintf(stderr, "ImGui_ImplDX11_SetWindowSize() failed creating buffers.\n"); return; }
+        hr = vd->SwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer));
+        if (FAILED(hr) || pBackBuffer == nullptr) { fprintf(stderr, "ImGui_ImplDX11_SetWindowSize() failed creating buffers.\n"); return; }
         bd->pd3dDevice->CreateRenderTargetView(pBackBuffer, nullptr, &vd->RTView);
         pBackBuffer->Release();
     }

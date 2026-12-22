@@ -458,10 +458,14 @@ bool GpuCanvasRenderer::initialize(ID3D11Device* device, ID3D11DeviceContext* co
 
 void GpuCanvasRenderer::setHdrDisplay(const HdrDisplayParams& params) {
     auto& state = *impl_;
-    if (state.hdrDisplay.outputScRgb != params.outputScRgb ||
+    const bool outputFormatChanged = state.hdrDisplay.outputScRgb != params.outputScRgb;
+    if (outputFormatChanged ||
         std::abs(state.hdrDisplay.headroom - params.headroom) > 1e-4f ||
         std::abs(state.hdrDisplay.sdrWhiteScale - params.sdrWhiteScale) > 1e-4f) {
         state.hdrDisplay = params;
+        // 切换 SDR/scRGB 输出格式时取消在途过渡，避免不同色彩空间快照混采出现发白/过亮闪帧。
+        if (outputFormatChanged)
+            cancelTransition();
         state.dirty = true;
     }
 }

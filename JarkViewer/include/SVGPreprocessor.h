@@ -35,7 +35,8 @@ public:
         CssResolutionBudget budget;
         resolveCssValues(doc.RootElement(), customProperties, budget, 0);
 
-        cv::tinyxml2::XMLPrinter printer;
+        // 使用 compact 模式序列化，避免在 <text>A<tspan>B</tspan>C</text> 等混合文本节点间插入破坏排版的缩进空白。
+        cv::tinyxml2::XMLPrinter printer(nullptr, true);
         doc.Print(&printer);
         return printer.CStr();
     }
@@ -116,7 +117,7 @@ private:
         }
     }
 
-    // 手动实现元素克隆
+    // 手动实现元素克隆：按原始子节点顺序保留全部文本节点（如 <text>A<tspan>B</tspan>C</text>）与子元素
     cv::tinyxml2::XMLElement* cloneElement(cv::tinyxml2::XMLElement* source, cv::tinyxml2::XMLDocument* doc,
         int depth, size_t& remainingCloneNodes) {
         if (!source || !doc || depth > kMaxDomDepth || remainingCloneNodes == 0) {
@@ -131,17 +132,18 @@ private:
             cloned->SetAttribute(attr->Name(), attr->Value());
         }
 
-        // 复制文本内容
-        if (source->GetText()) {
-            cloned->SetText(source->GetText());
-        }
-
-        // 递归复制子元素
+        // 递归复制全部子节点（含混合文本与子元素），保持原始顺序
         if (depth < kMaxDomDepth && remainingCloneNodes > 0) {
-            for (auto child = source->FirstChildElement(); child && remainingCloneNodes > 0; child = child->NextSiblingElement()) {
-                auto clonedChild = cloneElement(child, doc, depth + 1, remainingCloneNodes);
-                if (clonedChild) {
-                    cloned->InsertEndChild(clonedChild);
+            for (auto node = source->FirstChild(); node && remainingCloneNodes > 0; node = node->NextSibling()) {
+                if (auto* childElem = node->ToElement()) {
+                    if (auto* clonedChild = cloneElement(childElem, doc, depth + 1, remainingCloneNodes))
+                        cloned->InsertEndChild(clonedChild);
+                }
+                else if (auto* childText = node->ToText()) {
+                    --remainingCloneNodes;
+                    auto* clonedText = doc->NewText(childText->Value() ? childText->Value() : "");
+                    clonedText->SetCData(childText->CData());
+                    cloned->InsertEndChild(clonedText);
                 }
             }
         }
@@ -149,28 +151,47 @@ private:
         return cloned;
     }
 
-    bool shouldSelectElement(cv::tinyxml2::XMLElement* element, const std::string& language) {
-        // 检查 systemLanguage 属性
-        const char* systemLang = element->Attribute("systemLanguage");
-        if (systemLang) {
-            std::string lang(systemLang);
-            // 支持语言列表（空格分隔）
-            return lang.find(language) != std::string::npos ||
-                lang.find(language.substr(0, 2)) != std::string::npos;
-        }
+    static std::string toLowerAscii(std::string_view text) {
+        std::string out;
+        out.reserve(text.size());
+        for (char c : text)
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        return out;
+    }
 
-        // foreignObject 及其依赖的 SVG 1.1 Extensibility 特性 lunaSVG 都不支持。
-        // draw.io 等导出的画布是 <switch><foreignObject …/><text …/></switch>：
-        // 前者放 XHTML 文本，后者是等价的 <text> 兜底。必须在这里把前者判为不可用，
-        // 否则会选中画不出来的 foreignObject、同时把兜底 <text> 删掉——整张图的文字全丢。
-        if (std::strcmp(element->Name(), "foreignObject") == 0)
+    static bool matchesSystemLanguage(std::string_view list, const std::string& targetLanguage) {
+        const std::string targetLower = toLowerAscii(targetLanguage);
+        const size_t dash = targetLower.find('-');
+        const std::string primary = dash == std::string::npos ? targetLower : targetLower.substr(0, dash);
+        size_t pos = 0;
+        while (pos < list.size()) {
+            while (pos < list.size() && (list[pos] == ',' || std::isspace(static_cast<unsigned char>(list[pos]))))
+                ++pos;
+            const size_t start = pos;
+            while (pos < list.size() && list[pos] != ',' && !std::isspace(static_cast<unsigned char>(list[pos])))
+                ++pos;
+            if (pos > start) {
+                const std::string token = toLowerAscii(list.substr(start, pos - start));
+                if (token == targetLower || (!primary.empty() &&
+                    (token == primary || (token.size() > primary.size() &&
+                        token.compare(0, primary.size(), primary) == 0 && token[primary.size()] == '-')))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool shouldSelectElement(cv::tinyxml2::XMLElement* element, const std::string& language) {
+        // 先过滤 lunaSVG 根本不支持的元素与扩展特性，避免 <foreignObject systemLanguage="en"> 误被选中。
+        if (element->Name() && std::strcmp(element->Name(), "foreignObject") == 0)
             return false;
 
         // 检查 requiredFeatures 属性
         const char* requiredFeatures = element->Attribute("requiredFeatures");
         if (requiredFeatures) {
-            // 认得的只有 Extensibility（不支持）；其余特性暂时按支持处理
-            return std::string(requiredFeatures).find("Extensibility") == std::string::npos;
+            if (std::string(requiredFeatures).find("Extensibility") != std::string::npos)
+                return false;
         }
 
         // 检查 requiredExtensions 属性
@@ -178,6 +199,12 @@ private:
         if (requiredExtensions) {
             // lunaSVG通常不支持扩展，返回false
             return false;
+        }
+
+        // 检查 systemLanguage 属性（按逗号/空白分词并按 BCP-47 主标签精确匹配，避免子串误命中）
+        const char* systemLang = element->Attribute("systemLanguage");
+        if (systemLang) {
+            return matchesSystemLanguage(systemLang, language);
         }
 
         // 没有条件属性的元素总是被选中
@@ -194,11 +221,17 @@ private:
         return text.substr(begin, end - begin);
     }
 
-    // 不区分大小写地在 value 中查找函数名（含左括号）第一次出现的位置
+    static bool isCssIdentChar(unsigned char c) noexcept {
+        return std::isalnum(c) != 0 || c == '-' || c == '_' || c >= 0x80;
+    }
+
+    // 不区分大小写地在 value 中查找带 CSS 标识符边界的函数名（含左括号）第一次出现的位置
     static size_t findFunction(const std::string& value, const char* name, size_t from) {
         const size_t nameLength = std::strlen(name);
         if (value.size() < nameLength) return std::string::npos;
         for (size_t pos = from; pos + nameLength <= value.size(); ++pos) {
+            if (pos > 0 && isCssIdentChar(static_cast<unsigned char>(value[pos - 1])))
+                continue;
             size_t i = 0;
             for (; i < nameLength; ++i) {
                 if (std::tolower(static_cast<unsigned char>(value[pos + i])) !=
@@ -254,9 +287,11 @@ private:
             return input;
 
         std::string value = input;
-        for (int guard = 0; guard < kMaxCssStepsPerValue && budget.remainingSubstitutions > 0; ++guard) {
-            const size_t varPos = findFunction(value, "var(", 0);
-            const size_t lightDarkPos = findFunction(value, "light-dark(", 0);
+        size_t searchFrom = 0;
+        // 整段 <style> 可能包含多于 64 处 var()/light-dark()，改由全文档预算 kMaxDocumentCssSubstitutions 统一封顶。
+        while (budget.remainingSubstitutions > 0 && searchFrom < value.size()) {
+            const size_t varPos = findFunction(value, "var(", searchFrom);
+            const size_t lightDarkPos = findFunction(value, "light-dark(", searchFrom);
             if (varPos == std::string::npos && lightDarkPos == std::string::npos)
                 break;
 
@@ -267,8 +302,10 @@ private:
 
             std::vector<std::string> args;
             size_t closeParen = 0;
-            if (splitArguments(value, openParen, args, closeParen) == std::string::npos)
-                break; // 括号不配对，放弃
+            if (splitArguments(value, openParen, args, closeParen) == std::string::npos) {
+                searchFrom = openParen + 1;
+                continue; // 括号不配对，跳过该处继续处理后续有效函数
+            }
 
             --budget.remainingSubstitutions;
 
@@ -281,7 +318,7 @@ private:
                 else {
                     const std::string_view varName(args[0]);
                     if (std::find(activeVars.begin(), activeVars.end(), varName) != activeVars.end()) {
-                        // 检测到环引用（如 --a: var(--b); --b: var(--a)），停止展开
+                        // 检测到环引用（如 --a: var(--b); --b: var(--a)），跳过当前调用
                         resolved = false;
                     }
                     else {
@@ -297,7 +334,7 @@ private:
                                 budget, activeVars, kMaxCssValueBytes);
                         }
                         else {
-                            resolved = false; // 未定义且没有回退值：保持原样
+                            resolved = false; // 未定义且没有回退值：保持原样并推进游标
                         }
                     }
                 }
@@ -312,8 +349,10 @@ private:
                 }
             }
 
-            if (!resolved)
-                break; // 不认识或存在循环依赖的写法，避免原地打转
+            if (!resolved) {
+                searchFrom = openParen + 1;
+                continue; // 推进游标跳过当前未解析调用，不中断整段样式后续替换
+            }
 
             const size_t replaceLen = closeParen - pos + 1;
             if (replacement.size() > maxOutputBytes ||
@@ -322,6 +361,7 @@ private:
             }
 
             value.replace(pos, replaceLen, replacement);
+            searchFrom = pos + replacement.size();
         }
         return value;
     }

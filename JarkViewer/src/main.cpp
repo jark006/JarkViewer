@@ -280,8 +280,16 @@ public:
     bool ctrlIsPressing = false;
     bool smoothShift = false;
     bool showExif = false;
-    // EXIF 面板的附加信息与滚动状态（附加信息在切图时算一次，见 updateExifPanelExtras）
-    const ImageAsset* panelInfoAsset_ = nullptr;
+    // 缩放/平移动画状态按实例保存并基于真实经过时间 dt 归一化，避免跨窗口交接残留与刷新率相关速度差异
+    bool zoomAnimActive_ = false;
+    double zoomAnimProgress_ = 1.0;
+    int64_t zoomAnimInit_ = 0;
+    int64_t zoomAnimTarget_ = 0;
+    Cood slideAnimInit_{};
+    Cood slideAnimTarget_{};
+    std::chrono::steady_clock::time_point zoomAnimLastTick_{};
+    // EXIF 面板的附加信息与滚动状态（按 sourceToken 追踪，消除裸指针 ABA 失配）
+    uint64_t panelInfoToken_ = 0;
     std::array<std::array<uint32_t, 256>, 3> histogram_{};
     uint32_t histogramPeak_ = 0;
     bool histogramReady_ = false;
@@ -500,11 +508,12 @@ public:
     }
 
     HRESULT InitWindow(HINSTANCE hInstance) {
-        if (!SUCCEEDED(D3D11App::Initialize(hInstance)))
-            return S_FALSE;
+        const HRESULT hr = D3D11App::Initialize(hInstance);
+        if (FAILED(hr))
+            return hr;
 
         if (m_pD3DDevice == nullptr)
-            return S_FALSE;
+            return E_FAIL;
 
         imgDB.setColorManagementWindow(m_hWnd);
         jark::ThumbnailService::instance().initialize(
@@ -669,7 +678,7 @@ public:
             auto dotPos = filePath.rfind(L'.');
             auto ext = wstring((dotPos != std::wstring::npos && dotPos < filePath.size() - 1) ?
                 filePath.substr(dotPos + 1) : filePath);
-            for (auto& c : ext) c = std::tolower(c);
+            for (auto& c : ext) c = static_cast<wchar_t>(std::towlower(c));
 
             // 视频文件不加占位，交给加载器当动态照片处理(仅解码前 MAX_VIDEO_FRAMES 帧)
             if (!ImageDatabase::videoExt.contains(ext)) {
@@ -686,6 +695,8 @@ public:
     // 打开图片的后半段：请求解码（不阻塞；未就绪则主页垫底 + "加载中"浮标，
     // 就绪后由 updatePendingLoad 走 adoptCurrentImage 收尾）、刷新占位、初始化视图
     void finishOpenFile() {
+        if (imgFileList.empty() || curFileIdx < 0 || curFileIdx >= static_cast<int>(imgFileList.size()))
+            return;
         if (auto asset = requestCurrentImage(imgFileList[(curFileIdx + 1) % imgFileList.size()]))
             curPar.imageAssetPtr = std::move(asset);
         updatePlaceholderImage();
@@ -1155,7 +1166,7 @@ public:
                 break;
 
             case CursorPos::centerTop:
-                extraUIFlag = curPar.imageAssetPtr->format == ImageFormat::Animated
+                extraUIFlag = (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated)
                     ? ShowExtraUI::animationBar : ShowExtraUI::none;
                 break;
 
@@ -1402,7 +1413,7 @@ public:
             {
 
             case 'J': { // 上一帧
-                if (curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause) {
+                if (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause) {
                     curPar.curFrameIdx--;
                     if (curPar.curFrameIdx < 0)
                         curPar.curFrameIdx = curPar.curFrameIdxMax;
@@ -1411,14 +1422,14 @@ public:
             }break;
 
             case 'K': { // 动图 暂停/继续
-                if (curPar.imageAssetPtr->format == ImageFormat::Animated) {
+                if (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated) {
                     curPar.isAnimationPause = !curPar.isAnimationPause;
                     operateQueue.push({ ActionENUM::refresh });
                 }
             }break;
 
             case 'L': { // 下一帧
-                if (curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause) {
+                if (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause) {
                     curPar.curFrameIdx++;
                     if (curPar.curFrameIdx > curPar.curFrameIdxMax)
                         curPar.curFrameIdx = 0;
@@ -1431,7 +1442,8 @@ public:
             }break;
 
             case 'C': { // 复制图像信息到剪贴板
-                jarkUtils::copyToClipboard(jarkUtils::utf8ToWstring(curPar.imageAssetPtr->exifInfo));
+                if (curPar.imageAssetPtr)
+                    jarkUtils::copyToClipboard(jarkUtils::utf8ToWstring(curPar.imageAssetPtr->exifInfo));
             }break;
 
             case 'F':
@@ -1526,16 +1538,16 @@ public:
             }break;
 
             case VK_SPACE: {
-                if (curPar.imageAssetPtr->format == ImageFormat::Still && !curPar.imageAssetPtr->frames.empty()) {
+                if (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Still && !curPar.imageAssetPtr->frames.empty()) {
                     curPar.imageAssetPtr->format = ImageFormat::Animated;
                     curPar.Init(winWidth, winHeight);
                     operateQueue.push({ ActionENUM::refresh });
                 }
-                else if (curPar.imageAssetPtr->format == ImageFormat::Animated) {
+                else if (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Animated) {
                     curPar.isAnimationPause = !curPar.isAnimationPause;
                     operateQueue.push({ ActionENUM::refresh });
                 }
-                else if (currentIsLivePhoto_ && curPar.imageAssetPtr->videoSource &&
+                else if (curPar.imageAssetPtr && currentIsLivePhoto_ && curPar.imageAssetPtr->videoSource &&
                     !curPar.imageAssetPtr->videoSource->data.empty()) {
                     // 实况照片：播放中按空格马上切回静态图；正在显示静态图则从头播放（主动操作，出声）
                     if (mediaPlayer) {
@@ -1851,11 +1863,13 @@ public:
         }break;
 
         case ContextMenu::copyImageInfo: {
-            jarkUtils::copyToClipboard(jarkUtils::utf8ToWstring(curPar.imageAssetPtr->exifInfo));
+            if (curPar.imageAssetPtr)
+                jarkUtils::copyToClipboard(jarkUtils::utf8ToWstring(curPar.imageAssetPtr->exifInfo));
         }break;
 
         case ContextMenu::copyImagePath: {
-            jarkUtils::copyToClipboard(imgFileList[curFileIdx]);
+            if (curFileIdx >= 0 && curFileIdx < static_cast<int>(imgFileList.size()))
+                jarkUtils::copyToClipboard(imgFileList[curFileIdx]);
         }break;
 
         case ContextMenu::copyImageData: {
@@ -1884,7 +1898,8 @@ public:
         }break;
 
         case ContextMenu::openContainerFloder: {
-            jarkUtils::openFileLocation(imgFileList[curFileIdx]);
+            if (curFileIdx >= 0 && curFileIdx < static_cast<int>(imgFileList.size()))
+                jarkUtils::openFileLocation(imgFileList[curFileIdx]);
         }break;
 
         case ContextMenu::renameImage: {
@@ -1908,7 +1923,8 @@ public:
         }break;
 
         case ContextMenu::openFileProperties: {
-            jarkUtils::openFileProperties(imgFileList[curFileIdx]);
+            if (curFileIdx >= 0 && curFileIdx < static_cast<int>(imgFileList.size()))
+                jarkUtils::openFileProperties(imgFileList[curFileIdx]);
         }break;
 
         case ContextMenu::printImage: {
@@ -2411,6 +2427,18 @@ public:
     }
 
 
+    static cv::Scalar themeBgScalar() noexcept {
+        const uint32_t bg = GlobalVar::currentTheme.BG;
+        return cv::Scalar(bg & 0xFFu, (bg >> 8) & 0xFFu, (bg >> 16) & 0xFFu, 255);
+    }
+
+    static cv::Vec4b themeBgVec4b() noexcept {
+        const uint32_t bg = GlobalVar::currentTheme.BG;
+        return cv::Vec4b(static_cast<uint8_t>(bg & 0xFFu),
+            static_cast<uint8_t>((bg >> 8) & 0xFFu),
+            static_cast<uint8_t>((bg >> 16) & 0xFFu), 255);
+    }
+
     cv::Mat rotateImage(const cv::Mat& image, double angle) {
         int width = image.cols;
         int height = image.rows;
@@ -2420,45 +2448,62 @@ public:
 
         cv::Mat rotatedImage;
         cv::warpAffine(image, rotatedImage, rotationMatrix, image.size(),
-            cv::INTER_LINEAR, cv::BORDER_CONSTANT, 
-            cv::Scalar(GlobalVar::currentTheme.BG, GlobalVar::currentTheme.BG, GlobalVar::currentTheme.BG));
+            cv::INTER_LINEAR, cv::BORDER_CONSTANT, themeBgScalar());
 
         return rotatedImage;
     }
 
     // 取对角线作为新画布的宽高，绘制好内容再旋转，最后截取画布。
     // 若直接使用原尺寸画布进行旋转，宽或高其中较小的那边旋转到较长那边时，会缺失部分内容
+    void rotateCpuFallback(bool left) {
+        if (winWidth < 2 || winHeight < 2 || mainCanvas.empty())
+            return;
+        const int maxEdge = static_cast<int>(std::ceil(std::hypot(
+            static_cast<double>(winWidth), static_cast<double>(winHeight))));
+        if (maxEdge < 2)
+            return;
+        cv::Mat srcImg = currentSourceImage();
+        if (srcImg.empty())
+            return;
+        cv::Mat tmpCanvas(maxEdge, maxEdge, CV_8UC4, themeBgVec4b());
+        drawCanvas(srcImg, tmpCanvas);
+        const int halfEdge = (std::max)(1, tmpCanvas.cols / 2);
+        cv::resize(tmpCanvas, tmpCanvas, cv::Size(halfEdge, halfEdge), 0, 0, cv::INTER_AREA);
+
+        const int cropW = std::clamp(winWidth / 2, 1, tmpCanvas.cols);
+        const int cropH = std::clamp(winHeight / 2, 1, tmpCanvas.rows);
+        const int cropX = std::clamp((tmpCanvas.cols - cropW) / 2, 0, tmpCanvas.cols - cropW);
+        const int cropY = std::clamp((tmpCanvas.rows - cropH) / 2, 0, tmpCanvas.rows - cropH);
+        const cv::Rect cropRect(cropX, cropY, cropW, cropH);
+        const int interp = curPar.zoomCur != curPar.ZOOM_BASE &&
+            !jark::useSmoothSampling(viewState(), GlobalVar::settingParameter.enableZoomSmoothing)
+            ? cv::INTER_NEAREST : cv::INTER_LINEAR;
+
+        auto renderStep = [&](int angle) {
+            const cv::Mat rotated = rotateImage(tmpCanvas, angle);
+            if (cropRect.x + cropRect.width > rotated.cols || cropRect.y + cropRect.height > rotated.rows)
+                return;
+            cv::resize(rotated(cropRect), mainCanvas, mainCanvas.size(), 0, 0, interp);
+            updateMainCanvas();
+        };
+
+        if (left) {
+            for (int i = 0; i <= 90; i += (std::max)(1, (100 - i) / 6))
+                renderStep(i);
+        }
+        else {
+            for (int i = 0; i >= -90; i -= (std::max)(1, (100 + i) / 6))
+                renderStep(i);
+        }
+    }
+
     void rotateLeftAnimation() {
         if (presentCurrentImage() && BeginCanvasRotation(+1)) {
             markPresentRequested();
             return;
         }
         // 仅在GPU不可用时保留离屏CPU兼容路径；正常入口不生成CPU画布或阻塞主循环。
-        using namespace std::chrono;
-
-        int maxEdge = (int)std::ceil(std::sqrt(winWidth * winWidth + winHeight * winHeight));
-        if (maxEdge < 2)
-            return;
-        auto tmpCanvas = cv::Mat(maxEdge, maxEdge, CV_8UC4, 
-            cv::Vec4b(GlobalVar::currentTheme.BG, GlobalVar::currentTheme.BG, GlobalVar::currentTheme.BG));
-
-        cv::Mat srcImg = currentSourceImage();
-
-        drawCanvas(srcImg, tmpCanvas);
-        cv::resize(tmpCanvas, tmpCanvas, cv::Size(tmpCanvas.cols / 2, tmpCanvas.cols / 2), 0, 0, cv::INTER_AREA);
-
-        for (int i = 0; i <= 90; i += ((100 - i) / 6)) {
-            auto start_clock = steady_clock::now();
-            auto view = rotateImage(tmpCanvas, i)(cv::Rect((maxEdge - winWidth) / 4, (maxEdge - winHeight) / 4, winWidth / 2, winHeight / 2));
-            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0,
-                curPar.zoomCur != curPar.ZOOM_BASE && !jark::useSmoothSampling(viewState(), GlobalVar::settingParameter.enableZoomSmoothing)
-                    ? cv::INTER_NEAREST : cv::INTER_LINEAR);
-
-            updateMainCanvas();
-
-            if (duration_cast<milliseconds>(steady_clock::now() - start_clock).count() < 10)
-                Sleep(1);
-        }
+        rotateCpuFallback(true);
     }
 
     void rotateRightAnimation() {
@@ -2466,31 +2511,7 @@ public:
             markPresentRequested();
             return;
         }
-        using namespace std::chrono;
-
-        int maxEdge = (int)std::ceil(std::sqrt(winWidth * winWidth + winHeight * winHeight));
-        if (maxEdge < 2)
-            return;
-        auto tmpCanvas = cv::Mat(maxEdge, maxEdge, CV_8UC4, 
-            cv::Vec4b(GlobalVar::currentTheme.BG, GlobalVar::currentTheme.BG, GlobalVar::currentTheme.BG));
-
-        cv::Mat srcImg = currentSourceImage();
-
-        drawCanvas(srcImg, tmpCanvas);
-        cv::resize(tmpCanvas, tmpCanvas, cv::Size(tmpCanvas.cols / 2, tmpCanvas.cols / 2), 0, 0, cv::INTER_AREA);
-
-        for (int i = 0; i >= -90; i -= ((100 + i) / 6)) {
-            auto start_clock = steady_clock::now();
-            auto view = rotateImage(tmpCanvas, i)(cv::Rect((maxEdge - winWidth) / 4, (maxEdge - winHeight) / 4, winWidth / 2, winHeight / 2));
-            cv::resize(view, mainCanvas, mainCanvas.size(), 0, 0,
-                curPar.zoomCur != curPar.ZOOM_BASE && !jark::useSmoothSampling(viewState(), GlobalVar::settingParameter.enableZoomSmoothing)
-                    ? cv::INTER_NEAREST : cv::INTER_LINEAR);
-
-            updateMainCanvas();
-
-            if (duration_cast<milliseconds>(steady_clock::now() - start_clock).count() < 10)
-                Sleep(1);
-        }
+        rotateCpuFallback(false);
     }
 
     void updateMainCanvas() {
@@ -2712,7 +2733,7 @@ public:
         }
 
         // 播放过的实况图，状态会变成静态图，切走前恢复一下
-        if (curPar.imageAssetPtr->format == ImageFormat::Still && !curPar.imageAssetPtr->frames.empty()) {
+        if (curPar.imageAssetPtr && curPar.imageAssetPtr->format == ImageFormat::Still && !curPar.imageAssetPtr->frames.empty()) {
             curPar.imageAssetPtr->format = ImageFormat::Animated;
         }
 
@@ -2755,10 +2776,13 @@ public:
         if (!playbackFrame.empty())
             return playbackFrame;
 
-        if (curPar.imageAssetPtr->format == ImageFormat::Animated && !curPar.imageAssetPtr->frames.empty())
-            return curPar.imageAssetPtr->frames[curPar.curFrameIdx];
+        if (curPar.imageAssetPtr->format == ImageFormat::Animated && !curPar.imageAssetPtr->frames.empty()) {
+            const int frameIndex = std::clamp(curPar.curFrameIdx, 0,
+                static_cast<int>(curPar.imageAssetPtr->frames.size()) - 1);
+            return curPar.imageAssetPtr->frames[frameIndex];
+        }
 
-        if (curPar.imageAssetPtr->packedImage)
+        if (curPar.imageAssetPtr->packedImage && !curPar.imageAssetPtr->displayPyramid.empty())
             return curPar.imageAssetPtr->displayPyramid.back();
 
         return curPar.imageAssetPtr->primaryFrame;
@@ -3189,11 +3213,12 @@ public:
             return;
         }
 
-        // 重名让路：a.png -> "a (2).png"
+        // 重名让路：a.png -> "a (2).png"；无扩展名文件直接追加 " (2)"
+        const std::wstring ext = source.extension().wstring();
         std::filesystem::path destination = std::filesystem::path(target) / source.filename();
-        for (int index = 2; std::filesystem::exists(destination, errorCode) && index < 10000; ++index) {
-            destination = std::filesystem::path(target) / (source.stem().wstring() +
-                std::format(L" ({}).", index) + source.extension().wstring().substr(1));
+        for (int index = 2; std::filesystem::exists(destination, errorCode) && !errorCode && index < 10000; ++index) {
+            destination = std::filesystem::path(target) /
+                (source.stem().wstring() + std::format(L" ({})", index) + ext);
         }
 
         if (move) {
@@ -3304,8 +3329,11 @@ public:
             changed = true;
         }
 
-        if (changed)
+        if (changed) {
+            if (curFileIdx >= 0 && curFileIdx < static_cast<int>(imgFileList.size()))
+                imgDB.refreshBytes(imgFileList[curFileIdx]);
             operateQueue.push({ ActionENUM::refresh });
+        }
         return changed;
     }
 
@@ -3564,32 +3592,49 @@ public:
     void updateExifPanelExtras() {
         if (!curPar.imageAssetPtr || curPar.imageAssetPtr->placeholder != PlaceholderKind::None)
             return;
-        if (panelInfoAsset_ == curPar.imageAssetPtr.get())
+        if (panelInfoToken_ == curPar.sourceToken && curPar.sourceToken != 0)
             return;
-        panelInfoAsset_ = curPar.imageAssetPtr.get();
+        panelInfoToken_ = curPar.sourceToken;
 
         histogramReady_ = false;
         histogramPeak_ = 0;
         panelColorSpace_.clear();
 
-        // RGB 直方图：超过约四百万像素就按步长采样（够画 128 列）
-        const cv::Mat& image = currentSourceImage();
-        cv::Mat bgr;
-        if (image.channels() == 4)
-            cv::cvtColor(image, bgr, cv::COLOR_BGRA2BGR);
-        else if (image.channels() == 3)
-            bgr = image;
-        if (!bgr.empty()) {
+        // RGB 直方图：二维网格按 sqrt(total / 4M) 采样（避免按总像素比值同时作用于 X/Y 造成平方级欠采样）
+        const cv::Mat image = currentSourceImage();
+        cv::Mat sampleImage;
+        if (!image.empty()) {
+            if (image.depth() == CV_8U)
+                sampleImage = image;
+            else if (image.depth() == CV_16U)
+                image.convertTo(sampleImage, CV_8U, 1.0 / 257.0);
+        }
+        if (!sampleImage.empty() &&
+            (sampleImage.channels() == 1 || sampleImage.channels() == 3 || sampleImage.channels() == 4)) {
             for (auto& channel : histogram_)
                 channel.fill(0);
-            const int step = (std::max)(1, static_cast<int>(bgr.total() / (4u << 20)));
-            for (int y = 0; y < bgr.rows; y += step) {
-                const uint8_t* row = bgr.ptr<uint8_t>(y);
-                for (int x = 0; x < bgr.cols; x += step) {
-                    const uint8_t* px = row + static_cast<size_t>(x) * 3;
-                    ++histogram_[0][px[2]]; // R
-                    ++histogram_[1][px[1]]; // G
-                    ++histogram_[2][px[0]]; // B
+            const double totalPixels = static_cast<double>(sampleImage.rows) * static_cast<double>(sampleImage.cols);
+            const int step = totalPixels > static_cast<double>(4u << 20)
+                ? (std::max)(1, static_cast<int>(std::ceil(std::sqrt(totalPixels / static_cast<double>(4u << 20)))))
+                : 1;
+            const int channels = sampleImage.channels();
+            for (int y = 0; y < sampleImage.rows; y += step) {
+                const uint8_t* row = sampleImage.ptr<uint8_t>(y);
+                if (channels == 1) {
+                    for (int x = 0; x < sampleImage.cols; x += step) {
+                        const uint8_t v = row[x];
+                        ++histogram_[0][v];
+                        ++histogram_[1][v];
+                        ++histogram_[2][v];
+                    }
+                }
+                else {
+                    for (int x = 0; x < sampleImage.cols; x += step) {
+                        const uint8_t* px = row + static_cast<size_t>(x) * channels;
+                        ++histogram_[0][px[2]]; // R
+                        ++histogram_[1][px[1]]; // G
+                        ++histogram_[2][px[0]]; // B
+                    }
                 }
             }
             for (const auto& channel : histogram_) {
@@ -3917,6 +3962,9 @@ public:
                 operateQueue.push({ ActionENUM::refresh });
             }
         }
+
+        if (!curPar.imageAssetPtr)
+            return;
 
         auto operateAction = operateQueue.get();
         // 指令可能只改变EXIF/控制条等界面状态，图像纹理不变也必须呈现。
@@ -4273,42 +4321,49 @@ public:
         }
 
         if (curPar.zoomCur != curPar.zoomTarget || curPar.slideCur != curPar.slideTarget) {
-            if (GlobalVar::settingParameter.isAllowZoomAnimation && smoothShift) { // 简单缩放动画
-                const int progressMax = 1 << 8;
-                static int progressCnt = progressMax;
-                static int64_t zoomInit = 0;
-                static int64_t zoomTargetInit = 0;
-                static Cood slideInit{}, slideTargetInit{};
-
-                //未开始进行动画 或 动画未完成就有新缩放操作
-                if (progressCnt >= progressMax || zoomTargetInit != curPar.zoomTarget || slideTargetInit != curPar.slideTarget) {
-                    progressCnt = 1;
-                    zoomInit = curPar.zoomCur;
-                    zoomTargetInit = curPar.zoomTarget;
-                    slideInit = curPar.slideCur;
-                    slideTargetInit = curPar.slideTarget;
+            if (GlobalVar::settingParameter.isAllowZoomAnimation && smoothShift) { // 按真实时间 dt 归一化的缩放/平移动画
+                const auto now = std::chrono::steady_clock::now();
+                if (!zoomAnimActive_ || zoomAnimTarget_ != curPar.zoomTarget || slideAnimTarget_ != curPar.slideTarget) {
+                    zoomAnimActive_ = true;
+                    zoomAnimProgress_ = 0.0;
+                    zoomAnimInit_ = curPar.zoomCur;
+                    zoomAnimTarget_ = curPar.zoomTarget;
+                    slideAnimInit_ = curPar.slideCur;
+                    slideAnimTarget_ = curPar.slideTarget;
+                    zoomAnimLastTick_ = now;
+                }
+                const double dtSec = std::clamp(
+                    std::chrono::duration<double>(now - zoomAnimLastTick_).count(), 0.001, 0.1);
+                zoomAnimLastTick_ = now;
+                // 时间常数约 45ms（60Hz 每帧推进 ~31%，320Hz 按真实时间等价平滑收敛）
+                const double alpha = 1.0 - std::exp(-dtSec / 0.045);
+                zoomAnimProgress_ += (1.0 - zoomAnimProgress_) * alpha;
+                if (zoomAnimProgress_ >= 0.992) {
+                    zoomAnimActive_ = false;
+                    zoomAnimProgress_ = 1.0;
+                    curPar.zoomCur = curPar.zoomTarget;
+                    curPar.slideCur = curPar.slideTarget;
+                    smoothShift = false;
                 }
                 else {
-                    auto addDelta = ((progressMax - progressCnt) / 4);
-                    if (addDelta <= 1) {
-                        progressCnt = progressMax;
-                        curPar.zoomCur = curPar.zoomTarget;
-                        curPar.slideCur = curPar.slideTarget;
-                        smoothShift = false;
-                    }
-                    else {
-                        progressCnt += addDelta;
-                        curPar.zoomCur = zoomInit + (curPar.zoomTarget - zoomInit) * progressCnt / progressMax;
-                        const double t = (double)progressCnt / progressMax;
-                        curPar.slideCur.x = (int)std::round(slideInit.x + (curPar.slideTarget.x - slideInit.x) * t);
-                        curPar.slideCur.y = (int)std::round(slideInit.y + (curPar.slideTarget.y - slideInit.y) * t);
-                    }
+                    curPar.zoomCur = zoomAnimInit_ +
+                        static_cast<int64_t>(std::llround((curPar.zoomTarget - zoomAnimInit_) * zoomAnimProgress_));
+                    curPar.slideCur.x = static_cast<int>(std::llround(
+                        slideAnimInit_.x + (curPar.slideTarget.x - slideAnimInit_.x) * zoomAnimProgress_));
+                    curPar.slideCur.y = static_cast<int>(std::llround(
+                        slideAnimInit_.y + (curPar.slideTarget.y - slideAnimInit_.y) * zoomAnimProgress_));
                 }
             }
             else {
+                zoomAnimActive_ = false;
+                zoomAnimProgress_ = 1.0;
                 curPar.zoomCur = curPar.zoomTarget;
                 curPar.slideCur = curPar.slideTarget;
             }
+        }
+        else {
+            zoomAnimActive_ = false;
+            zoomAnimProgress_ = 1.0;
         }
 
         if (curPar.imageAssetPtr->format == ImageFormat::Animated &&
@@ -4500,13 +4555,15 @@ int WINAPI wWinMain(
     // 运行中拖放/ Ctrl+O 打开别的文件时，当前窗口退出并留下一个路径，循环据此
     // 换成另一个窗口——这就是"按内容换窗口"。
     std::wstring pendingPath = filePath;
+    int exitCode = 0;
     for (;;) {
         if (jark::isPlayerFile(pendingPath)) {
             VideoPlayerApp player;
             player.setStartupFile(pendingPath);
             if (FAILED(player.Initialize(hInstance))) {
-                jark::ui::DialogService::instance().notice(UIStringWideId::WindowCreationFailed,
+                jark::ui::DialogService::instance().noticeNative(UIStringWideId::WindowCreationFailed,
                     jark::ui::DialogSeverity::Error, UIStringWideId::Error);
+                exitCode = 1;
                 break;
             }
             player.Run();
@@ -4520,8 +4577,9 @@ int WINAPI wWinMain(
             JarkViewerApp app;
             app.setStartupFile(pendingPath);
             if (FAILED(app.InitWindow(hInstance))) {
-                jark::ui::DialogService::instance().notice(UIStringWideId::WindowCreationFailed,
+                jark::ui::DialogService::instance().noticeNative(UIStringWideId::WindowCreationFailed,
                     jark::ui::DialogSeverity::Error, UIStringWideId::Error);
+                exitCode = 1;
                 break;
             }
             app.initOpenFile(pendingPath);
@@ -4536,5 +4594,5 @@ int WINAPI wWinMain(
 
     jark::UpdateService::instance().shutdown(); // 独立于窗口交接；退出时先取消并回收网络回调。
     ::CoUninitialize();
-    return 0;
+    return exitCode;
 }

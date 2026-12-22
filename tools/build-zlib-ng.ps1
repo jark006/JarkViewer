@@ -24,6 +24,8 @@
 #>
 param(
     [string]$WorkDir = (Join-Path $env:TEMP "jarkviewer-zlib-ng"),
+    [switch]$UseGit,
+    [string]$ExpectedCommit = "",
     [switch]$Install
 )
 
@@ -54,6 +56,7 @@ New-Item -ItemType Directory -Force -Path $srcDir, $buildDir | Out-Null
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path -LiteralPath $vswhere)) { throw "找不到 vswhere.exe，请先安装 Visual Studio 或 Build Tools" }
 $vsPath = & $vswhere -latest -property installationPath
+if ($LASTEXITCODE -ne 0 -or -not $vsPath) { throw "vswhere 未找到可用的 Visual Studio 安装路径" }
 $cmake = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
 $ninja = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
 foreach ($tool in @($cmake, $ninja)) {
@@ -63,37 +66,46 @@ foreach ($tool in @($cmake, $ninja)) {
 }
 
 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-cmd /c "call `"$vcvars`" >nul 2>&1 && set" | ForEach-Object {
+if (-not (Test-Path -LiteralPath $vcvars)) { throw "找不到 $vcvars" }
+if ($vcvars -match '["&|<>%^\r\n\0]') { throw "vcvars64.bat 路径包含非法字符：$vcvars" }
+$envLines = & cmd /c "call `"$vcvars`" >nul 2>&1 && set"
+if ($LASTEXITCODE -ne 0) { throw "初始化 vcvars64.bat 失败（退出码 $LASTEXITCODE）" }
+$envLines | ForEach-Object {
     if ($_ -match "^([^=]+)=(.*)$") { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
 }
 
 $source = Join-Path $srcDir "zlib-ng-$version"
 if (-not (Test-Path -LiteralPath $source)) {
-    # 优先 git 克隆（走 SSH 时最稳，内容由 git 自身校验 commit），
-    # 不行再回退到 https 下载 + SHA-256 校验（部分网络环境会掐断 github 的 https）
-    $cloned = $false
-    if (Get-Command git -ErrorAction SilentlyContinue) {
-        Write-Host "经 git 克隆 zlib-ng $version ..."
-        & git clone --quiet --depth 1 --branch $version "git@github.com:zlib-ng/zlib-ng.git" $source
-        $cloned = ($LASTEXITCODE -eq 0) -and (Test-Path -LiteralPath (Join-Path $source "CMakeLists.txt"))
-        if (-not $cloned -and (Test-Path -LiteralPath $source)) {
-            Remove-Item -Recurse -Force -LiteralPath $source
+    if ($UseGit) {
+        if (-not $ExpectedCommit -or $ExpectedCommit -notmatch '^[0-9a-fA-F]{40}$') {
+            throw "使用 -UseGit 时必须通过 -ExpectedCommit 提供 40 位固定 commit hash，禁止无校验克隆可变标签"
         }
-        if (-not $cloned) { Write-Host "git 克隆失败，回退到 https 下载 ..." -ForegroundColor Yellow }
+        Write-Host "经 git 克隆 zlib-ng $version 并校验 commit $ExpectedCommit ..."
+        & git clone --quiet --depth 1 --branch $version "https://github.com/zlib-ng/zlib-ng.git" $source
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $source "CMakeLists.txt"))) {
+            if (Test-Path -LiteralPath $source) { Remove-Item -Recurse -Force -LiteralPath $source }
+            throw "git 克隆 zlib-ng 失败"
+        }
+        $actualCommit = (& git -C $source rev-parse HEAD).Trim()
+        if ($LASTEXITCODE -ne 0 -or $actualCommit -ine $ExpectedCommit) {
+            Remove-Item -Recurse -Force -LiteralPath $source
+            throw "zlib-ng commit 校验失败：期望 $ExpectedCommit，实际 $actualCommit"
+        }
     }
-
-    if (-not $cloned) {
+    else {
+        # 默认始终走官方源码归档 + SHA-256 强制校验，避免可变 Git 标签供应链风险。
         $archive = Join-Path $srcDir "zlib-ng-$version.tar.gz"
         if (-not (Test-Path -LiteralPath $archive)) {
             Write-Host "下载 zlib-ng $version ..."
             Invoke-WebRequest -Uri $archiveUrl -OutFile $archive -UseBasicParsing
         }
         $actualSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-        if ($actualSha256 -ne $archiveSha256) {
+        if ($actualSha256 -ine $archiveSha256) {
             throw "zlib-ng 源码包校验失败：期望 $archiveSha256，实际 $actualSha256"
         }
         Write-Host "解压 ..."
-        tar -xzf $archive -C $srcDir
+        & tar -xzf $archive -C $srcDir
+        if ($LASTEXITCODE -ne 0) { throw "解压 zlib-ng 源码包失败（tar 退出码 $LASTEXITCODE）" }
         if (-not (Test-Path -LiteralPath $source)) { throw "解压后没有找到 $source" }
     }
 }

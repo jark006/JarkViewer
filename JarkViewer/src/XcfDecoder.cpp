@@ -74,13 +74,18 @@ struct Xcf {
     ToneTransfer transfer{ this, toLinear, fromLinear };
 
     ~Xcf() { for (auto curve : inverseCurves) if (curve) cmsFreeToneCurve(curve); if (sourceProfile) cmsCloseProfile(sourceProfile); }
+    static double sanitizeUnit(double v) noexcept {
+        return std::isfinite(v) ? std::clamp(v, 0.0, 1.0) : 0.0;
+    }
     static double toLinear(void* context, int channel, double value) {
         auto& self = *static_cast<Xcf*>(context);
-        return self.curves[channel] ? cmsEvalToneCurveFloat(self.curves[channel], float(value)) : linear(value);
+        const double x = sanitizeUnit(value);
+        return self.curves[channel] ? sanitizeUnit(cmsEvalToneCurveFloat(self.curves[channel], float(x))) : linear(x);
     }
     static double fromLinear(void* context, int channel, double value) {
         auto& self = *static_cast<Xcf*>(context);
-        return self.inverseCurves[channel] ? cmsEvalToneCurveFloat(self.inverseCurves[channel], float(value)) : nonlinear(value);
+        const double x = sanitizeUnit(value);
+        return self.inverseCurves[channel] ? sanitizeUnit(cmsEvalToneCurveFloat(self.inverseCurves[channel], float(x))) : nonlinear(x);
     }
     void prepareColor() {
         if (profile.empty()) return;

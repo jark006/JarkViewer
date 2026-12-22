@@ -201,6 +201,19 @@ cv::Mat blpDecoder::decodePalette(const uint8_t* indices,
             indexCount, pixelCount);
         return {};
     }
+    if (alphaDepth != 0 && alphaDepth != 1 && alphaDepth != 4 && alphaDepth != 8) {
+        JARK_LOG("[ERROR] BLP palette: invalid alphaDepth {}", alphaDepth);
+        return {};
+    }
+    const size_t requiredAlphaBytes = alphaDepth == 1 ? ((pixelCount + 7) / 8)
+        : alphaDepth == 4 ? ((pixelCount + 1) / 2)
+        : alphaDepth == 8 ? pixelCount
+        : 0;
+    if (requiredAlphaBytes > 0 && (!alphaData || alphaSize < requiredAlphaBytes)) {
+        JARK_LOG("[ERROR] BLP palette: alpha buffer too small ({} < {} bytes for {}-bit alpha)",
+            alphaSize, requiredAlphaBytes, alphaDepth);
+        return {};
+    }
 
     cv::Mat result(static_cast<int>(height), static_cast<int>(width), CV_8UC4);
 
@@ -292,32 +305,39 @@ cv::Mat blpDecoder::decodeJPEG(const uint8_t* header, size_t headerLen, const ui
 
 
 cv::Mat blpDecoder::decodeBLP1(BufView buf) {
-    const auto* hdr = buf.as<BLP1Header>(0);
-    if (!hdr) {
+    BLP1Header hdr{};
+    if (!buf.read(0, hdr)) {
         JARK_LOG("[ERROR] BLP1: file too small for header ({} bytes)", buf.size);
         return {};
     }
 
-    const uint32_t width = hdr->width;
-    const uint32_t height = hdr->height;
-    if (!validBlpDimensions(width, height)) {
-        JARK_LOG("[ERROR] BLP1: invalid image dimensions ({}x{})", width, height);
+    if (!validBlpDimensions(hdr.width, hdr.height)) {
+        JARK_LOG("[ERROR] BLP1: invalid image dimensions ({}x{})", hdr.width, hdr.height);
         return {};
     }
 
-    // Locate first (largest) mipmap
+    // Locate first (largest) mipmap and derive its scaled dimensions (max(1, dim >> m)).
     uint32_t mipOff = 0;
     uint32_t mipSize = 0;
+    int mipIdx = -1;
     for (int m = 0; m < kMaxMipmaps; ++m) {
-        if (hdr->mipmapOffset[m] != 0 && hdr->mipmapSize[m] != 0) {
-            mipOff = hdr->mipmapOffset[m];
-            mipSize = hdr->mipmapSize[m];
+        if (hdr.mipmapOffset[m] != 0 && hdr.mipmapSize[m] != 0) {
+            mipOff = hdr.mipmapOffset[m];
+            mipSize = hdr.mipmapSize[m];
+            mipIdx = m;
             break;
         }
     }
 
-    if (mipOff == 0 || mipSize == 0) {
+    if (mipIdx < 0 || mipOff == 0 || mipSize == 0) {
         JARK_LOG("[ERROR] BLP1: no valid mipmap entry found");
+        return {};
+    }
+
+    const uint32_t width = (std::max)(1u, hdr.width >> mipIdx);
+    const uint32_t height = (std::max)(1u, hdr.height >> mipIdx);
+    if (!validBlpDimensions(width, height)) {
+        JARK_LOG("[ERROR] BLP1: invalid mipmap dimensions ({}x{})", width, height);
         return {};
     }
 
@@ -329,7 +349,7 @@ cv::Mat blpDecoder::decodeBLP1(BufView buf) {
     }
 
     // JPEG mode
-    if (hdr->compression == static_cast<uint32_t>(BLP1Compression::JPEG)) {
+    if (hdr.compression == static_cast<uint32_t>(BLP1Compression::JPEG)) {
         // At offset 156: uint32_t jpegHeaderSize, then jpegHeaderSize bytes of data
         constexpr size_t kSizeFieldOffset = sizeof(BLP1Header);           // 156
         constexpr size_t kDataOffset = kSizeFieldOffset + sizeof(uint32_t); // 160
@@ -352,13 +372,15 @@ cv::Mat blpDecoder::decodeBLP1(BufView buf) {
     }
 
     // Palette mode
-    if (hdr->compression == static_cast<uint32_t>(BLP1Compression::Palette)) {
+    if (hdr.compression == static_cast<uint32_t>(BLP1Compression::Palette)) {
         const uint8_t* palRaw = buf.ptr(kBLP1PalOffset, kPaletteBytes);
         if (!palRaw) {
             JARK_LOG("[ERROR] BLP1: palette data out of bounds");
             return {};
         }
-        const auto* palette = reinterpret_cast<const uint32_t*>(palRaw);
+        uint32_t palette[256]{};
+        for (size_t i = 0; i < 256; ++i)
+            palette[i] = readU32(palRaw + i * 4);
 
         const size_t pixelCount = static_cast<size_t>(width) * height;
         if (mipSize < pixelCount) {
@@ -380,13 +402,13 @@ cv::Mat blpDecoder::decodeBLP1(BufView buf) {
             }
             };
 
-        switch (static_cast<BLP1PictureType>(hdr->pictureType)) {
+        switch (static_cast<BLP1PictureType>(hdr.pictureType)) {
         case BLP1PictureType::PalettedWithAlpha8: setAlpha(8); break;
         case BLP1PictureType::PalettedNoAlpha:    /* depth=0 */ break;
         case BLP1PictureType::PalettedWithAlpha1: setAlpha(1); break;
         default:
             // Unknown pictureType — fall back to flags bit 3
-            if (hdr->flags & 0x8u) setAlpha(8);
+            if (hdr.flags & 0x8u) setAlpha(8);
             break;
         }
 
@@ -395,36 +417,43 @@ cv::Mat blpDecoder::decodeBLP1(BufView buf) {
             palette, width, height);
     }
 
-    JARK_LOG("[ERROR] BLP1: unknown compression type {}", hdr->compression);
+    JARK_LOG("[ERROR] BLP1: unknown compression type {}", hdr.compression);
     return {};
 }
 
 cv::Mat blpDecoder::decodeBLP2(BufView buf) {
-    const auto* hdr = buf.as<BLP2Header>(0);
-    if (!hdr) {
+    BLP2Header hdr{};
+    if (!buf.read(0, hdr)) {
         JARK_LOG("[ERROR] BLP2: file too small for header ({} bytes)", buf.size);
         return {};
     }
 
-    const uint32_t width = hdr->width;
-    const uint32_t height = hdr->height;
-    if (!validBlpDimensions(width, height)) {
-        JARK_LOG("[ERROR] BLP2: invalid image dimensions ({}x{})", width, height);
+    if (!validBlpDimensions(hdr.width, hdr.height)) {
+        JARK_LOG("[ERROR] BLP2: invalid image dimensions ({}x{})", hdr.width, hdr.height);
         return {};
     }
 
-    // Locate first valid mipmap
+    // Locate first valid mipmap and scale dimensions by 2^mipIdx
     uint32_t mipOff = 0;
     uint32_t mipSize = 0;
+    int mipIdx = -1;
     for (int m = 0; m < kMaxMipmaps; ++m) {
-        if (hdr->mipmapOffset[m] != 0 && hdr->mipmapSize[m] != 0) {
-            mipOff = hdr->mipmapOffset[m];
-            mipSize = hdr->mipmapSize[m];
+        if (hdr.mipmapOffset[m] != 0 && hdr.mipmapSize[m] != 0) {
+            mipOff = hdr.mipmapOffset[m];
+            mipSize = hdr.mipmapSize[m];
+            mipIdx = m;
             break;
         }
     }
-    if (mipOff == 0 || mipSize == 0) {
+    if (mipIdx < 0 || mipOff == 0 || mipSize == 0) {
         JARK_LOG("[ERROR] BLP2: no valid mipmap entry found");
+        return {};
+    }
+
+    const uint32_t width = (std::max)(1u, hdr.width >> mipIdx);
+    const uint32_t height = (std::max)(1u, hdr.height >> mipIdx);
+    if (!validBlpDimensions(width, height)) {
+        JARK_LOG("[ERROR] BLP2: invalid mipmap dimensions ({}x{})", width, height);
         return {};
     }
 
@@ -436,14 +465,16 @@ cv::Mat blpDecoder::decodeBLP2(BufView buf) {
     }
 
     // Dispatch by encoding
-    switch (static_cast<BLP2Encoding>(hdr->encoding)) {
+    switch (static_cast<BLP2Encoding>(hdr.encoding)) {
     case BLP2Encoding::Uncompressed: {  //  Encoding 1: palette-indexed
         const uint8_t* palRaw = buf.ptr(kBLP2PalOffset, kPaletteBytes);
         if (!palRaw) {
             JARK_LOG("[ERROR] BLP2: palette data out of bounds");
             return {};
         }
-        const auto* palette = reinterpret_cast<const uint32_t*>(palRaw);
+        uint32_t palette[256]{};
+        for (size_t i = 0; i < 256; ++i)
+            palette[i] = readU32(palRaw + i * 4);
 
         const size_t pixelCount = static_cast<size_t>(width) * height;
         if (mipSize < pixelCount) {
@@ -454,25 +485,25 @@ cv::Mat blpDecoder::decodeBLP2(BufView buf) {
 
         const uint8_t* alphaData = nullptr;
         size_t         alphaSize = 0;
-        if (hdr->alphaDepth > 0 && mipSize > pixelCount) {
+        if (hdr.alphaDepth > 0 && mipSize > pixelCount) {
             alphaData = mipView.data + pixelCount;
             alphaSize = mipSize - pixelCount;
         }
 
         return decodePalette(mipView.data, pixelCount,
-            alphaData, alphaSize, hdr->alphaDepth,
+            alphaData, alphaSize, hdr.alphaDepth,
             palette, width, height);
     }
 
     case BLP2Encoding::DXT: { // Encoding 2: DXT block compression 
         int dxtType = 0;
-        switch (static_cast<BLP2AlphaEncoding>(hdr->alphaEncoding)) {
+        switch (static_cast<BLP2AlphaEncoding>(hdr.alphaEncoding)) {
         case BLP2AlphaEncoding::DXT1: dxtType = 1; break;
         case BLP2AlphaEncoding::DXT3: dxtType = 3; break;
         case BLP2AlphaEncoding::DXT5: dxtType = 5; break;
         default:
             JARK_LOG("[ERROR] BLP2: unknown alphaEncoding {}",
-                static_cast<int>(hdr->alphaEncoding));
+                static_cast<int>(hdr.alphaEncoding));
             return {};
         }
 
@@ -480,7 +511,7 @@ cv::Mat blpDecoder::decodeBLP2(BufView buf) {
         if (result.empty()) return {};
 
         // alphaDepth == 0 with DXT1 → force fully opaque
-        if (dxtType == 1 && hdr->alphaDepth == 0) {
+        if (dxtType == 1 && hdr.alphaDepth == 0) {
             std::vector<cv::Mat> ch(4);
             cv::split(result, ch);
             ch[3].setTo(0xFF);
@@ -504,7 +535,7 @@ cv::Mat blpDecoder::decodeBLP2(BufView buf) {
     }
 
     default:
-        JARK_LOG("[ERROR] BLP2: unknown encoding {}", hdr->encoding);
+        JARK_LOG("[ERROR] BLP2: unknown encoding {}", hdr.encoding);
         return {};
     }
 }

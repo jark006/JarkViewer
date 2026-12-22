@@ -52,6 +52,9 @@ public:
     void putAlignRight(cv::Mat& image, cv::Rect rect, const char* utf8,
         intUnion color, bool adaptiveContrast = false);
 
+    // 按 maxWidth 自动折行后的实际行数（与 putAlignLeft 使用同一套折行逻辑）
+    int wrappedLineCount(const char* utf8, int maxWidth) const;
+
 private:
     struct FontFace {
         // 字体文件数据按文件路径进程内共享（多个 TextRenderer 实例不再各读一份 ttf）

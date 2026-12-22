@@ -402,40 +402,56 @@ bool parseAdobeGainMapXmp(std::string_view xmpXml, GainMapMetadata& out) {
         return false;
 
     const tinyxml2::XMLElement* foundDesc = nullptr;
+    const tinyxml2::XMLElement* versionOnlyDesc = nullptr;
     const auto findDesc = [&](auto&& self, const tinyxml2::XMLElement* elem, int depth) -> void {
         if (!elem || foundDesc || depth > kMaxXmlTraversalDepth)
             return;
-        if (elem->Attribute("hdrgm:GainMapMax") || elem->FirstChildElement("hdrgm:GainMapMax") ||
-            elem->Attribute("hdrgm:Version")) {
-            if (elem->Attribute("hdrgm:GainMapMax") || elem->FirstChildElement("hdrgm:GainMapMax")) {
-                foundDesc = elem;
-                return;
-            }
+        if (elem->Attribute("hdrgm:GainMapMax") || elem->FirstChildElement("hdrgm:GainMapMax")) {
+            foundDesc = elem;
+            return;
         }
+        if (!versionOnlyDesc && (elem->Attribute("hdrgm:Version") || elem->FirstChildElement("hdrgm:Version")))
+            versionOnlyDesc = elem;
         for (const auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement())
             self(self, child, depth + 1);
     };
     findDesc(findDesc, doc.RootElement(), 0);
     if (!foundDesc)
+        foundDesc = versionOnlyDesc;
+    if (!foundDesc)
         return false;
 
     GainMapMetadata meta{};
-    if (!readHdrgmFloat3(foundDesc, "hdrgm:GainMapMax", meta.gainMapMax))
-        return false;
+    // Adobe Gain Map 1.0 规范允许省略 hdrgm:GainMapMax（默认 1.0；若显式提供但解析失败则拒绝）。
+    const bool hasGainMapMax = foundDesc->Attribute("hdrgm:GainMapMax") != nullptr ||
+        foundDesc->FirstChildElement("hdrgm:GainMapMax") != nullptr;
+    if (hasGainMapMax) {
+        if (!readHdrgmFloat3(foundDesc, "hdrgm:GainMapMax", meta.gainMapMax))
+            return false;
+    }
+    else {
+        meta.gainMapMax = { 1.0f, 1.0f, 1.0f };
+    }
     readHdrgmFloat3(foundDesc, "hdrgm:GainMapMin", meta.gainMapMin);
     readHdrgmFloat3(foundDesc, "hdrgm:Gamma", meta.gamma);
     readHdrgmFloat3(foundDesc, "hdrgm:OffsetSDR", meta.offsetSdr);
     readHdrgmFloat3(foundDesc, "hdrgm:OffsetHDR", meta.offsetHdr);
 
-    meta.hdrCapacityMin = 0.0f;
-    meta.hdrCapacityMax = (std::max)({ meta.gainMapMax[0], meta.gainMapMax[1], meta.gainMapMax[2] });
-    readHdrgmScalar(foundDesc, "hdrgm:HDRCapacityMin", meta.hdrCapacityMin);
-    readHdrgmScalar(foundDesc, "hdrgm:HDRCapacityMax", meta.hdrCapacityMax);
-
     if (const char* baseIsHdr = foundDesc->Attribute("hdrgm:BaseRenditionIsHDR"))
         parseBoolText(baseIsHdr, meta.baseRenditionIsHdr);
     else if (const auto* elem = foundDesc->FirstChildElement("hdrgm:BaseRenditionIsHDR"))
         parseBoolText(elem->GetText(), meta.baseRenditionIsHdr);
+
+    // 若 BaseRenditionIsHDR=True 且 GainMapMax 被省略、同时给定了负 GainMapMin，规范默认上限为 0.0。
+    if (!hasGainMapMax && meta.baseRenditionIsHdr &&
+        (meta.gainMapMin[0] < 0.0f || meta.gainMapMin[1] < 0.0f || meta.gainMapMin[2] < 0.0f)) {
+        meta.gainMapMax = { 0.0f, 0.0f, 0.0f };
+    }
+
+    meta.hdrCapacityMin = 0.0f;
+    meta.hdrCapacityMax = (std::max)({ meta.gainMapMax[0], meta.gainMapMax[1], meta.gainMapMax[2] });
+    readHdrgmScalar(foundDesc, "hdrgm:HDRCapacityMin", meta.hdrCapacityMin);
+    readHdrgmScalar(foundDesc, "hdrgm:HDRCapacityMax", meta.hdrCapacityMax);
 
     if (!validateGainMapMetadata(meta))
         return false;
@@ -514,7 +530,7 @@ bool parseIso21496GainMap(std::span<const uint8_t> payload, GainMapMetadata& out
 }
 
 std::array<float, 9> computeIccToRec709Matrix(std::span<const uint8_t> iccProfile) {
-    if (iccProfile.empty())
+    if (iccProfile.empty() || iccProfile.size() > (std::numeric_limits<cmsUInt32Number>::max)())
         return kIdentity;
 
     cmsHPROFILE profile = cmsOpenProfileFromMem(iccProfile.data(), static_cast<cmsUInt32Number>(iccProfile.size()));
@@ -851,7 +867,14 @@ cv::Mat decodeOpenExr(std::span<const uint8_t> bytes, std::array<float, 9>& toRe
     const std::unique_ptr<AVFrame, decltype(freeFrame)> frame(av_frame_alloc(), freeFrame);
     if (!context || !packet || !frame)
         return {};
-    context->max_pixels = 512LL << 20;
+    // 按物理内存动态收紧 OpenEXR 像素上限（16M ~ 128M），避免 4 通道 FP32 + 解码缓冲产生 ~26 GiB 内存尖峰。
+    int64_t exrMaxPixels = 64LL << 20;
+    MEMORYSTATUSEX memStatus{ sizeof(MEMORYSTATUSEX) };
+    if (GlobalMemoryStatusEx(&memStatus) && memStatus.ullTotalPhys > 0) {
+        const uint64_t byRam = memStatus.ullTotalPhys / 192ULL;
+        exrMaxPixels = static_cast<int64_t>(std::clamp<uint64_t>(byRam, 16ULL << 20, 128ULL << 20));
+    }
+    context->max_pixels = exrMaxPixels;
     if (avcodec_open2(context.get(), decoder, nullptr) < 0 ||
         av_new_packet(packet.get(), static_cast<int>(bytes.size())) < 0)
         return {};

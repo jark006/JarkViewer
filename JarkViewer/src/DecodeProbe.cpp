@@ -11,6 +11,7 @@
 #include "AudioOutput.h"
 #include "AudioSpectrumAnalyzer.h"
 #include "lcms2.h"
+#include "ImageAdjust.h"
 #include "ImageAnnotator.h"
 #include "Localization.h"
 #include "BatchProcessor.h"
@@ -21,9 +22,12 @@
 #include "InfoScreen.h"
 #include "NavigationOverlay.h"
 #include "PrintWindow.h"
+#include "RenameWindow.h"
+#include "SVGPreprocessor.h"
 #include "ThumbnailService.h"
 #include "TextRenderer.h"
 #include "UpdateService.h"
+#include <atomic>
 #include <sstream>
 #include "MediaDecoder.h"
 #include "MappedFileReader.h"
@@ -78,31 +82,122 @@ namespace {
         return jarkUtils::wstringToUtf8(text);
     }
 
-    // 进程内抓崩溃现场：异常时自己写一份完整内存 dump。
-    // 为什么不用工具 attach：这里的崩溃都是时序竞态（正常跑约五次一崩，attach cdb 之后
-    // 基本不复现），让进程自己在异常处理里落盘才不会把竞态关掉。
-    // 用 JARKVIEWER_CRASH_DUMP=<文件路径> 打开；只在 --probe 里装，不影响正常使用。
+    // 通用 RAII 守卫与安全文件读取：防止自检异常早退遗留全局设置/工作目录，或 tellg() == -1 溢出。
+    template <typename T>
+    struct ScopedValue {
+        T& target;
+        T saved;
+        ScopedValue(T& ref, T value) : target(ref), saved(std::move(ref)) { target = std::move(value); }
+        explicit ScopedValue(T& ref) : target(ref), saved(ref) {}
+        ~ScopedValue() { target = std::move(saved); }
+        ScopedValue(const ScopedValue&) = delete;
+        ScopedValue& operator=(const ScopedValue&) = delete;
+    };
+
+    struct ScopedCurrentPath {
+        std::filesystem::path saved;
+        bool active = false;
+        explicit ScopedCurrentPath(const std::filesystem::path& next) {
+            std::error_code ec;
+            saved = std::filesystem::current_path(ec);
+            if (!ec) {
+                std::filesystem::current_path(next, ec);
+                active = !ec;
+            }
+        }
+        ~ScopedCurrentPath() {
+            if (active) {
+                std::error_code ec;
+                std::filesystem::current_path(saved, ec);
+            }
+        }
+        ScopedCurrentPath(const ScopedCurrentPath&) = delete;
+        ScopedCurrentPath& operator=(const ScopedCurrentPath&) = delete;
+    };
+
+    struct TempDirCleanup {
+        std::filesystem::path path;
+        bool removeOnExit = true;
+        ~TempDirCleanup() {
+            if (removeOnExit && !path.empty()) {
+                std::error_code ec;
+                std::filesystem::remove_all(path, ec);
+            }
+        }
+    };
+
+    std::filesystem::path uniqueTempPath(std::wstring_view prefix) {
+        static std::atomic<uint64_t> counter{ 0 };
+        return std::filesystem::temp_directory_path() /
+            std::format(L"{}-{}-{}-{}", prefix, GetCurrentProcessId(), GetTickCount64(), ++counter);
+    }
+
+    bool readBinaryFile(const std::wstring& path, std::vector<uint8_t>& out,
+        size_t maxBytes = 512ULL * 1024ULL * 1024ULL) {
+        out.clear();
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        if (!file.is_open())
+            return false;
+        const std::streamoff rawSize = file.tellg();
+        if (rawSize < 0 || static_cast<uint64_t>(rawSize) > maxBytes)
+            return false;
+        if (rawSize == 0)
+            return true;
+        file.seekg(0);
+        if (!file.good())
+            return false;
+        out.resize(static_cast<size_t>(rawSize));
+        file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(rawSize));
+        const std::streamsize got = file.gcount();
+        if (got < 0)
+            return false;
+        out.resize(static_cast<size_t>(got));
+        return true;
+    }
+
+    // 仅在显式配置 JARKVIEWER_CRASH_DUMP=<路径> 时用于 --probe 抓崩溃现场。
+    // 为规避在崩溃线程原地调用 MiniDumpWriteDump 导致栈损坏/堆锁死锁，在独立辅助线程中执行
+    // 并限时 15s 等待；默认仅写轻量转储（设置 JARKVIEWER_CRASH_DUMP_FULL=1 才写入全内存）。
     std::wstring crashDumpPath;
+    bool crashDumpFullMemory = false;
+    std::atomic_flag crashDumpInProgress = ATOMIC_FLAG_INIT;
 
-    LONG WINAPI crashDumpFilter(EXCEPTION_POINTERS* exceptionPointers) {
-        if (crashDumpPath.empty())
-            return EXCEPTION_CONTINUE_SEARCH;
+    struct CrashDumpContext {
+        DWORD threadId = 0;
+        EXCEPTION_POINTERS* exceptionPointers = nullptr;
+    };
 
+    DWORD WINAPI crashDumpWorker(LPVOID param) {
+        const auto* ctx = static_cast<const CrashDumpContext*>(param);
         HANDLE file = CreateFileW(crashDumpPath.c_str(), GENERIC_WRITE, 0, nullptr,
             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
-            return EXCEPTION_CONTINUE_SEARCH;
+            return 1;
 
         MINIDUMP_EXCEPTION_INFORMATION exceptionInfo{};
-        exceptionInfo.ThreadId = GetCurrentThreadId();
-        exceptionInfo.ExceptionPointers = exceptionPointers;
+        exceptionInfo.ThreadId = ctx->threadId;
+        exceptionInfo.ExceptionPointers = ctx->exceptionPointers;
         exceptionInfo.ClientPointers = FALSE;
 
+        const MINIDUMP_TYPE dumpType = crashDumpFullMemory
+            ? static_cast<MINIDUMP_TYPE>(MiniDumpWithFullMemory | MiniDumpWithUnloadedModules)
+            : static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
         MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
-            static_cast<MINIDUMP_TYPE>(MiniDumpWithFullMemory | MiniDumpWithUnloadedModules),
-            &exceptionInfo, nullptr, nullptr);
+            dumpType, &exceptionInfo, nullptr, nullptr);
         CloseHandle(file);
-        return EXCEPTION_EXECUTE_HANDLER;
+        return 0;
+    }
+
+    LONG WINAPI crashDumpFilter(EXCEPTION_POINTERS* exceptionPointers) {
+        if (crashDumpPath.empty() || crashDumpInProgress.test_and_set())
+            return EXCEPTION_CONTINUE_SEARCH;
+
+        CrashDumpContext ctx{ GetCurrentThreadId(), exceptionPointers };
+        if (HANDLE worker = CreateThread(nullptr, 0, crashDumpWorker, &ctx, 0, nullptr)) {
+            WaitForSingleObject(worker, 15000);
+            CloseHandle(worker);
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
     }
 
     void installCrashDumpHandler() {
@@ -111,6 +206,9 @@ namespace {
             return;
 
         crashDumpPath = buffer;
+        wchar_t fullFlag[16] = {};
+        crashDumpFullMemory = GetEnvironmentVariableW(L"JARKVIEWER_CRASH_DUMP_FULL", fullFlag,
+            static_cast<DWORD>(std::size(fullFlag))) > 0 && fullFlag[0] == L'1';
         SetUnhandledExceptionFilter(crashDumpFilter);
     }
 
@@ -228,14 +326,9 @@ namespace {
             (sniffed != jark::FileFormat::Unknown || !isPlayerFile(path)))
             return {};
 
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        if (!file.is_open())
+        std::vector<uint8_t> data;
+        if (!readBinaryFile(path, data) || data.empty())
             return {};
-
-        const auto size = static_cast<size_t>(file.tellg());
-        file.seekg(0);
-        std::vector<uint8_t> data(size);
-        file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(size));
         return buildMediaReport(data);
     }
 
@@ -337,7 +430,7 @@ namespace {
             227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246 };
         const uint32_t wideIds[] = { 1, 13, 30, 49, 62, 63, 64, 65, 66 };
 
-        const uint32_t savedLanguage = GlobalVar::settingParameter.UI_LANG;
+        ScopedValue languageGuard(GlobalVar::settingParameter.UI_LANG);
 
         for (size_t index = 0; index < jark::kLanguageCount; ++index) {
             GlobalVar::settingParameter.UI_LANG = static_cast<uint32_t>(index);
@@ -377,7 +470,6 @@ namespace {
                 report += std::format("\n[help:{}]\n{}\n[/help]", id, getUIString(id));
         }
 
-        GlobalVar::settingParameter.UI_LANG = savedLanguage;
         return report;
     }
 
@@ -551,12 +643,53 @@ namespace {
 
         const auto shortPath = directory / L"x";
         check(jarkUtils::writeFileAtomically(shortPath.wstring(), blueBytes), "create an extensionless image");
-        const auto oldDirectory = std::filesystem::current_path();
-        std::filesystem::current_path(directory);
-        ImageDatabase database;
-        auto shortImage = database.myLoader(L"x");
-        std::filesystem::current_path(oldDirectory);
-        check(!shortImage.primaryFrame.empty(), "one-character relative file name decodes by content");
+        {
+            ScopedCurrentPath cwdGuard(directory);
+            ImageDatabase database(false);
+            auto shortImage = database.myLoader(L"x");
+            check(!shortImage.primaryFrame.empty(), "one-character relative file name decodes by content");
+        }
+
+        // M-37 回归：仅大小写重命名放行、保留设备名与控制字符拒绝、超大输出缩放防 OOM。
+        {
+            const auto caseSrc = directory / L"case1.jpg";
+            check(save(caseSrc, { 0, 200, 0 }), "create case-only rename source");
+            BatchOptions caseOpt;
+            caseOpt.task = BatchTask::Rename;
+            caseOpt.renamePrefix = L"CASE";
+            caseOpt.renameStart = 1;
+            caseOpt.renameDigits = 1;
+            const auto caseResult = runBatch({ caseSrc.wstring() }, caseOpt);
+            check(caseResult.succeeded == 1 && caseResult.failed == 0 &&
+                std::filesystem::exists(directory / L"CASE1.jpg"),
+                "batch rename allows case-only rename (case1.jpg -> CASE1.jpg)");
+
+            BatchOptions reservedOpt;
+            reservedOpt.task = BatchTask::Rename;
+            reservedOpt.renamePrefix = L"COM";
+            reservedOpt.renameStart = 1;
+            reservedOpt.renameDigits = 1;
+            const auto reservedResult = runBatch({ (directory / L"CASE1.jpg").wstring() }, reservedOpt);
+            check(reservedResult.failed == 1 && reservedResult.succeeded == 0,
+                "batch rename rejects Windows reserved device name (COM1)");
+
+            check(!RenameWindow::isValidStem(L"CON") &&
+                !RenameWindow::isValidStem(L"CON.foo") &&
+                !RenameWindow::isValidStem(L"nul .bar") &&
+                !RenameWindow::isValidStem(L"bad\x01name") &&
+                RenameWindow::isValidStem(L"CON1"),
+                "RenameWindow rejects reserved device names with extensions and control chars");
+
+            BatchOptions hugeScaleOpt;
+            hugeScaleOpt.task = BatchTask::Scale;
+            hugeScaleOpt.scaleMode = ScaleMode::Stretch;
+            hugeScaleOpt.scaleWidth = 20000;
+            hugeScaleOpt.scaleHeight = 20000; // 400M 像素 > 256M 上限
+            hugeScaleOpt.outputDirectory = (directory / L"huge-scale").wstring();
+            const auto hugeResult = runBatch({ aJpg.wstring() }, hugeScaleOpt);
+            check(hugeResult.failed == 1 && hugeResult.succeeded == 0,
+                "batch scale rejects output exceeding 256M pixel budget");
+        }
 
         // 这里只核对原样提取与取消边界，不解码视频；可播放容器由专项脚本生成并验收。
         const auto live = directory / L"live.jpg";
@@ -734,8 +867,12 @@ namespace {
             if (!outDir.empty()) {
                 std::error_code errorCode;
                 std::filesystem::create_directories(outDir, errorCode);
-                cv::imwrite((std::filesystem::path(outDir) / "synthetic.png").string(),
-                    document.flatten()(cv::Rect(500, 150, 300, 150)));
+                std::vector<uint8_t> encoded;
+                if (cv::imencode(".png", document.flatten()(cv::Rect(500, 150, 300, 150)), encoded)) {
+                    std::ofstream out(std::filesystem::path(outDir) / L"synthetic.png", std::ios::binary);
+                    out.write(reinterpret_cast<const char*>(encoded.data()),
+                        static_cast<std::streamsize>(encoded.size()));
+                }
             }
         }
 
@@ -803,6 +940,27 @@ namespace {
             cv::Mat alphaJpgBack = cv::imdecode(alphaJpg, cv::IMREAD_UNCHANGED);
             check(alphaJpgBack.type() == CV_8UC3 && alphaJpgBack.at<cv::Vec3b>(10, 10)[0] > 240,
                 "透明：jpg 透明区域铺白底");
+
+            // M-34 回归：半透明像素导出 JPEG 须按白底做 source-over 合成，不可阈值擦成纯白；toBgrImage 兼容 16 位/浮点。
+            cv::Mat semiAlpha(32, 32, CV_8UC4, cv::Scalar(0, 0, 0, 128)); // 50% 黑 -> 白底合成后应接近 127
+            std::vector<uint8_t> semiJpg;
+            check(jark::encodeAnnotatedImage(semiAlpha, L"jpg", semiJpg, 100), "半透明：jpg 编码成功");
+            cv::Mat semiBack = cv::imdecode(semiJpg, cv::IMREAD_UNCHANGED);
+            const auto semiPx = semiBack.empty() ? cv::Vec3b(255, 255, 255) : semiBack.at<cv::Vec3b>(16, 16);
+            check(!semiBack.empty() && std::abs(static_cast<int>(semiPx[0]) - 127) <= 8 &&
+                std::abs(static_cast<int>(semiPx[1]) - 127) <= 8 && std::abs(static_cast<int>(semiPx[2]) - 127) <= 8,
+                std::format("半透明：jpg 按白底 source-over 合成（中心灰度 {}）", semiPx[0]));
+
+            cv::Mat img16(4, 4, CV_16UC4, cv::Scalar(0, 0, 65535, 32768));
+            const cv::Mat bgr16 = jark::toBgrImage(img16);
+            check(bgr16.type() == CV_8UC3 && bgr16.at<cv::Vec3b>(0, 0)[2] == 255 &&
+                std::abs(static_cast<int>(bgr16.at<cv::Vec3b>(0, 0)[0]) - 127) <= 1,
+                "ImageAdjust::toBgrImage 兼容 16 位 RGBA 归一化与白底合成");
+            cv::Mat img32(4, 4, CV_32FC3, cv::Scalar(0.5f, 1.0f, 0.0f));
+            const cv::Mat bgr32 = jark::toBgrImage(img32);
+            check(bgr32.type() == CV_8UC3 && std::abs(static_cast<int>(bgr32.at<cv::Vec3b>(0, 0)[0]) - 128) <= 1 &&
+                bgr32.at<cv::Vec3b>(0, 0)[1] == 255,
+                "ImageAdjust::toBgrImage 兼容浮点图归一化");
         }
 
         // 多通道/高位深/浮点输入转标注画布（防止 2 通道无限递归、>4 通道异常、浮点截断黑屏）
@@ -838,7 +996,7 @@ namespace {
                 "画布转换：浮点图 [0,1] 正确归一化且清洗 NaN");
         }
 
-        // 窄窗口错误占位屏渲染：逻辑宽度 <= 140 时不得触发硬件整数除零
+        // 窄窗口错误占位屏渲染：逻辑宽度 <= 140 时不得触发硬件整数除零，且极小窗口按钮/频谱矩形对齐不越界
         {
             const cv::Mat narrow1 = jark::renderInfoScreen(PlaceholderKind::DecodeFailed,
                 L"D:\\test\\broken.bin", { 100, 200 }, 1.0f);
@@ -847,12 +1005,22 @@ namespace {
             check(narrow1.type() == CV_8UC4 && narrow1.cols == 100 && narrow1.rows == 200 &&
                 narrow2.type() == CV_8UC4 && narrow2.cols == 280 && narrow2.rows == 200,
                 "错误占位屏：窄窗口（逻辑宽 <= 140px）安全渲染不除零");
+
+            const cv::Rect tinyHome = jark::homeButtonRect({ 100, 80 }, 1.0f);
+            const cv::Rect tinySpec = jark::audioSpectrumRect({ 100, 80 }, 1.0f);
+            const cv::Rect tinyCover = jark::audioCoverRect({ 100, 80 }, 1.0f);
+            check(tinyHome.width > 0 && tinyHome.height > 0 && tinySpec.width > 0 && tinySpec.height > 0 &&
+                tinyCover.width > 0 && tinyCover.height > 0,
+                "InfoScreen：极小窗口下按钮/频谱/封面布局共享尺寸规范化");
         }
 
-        // 真实图片：画一遍全部标注并保存，便于人眼确认
+        // 真实图片：按宽路径读字节 + imdecode，避免 OpenCV ANSI imread 在中文/Unicode 路径失败
         if (!files.empty()) {
             const auto& path = files.front();
-            cv::Mat source = cv::imread(jarkUtils::wstringToUtf8(path), cv::IMREAD_UNCHANGED);
+            std::vector<uint8_t> rawBytes;
+            cv::Mat source = (readBinaryFile(path, rawBytes) && !rawBytes.empty())
+                ? cv::imdecode(rawBytes, cv::IMREAD_UNCHANGED)
+                : cv::Mat{};
             if (source.empty()) {
                 report += std::format("  [跳过] 无法读取 {}\n", jarkUtils::wstringToUtf8(path));
             }
@@ -1124,14 +1292,9 @@ namespace {
     std::string runAudioTest(const std::wstring& path) {
         std::string report;
 
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        if (!file.is_open())
+        std::vector<uint8_t> data;
+        if (!readBinaryFile(path, data) || data.empty())
             return std::format("cannot open {}", jarkUtils::wstringToUtf8(path));
-
-        const auto size = static_cast<size_t>(file.tellg());
-        file.seekg(0);
-        std::vector<uint8_t> data(size);
-        file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(size));
 
         auto decoder = MediaDecoder::open(data, MediaDecoder::StreamFilter::AudioOnly);
         if (!decoder || !decoder->info().hasAudio)
@@ -1230,17 +1393,10 @@ namespace {
             report += std::format("---- {} ----\n", utf8(std::filesystem::path(path).filename().wstring()));
 
             std::vector<uint8_t> container;
-            {
-                std::ifstream file(path, std::ios::binary | std::ios::ate);
-                if (!file.is_open()) {
-                    report += "无法读取该文件\n";
-                    ++failed;
-                    continue;
-                }
-                const auto size = static_cast<size_t>(file.tellg());
-                file.seekg(0);
-                container.resize(size);
-                file.read(reinterpret_cast<char*>(container.data()), static_cast<std::streamsize>(size));
+            if (!readBinaryFile(path, container) || container.empty()) {
+                report += "无法读取该文件\n";
+                ++failed;
+                continue;
             }
 
             // 实况照片/动图的视频字节藏在容器里，要按查看器的方式取出来；
@@ -1455,17 +1611,10 @@ namespace {
             report += std::format("---- {} ----\n", name);
 
             std::vector<uint8_t> data;
-            {
-                std::ifstream file(path, std::ios::binary | std::ios::ate);
-                if (!file.is_open()) {
-                    report += "无法读取该文件\n";
-                    ++failed;
-                    continue;
-                }
-                const auto size = static_cast<size_t>(file.tellg());
-                file.seekg(0);
-                data.resize(size);
-                file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(size));
+            if (!readBinaryFile(path, data) || data.empty()) {
+                report += "无法读取该文件\n";
+                ++failed;
+                continue;
             }
 
             // 两侧都只要视频那一路：这里比的是视频帧，顺带让"硬解解不出来就回退"这条路径
@@ -1710,17 +1859,10 @@ namespace {
             report += std::format("---- {} ----\n", utf8(std::filesystem::path(path).filename().wstring()));
 
             std::vector<uint8_t> mediaBytes;
-            {
-                std::ifstream file(path, std::ios::binary | std::ios::ate);
-                if (!file.is_open()) {
-                    report += "无法读取该文件\n";
-                    ++failed;
-                    continue;
-                }
-                const auto size = static_cast<size_t>(file.tellg());
-                file.seekg(0);
-                mediaBytes.resize(size);
-                file.read(reinterpret_cast<char*>(mediaBytes.data()), static_cast<std::streamsize>(size));
+            if (!readBinaryFile(path, mediaBytes) || mediaBytes.empty()) {
+                report += "无法读取该文件\n";
+                ++failed;
+                continue;
             }
 
             auto player = MediaPlayer::create();
@@ -2610,7 +2752,7 @@ namespace {
                     checker.at<cv::Vec3b>(y, x) = cv::Vec3b(((x + y) & 1) ? 235 : 20,
                         ((x + y) & 1) ? 235 : 20, ((x + y) & 1) ? 235 : 20);
 
-            const bool savedSmoothingEnabled = GlobalVar::settingParameter.enableZoomSmoothing;
+            ScopedValue smoothingGuard(GlobalVar::settingParameter.enableZoomSmoothing);
             for (const double scale : { 0.5, 0.137 }) {
                 for (const bool smoothingEnabled : { false, true }) {
                     GlobalVar::settingParameter.enableZoomSmoothing = smoothingEnabled;
@@ -2651,7 +2793,6 @@ namespace {
                         std::format("{}平均亮度接近128（{:.2f} / {:.2f}）", tag, mean[0], renderedMean[0]));
                 }
             }
-            GlobalVar::settingParameter.enableZoomSmoothing = savedSmoothingEnabled;
         }
 
         // 透明像素的隐藏绿色不得参与颜色平均：红/透明相间缩半后应为半透明纯红。
@@ -2734,7 +2875,7 @@ namespace {
                     const uint8_t value = ((x / 8 + y / 8) & 1) ? 255 : 0;
                     checker.at<cv::Vec3b>(y, x) = cv::Vec3b(value, value, value);
                 }
-            const bool savedSmoothingEnabled = GlobalVar::settingParameter.enableZoomSmoothing;
+            ScopedValue smoothingGuard(GlobalVar::settingParameter.enableZoomSmoothing);
             jark::ViewState view;
             view.imageWidth = checker.cols;
             view.imageHeight = checker.rows;
@@ -2775,7 +2916,6 @@ namespace {
                     }
                 }
             }
-            GlobalVar::settingParameter.enableZoomSmoothing = savedSmoothingEnabled;
         }
 
         // 1:1 时不做重采样（最近邻就是精确值）
@@ -3231,7 +3371,6 @@ namespace {
             TestCache cache;
             cache.setCapacity(3);
             put(cache, L"old");
-            auto original = cache.tryGetPtr(L"old");
             put(cache, L"neighbor");
             put(cache, L"recent");
             const auto before = cache.stats();
@@ -3240,10 +3379,11 @@ namespace {
             check(after.entries == before.entries && after.bytes == before.bytes && after.decodes == before.decodes,
                 "改名：条数、字节与解码计数不变");
             check(!cache.tryGetPtr(L"old"), "改名：旧路径不再命中");
-            // 先验证 LRU 再读取新键，避免测试本身把条目刷新到队首。
+            // 先验证 LRU 再读取新键（且不持外部强引用，允许容量上限正常淘汰队尾），避免测试本身把条目刷新到队首。
             put(cache, L"newest");
             check(!cache.tryGetPtr(L"renamed") && cache.tryGetPtr(L"neighbor"),
                 "改名：保留原 LRU 位置，邻图缓存不失效");
+            auto original = std::make_shared<ImageAsset>(TestCache::smallAsset());
             check(cache.renameKey(L"renamed", L"restored", original) && cache.tryGetPtr(L"restored") == original,
                 "改名：已淘汰时复用界面持有的同一份真图");
             check(cache.renameKey(L"restored", L"again") && cache.tryGetPtr(L"again") == original,
@@ -3358,6 +3498,34 @@ namespace {
                 "clear 竞态：只发布最新请求的图像");
         }
 
+        // M-22 回归：setCapacity(>4096) 钳制为 4096、容量淘汰跳过外部持有项、refreshBytes 同步更新字节统计
+        {
+            TestCache cache;
+            cache.setCapacity(99999);
+            cache.setByteBudget(0);
+            for (int i = 0; i < 10; ++i)
+                put(cache, (L"k" + std::to_wstring(i)).c_str());
+            check(cache.size() == 10, "setCapacity(>4096) 钳制为 4096 而非误置为 3");
+
+            cache.setCapacity(3);
+            cache.setMinEntries(1);
+            cache.clear();
+            put(cache, L"held");
+            put(cache, L"mid");
+            put(cache, L"new");
+            auto heldRef = cache.tryGetPtr(L"held");
+            put(cache, L"extra"); // 队尾 held 被外部强引用，应淘汰无外部引用的 mid
+            check(cache.tryGetPtr(L"held") == heldRef && cache.tryGetPtr(L"mid") == nullptr &&
+                cache.tryGetPtr(L"extra") != nullptr,
+                "容量淘汰跳过外部强引用项，优先淘汰空闲项");
+
+            const size_t beforeBytes = cache.bytes();
+            heldRef->primaryFrame = cv::Mat(1, 16384, CV_8UC1);
+            cache.refreshBytes(L"held");
+            check(cache.bytes() > beforeBytes + 10000,
+                std::format("refreshBytes 同步更新矢量升级后的字节统计（{} -> {}）", beforeBytes, cache.bytes()));
+        }
+
         report = std::format("---- 图像缓存自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
         return report;
     }
@@ -3461,21 +3629,26 @@ namespace {
             ColorManager::applyToMat(parallelMat, {}, gammaProfile);
 
             cv::Mat serialMat = big.clone();
+            bool serialOk = false;
             {
                 cmsHPROFILE sourceProfile = cmsCreate_sRGBProfile();
                 cmsHPROFILE targetProfile = cmsOpenProfileFromMem(gammaProfile.data(),
                     static_cast<cmsUInt32Number>(gammaProfile.size()));
-                cmsHTRANSFORM transform = cmsCreateTransform(sourceProfile, TYPE_BGR_8,
-                    targetProfile, TYPE_BGR_8, INTENT_PERCEPTUAL, 0);
-                for (int y = 0; y < serialMat.rows; ++y) {
-                    cmsDoTransform(transform, serialMat.ptr(y), serialMat.ptr(y),
-                        static_cast<cmsUInt32Number>(serialMat.cols));
+                cmsHTRANSFORM transform = (sourceProfile && targetProfile)
+                    ? cmsCreateTransform(sourceProfile, TYPE_BGR_8, targetProfile, TYPE_BGR_8, INTENT_PERCEPTUAL, 0)
+                    : nullptr;
+                if (transform) {
+                    for (int y = 0; y < serialMat.rows; ++y) {
+                        cmsDoTransform(transform, serialMat.ptr(y), serialMat.ptr(y),
+                            static_cast<cmsUInt32Number>(serialMat.cols));
+                    }
+                    cmsDeleteTransform(transform);
+                    serialOk = true;
                 }
-                cmsDeleteTransform(transform);
-                cmsCloseProfile(sourceProfile);
-                cmsCloseProfile(targetProfile);
+                if (sourceProfile) cmsCloseProfile(sourceProfile);
+                if (targetProfile) cmsCloseProfile(targetProfile);
             }
-            check(cv::norm(parallelMat, serialMat, cv::NORM_INF) == 0.0,
+            check(serialOk && cv::norm(parallelMat, serialMat, cv::NORM_INF) == 0.0,
                 "大图按行并行与逐行串行结果逐字节一致");
         }
 
@@ -3536,8 +3709,7 @@ namespace {
 
         // 7) 并发色彩管理与显示缓存失效：多线程共享 ColorManager / 失效缓存不竞争崩溃
         {
-            const bool savedEnable = GlobalVar::settingParameter.enableColorManagement;
-            GlobalVar::settingParameter.enableColorManagement = true;
+            ScopedValue colorGuard(GlobalVar::settingParameter.enableColorManagement, true);
             ColorManager manager;
             manager.setWindow(GetDesktopWindow());
             std::atomic<bool> raceOk{ true };
@@ -3558,8 +3730,30 @@ namespace {
             }
             for (auto& w : workers)
                 w.join();
-            GlobalVar::settingParameter.enableColorManagement = savedEnable;
             check(raceOk.load(), "多线程并发应用 ICC 与缓存失效无竞争崩溃");
+        }
+
+        // 8) M-24 回归：CV_8UC1 灰度图色彩管理（内嵌线性灰度 ICC 转 sRGB 后中灰 128 提亮）
+        {
+            cmsToneCurve* linearCurve = cmsBuildGamma(nullptr, 1.0);
+            cmsHPROFILE grayProfile = linearCurve ? cmsCreateGrayProfile(cmsD50_xyY(), linearCurve) : nullptr;
+            std::vector<uint8_t> grayIcc;
+            if (grayProfile) {
+                cmsUInt32Number sz = 0;
+                if (cmsSaveProfileToMem(grayProfile, nullptr, &sz) && sz > 0) {
+                    grayIcc.resize(sz);
+                    if (!cmsSaveProfileToMem(grayProfile, grayIcc.data(), &sz))
+                        grayIcc.clear();
+                }
+                cmsCloseProfile(grayProfile);
+            }
+            if (linearCurve) cmsFreeToneCurve(linearCurve);
+            cv::Mat gray(4, 4, CV_8UC1, cv::Scalar(128));
+            const bool applied = !grayIcc.empty() && ColorManager::applyToMat(gray, grayIcc, {});
+            const cv::Vec3b px = gray.type() == CV_8UC3 ? gray.at<cv::Vec3b>(0, 0) : cv::Vec3b(0, 0, 0);
+            check(applied && gray.type() == CV_8UC3 && px[0] > 165 && px[1] > 165 && px[2] > 165,
+                std::format("CV_8UC1 线性灰度图经 ICC 转 sRGB 正确提亮（128 -> {},{},{}）",
+                    static_cast<int>(px[0]), static_cast<int>(px[1]), static_cast<int>(px[2])));
         }
 
         report = std::format("---- 色彩管理自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
@@ -3822,6 +4016,23 @@ namespace {
             const jark::formats::MetafileRegion region{ 0, 0, 16, 16, 0 };
             check(!jark::formats::renderMetafileRegion(truncEmf, emfOut, 16, 16, region),
                 "WMF/EMF：截断 EMF 区域渲染安全返回 false 不触发 terminate");
+
+            // M-15 回归：未解析 var() 不阻断后续替换、词边界不误伤 my-var()、混合文本与 <switch> 过滤
+            const std::string cssAdvanceSvg = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">)svg"
+                R"svg(<style>:root{--ok:#123456;} .a{fill:var(--missing);stroke:var(--ok);}</style>)svg"
+                R"svg(<rect class="a" data-x="my-var(--ok)" width="16" height="16"/></svg>)svg";
+            const std::string cssAdvanceOut = SVGPreprocessor().preprocessSVG(cssAdvanceSvg.data(), cssAdvanceSvg.size());
+            check(cssAdvanceOut.find("#123456") != std::string::npos &&
+                cssAdvanceOut.find("my-var(--ok)") != std::string::npos,
+                "SVG CSS：未解析 var() 后继续替换，且标识符边界不误匹配 my-var()");
+
+            const std::string switchSvg = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">)svg"
+                R"svg(<switch><foreignObject systemLanguage="en, zh" width="64" height="32"/>)svg"
+                R"svg(<text systemLanguage="en-US, zh-CN">A<tspan>B</tspan>C</text></switch></svg>)svg";
+            const std::string switchOut = SVGPreprocessor().preprocessSVG(switchSvg.data(), switchSvg.size());
+            check(switchOut.find("foreignObject") == std::string::npos &&
+                switchOut.find(">A<tspan>B</tspan>C<") != std::string::npos,
+                "SVG <switch>：先排除 foreignObject 并完整保留混合文本 A<tspan>B</tspan>C");
         }
 
         report = std::format("---- SVG 自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
@@ -3971,29 +4182,30 @@ namespace {
         static_assert(std::size(thumbnailLabels) == jark::kLanguageCount);
         static_assert(std::size(widthLabels) == jark::kLanguageCount);
         static_assert(std::size(heightLabels) == jark::kLanguageCount);
-        const uint32_t savedLanguage = GlobalVar::settingParameter.UI_LANG;
-        for (size_t index = 0; index < jark::kLanguageCount; ++index) {
-            GlobalVar::settingParameter.UI_LANG = static_cast<uint32_t>(index);
-            const auto languageName = jark::languageDisplayName(static_cast<jark::Language>(index));
-            const std::string groupedText = ExifParse::exifDataToString(L"grouped-exif-test.tif", groupedExif);
-            const std::string widthLabel = widthLabels[index];
-            const std::string heightLabel = heightLabels[index];
-            const auto subImageLine = std::format("\n{}1.{}: 160", subImageLabels[index], widthLabel);
-            const auto thumbnailLine = std::format("\n{}.{}: 80", thumbnailLabels[index], widthLabel);
-            check(groupedText.contains(subImageLine), std::format("{} 子图前缀与字段", languageName), groupedText);
-            check(groupedText.contains(std::format("\n{}9.{}: 120", subImageLabels[index], heightLabel)),
-                std::format("{} 子图编号保留", languageName), groupedText);
-            check(groupedText.contains(thumbnailLine), std::format("{} 缩略图前缀与字段", languageName), groupedText);
-            check(groupedText.contains(std::format("\n{}1.0xc7fe: 7", subImageLabels[index])) &&
-                groupedText.contains(std::format("\n{}.0xc7fe: 9", thumbnailLabels[index])),
-                std::format("{} 未知分组字段保留原名", languageName), groupedText);
-            const auto mainImageLine = std::format("\n{}: 640", widthLabel);
-            const auto mainImagePosition = groupedText.find(mainImageLine);
-            check(mainImagePosition != std::string::npos && mainImagePosition < groupedText.find(subImageLine) &&
-                mainImagePosition < groupedText.find(thumbnailLine),
-                std::format("{} 主图字段先于子图与缩略图", languageName), groupedText);
+        {
+            ScopedValue languageGuard(GlobalVar::settingParameter.UI_LANG);
+            for (size_t index = 0; index < jark::kLanguageCount; ++index) {
+                GlobalVar::settingParameter.UI_LANG = static_cast<uint32_t>(index);
+                const auto languageName = jark::languageDisplayName(static_cast<jark::Language>(index));
+                const std::string groupedText = ExifParse::exifDataToString(L"grouped-exif-test.tif", groupedExif);
+                const std::string widthLabel = widthLabels[index];
+                const std::string heightLabel = heightLabels[index];
+                const auto subImageLine = std::format("\n{}1.{}: 160", subImageLabels[index], widthLabel);
+                const auto thumbnailLine = std::format("\n{}.{}: 80", thumbnailLabels[index], widthLabel);
+                check(groupedText.contains(subImageLine), std::format("{} 子图前缀与字段", languageName), groupedText);
+                check(groupedText.contains(std::format("\n{}9.{}: 120", subImageLabels[index], heightLabel)),
+                    std::format("{} 子图编号保留", languageName), groupedText);
+                check(groupedText.contains(thumbnailLine), std::format("{} 缩略图前缀与字段", languageName), groupedText);
+                check(groupedText.contains(std::format("\n{}1.0xc7fe: 7", subImageLabels[index])) &&
+                    groupedText.contains(std::format("\n{}.0xc7fe: 9", thumbnailLabels[index])),
+                    std::format("{} 未知分组字段保留原名", languageName), groupedText);
+                const auto mainImageLine = std::format("\n{}: 640", widthLabel);
+                const auto mainImagePosition = groupedText.find(mainImageLine);
+                check(mainImagePosition != std::string::npos && mainImagePosition < groupedText.find(subImageLine) &&
+                    mainImagePosition < groupedText.find(thumbnailLine),
+                    std::format("{} 主图字段先于子图与缩略图", languageName), groupedText);
+            }
         }
-        GlobalVar::settingParameter.UI_LANG = savedLanguage;
 
         // H-24 回归：XPTitle 尾部 NUL 截断与 JPEG 量化表 Zigzag 质量估算精度。
         {
@@ -4042,6 +4254,73 @@ namespace {
             check(!sections.empty() && sections.front().text.find("glowing forest") != std::string::npos,
                 "PNG 跳过 >8 MiB 非文本块后仍提取后续 tEXt 提示词",
                 sections.empty() ? std::string("<empty>") : sections.front().text);
+        }
+
+        // M-03 / M-09 / M-16 / M-17 & 畸形容器安全冒烟
+        {
+            // M-03：UTF-16 代理对合成与孤立代理项替换 U+FFFD
+            const std::string surrogateUtf8 = jarkUtils::convertUnicodeEscapesToUTF8("\\uD83D\\uDE00-\\uD800");
+            check(surrogateUtf8 == "\xF0\x9F\x98\x80-\xEF\xBF\xBD",
+                "UTF-16 代理对转义合成四字节 UTF-8 且孤立代理项替换为 U+FFFD", surrogateUtf8);
+
+            // M-09：BMFF 严格盒边界解析（纯文本伪造与 minor_version 不得误识别为 AVIF）
+            const std::string fakeText = "prefix ftyp avif body";
+            check(sniffFileFormat(std::span<const uint8_t>(
+                reinterpret_cast<const uint8_t*>(fakeText.data()), fakeText.size())) == FileFormat::Unknown,
+                "BMFF 嗅探拒绝纯文本中伪造的 ftyp/avif 字节", "Unknown");
+            // 合法 ftyp 盒但 avif 只出现在 minor_version 字段（偏移 12..15），主品牌为 isom
+            const std::vector<uint8_t> minorOnly{
+                0, 0, 0, 20, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 'a', 'v', 'i', 'f', 'm', 'p', '4', '1'
+            };
+            check(sniffFileFormat(minorOnly) != FileFormat::Avif,
+                "BMFF 嗅探跳过 minor_version，不误判为 AVIF", "non-AVIF");
+
+            // M-16：极小曝光时间不溢出成负分母、UTF-8 截断不劈裂多字节汉字
+            Exiv2::ExifData edgeExif;
+            edgeExif["Exif.Photo.ExposureTime"] = Exiv2::URationalValue(Exiv2::URational(1, 0x7FFFFFFF));
+            std::string longChinese;
+            for (int i = 0; i < 60; ++i) longChinese += "汉"; // 180 字节 UTF-8
+            edgeExif["Exif.Image.Software"] = longChinese;
+            const std::string edgeText = ExifParse::exifDataToString(L"edge-exif.jpg", edgeExif);
+            check(edgeText.find("1/-") == std::string::npos &&
+                edgeText.find("\xE6\xB1...") == std::string::npos &&
+                edgeText.find("\xE6...") == std::string::npos,
+                "EXIF 极小曝光时间不负溢出且 100 字节截断保持 UTF-8 码点完整", edgeText);
+
+            // M-17：WebUI 提示词正文含 "parameters" 时不误删字符
+            const std::string promptWithWord =
+                "custom parameters showcase, high detail\nNegative prompt: lowres\nSteps: 20, Sampler: Euler, CFG scale: 7, Seed: 1";
+            const std::string formatted = jark::formatWebUiParameters(promptWithWord);
+            check(formatted.find("custom parameters showcase") != std::string::npos,
+                "formatWebUiParameters 仅剥离开头前缀，不破坏正文中的 parameters", formatted);
+
+            // M-40：畸形/截断容器安全冒烟（不崩溃、不抛出未捕获异常）
+            ImageDatabase smokeDb(false);
+            const std::vector<std::pair<std::wstring, std::vector<uint8_t>>> malformed{
+                { L"bad.png", { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13 } },
+                { L"bad.psd", { '8', 'B', 'P', 'S', 0, 1, 0, 0, 0, 0, 0, 0 } },
+                { L"bad.ico", { 0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0 } },
+                { L"bad.icns", { 'i', 'c', 'n', 's', 0, 0, 0, 16, 'i', 'c', '0', '9', 0, 0, 0, 8 } },
+                { L"bad.xcf", { 'g', 'i', 'm', 'p', ' ', 'x', 'c', 'f', ' ', 'v', '0', '1', '1', 0 } },
+                { L"bad.ase", { 0x10, 0, 0, 0, 0xE0, 0xA5, 1, 0, 16, 0, 16, 0 } },
+                { L"bad.blp", { 'B', 'L', 'P', '2', 1, 0, 0, 0, 1, 8, 1, 1, 16, 0, 0, 0 } },
+                { L"bad.exr", { 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 } },
+            };
+            const auto smokeDir = uniqueTempPath(L"JarkViewer-malformed-smoke");
+            std::error_code smokeEc;
+            std::filesystem::create_directories(smokeDir, smokeEc);
+            TempDirCleanup smokeCleanup{ smokeDir, true };
+            bool smokeAllSafe = !smokeEc;
+            for (const auto& [name, bytes] : malformed) {
+                const auto p = smokeDir / name;
+                std::ofstream out(p, std::ios::binary);
+                out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                out.close();
+                auto asset = smokeDb.myLoader(p.wstring());
+                if (!ImageDatabase::isDecodeFailed(asset) && !asset.primaryFrame.empty())
+                    smokeAllSafe = false;
+            }
+            check(smokeAllSafe, "畸形/截断多格式容器安全冒烟：全部安全拒绝不崩溃", "");
         }
 
         report = std::format("---- Exif 自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
@@ -4271,15 +4550,13 @@ namespace {
                 !output.empty();
         };
 
-        const auto testDirectory = std::filesystem::temp_directory_path() /
-            std::format(L"JarkViewer-rotation-probe-{}-{}", GetCurrentProcessId(),
-                std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto testDirectory = uniqueTempPath(L"JarkViewer-rotation-probe");
         std::error_code fileError;
         std::filesystem::create_directories(testDirectory, fileError);
+        TempDirCleanup rotationDirCleanup{ testDirectory, true };
         const bool canTestDecode = !fileError;
         check(canTestDecode, "TEMP 方向解码测试目录可创建");
-        const bool oldColorManagement = GlobalVar::settingParameter.enableColorManagement;
-        GlobalVar::settingParameter.enableColorManagement = false;
+        ScopedValue colorGuard(GlobalVar::settingParameter.enableColorManagement, false);
         ImageDatabase decoder(false);
 
         std::vector<uint8_t> animatedPng;
@@ -4446,8 +4723,6 @@ namespace {
         else {
             check(false, "本机 libheif HEVC 编码器可生成 HEIF 回归样本");
         }
-        GlobalVar::settingParameter.enableColorManagement = oldColorManagement;
-        std::filesystem::remove_all(testDirectory, fileError);
 
         const std::vector<uint8_t> invalid{ 1, 2, 3, 4 };
         std::vector<uint8_t> rewritten{ 9 };
@@ -4470,10 +4745,10 @@ namespace {
             report += std::format("[{}] {}\n", ok ? "ok" : "FAIL", name);
         };
 
-        const fs::path dir = fs::temp_directory_path() / L"JarkViewer-sort-tests";
+        const fs::path dir = uniqueTempPath(L"JarkViewer-sort-tests");
         std::error_code ec;
-        fs::remove_all(dir, ec);
         fs::create_directories(dir, ec);
+        TempDirCleanup sortDirCleanup{ dir, true };
         if (ec) {
             report += std::format("无法创建测试目录 {}\n", jarkUtils::wstringToUtf8(dir.wstring()));
             return std::format("---- 排序自检：0 通过, 1 失败 ----\n{}", report);
@@ -4525,7 +4800,6 @@ namespace {
             check(index == 2, "文件大小：当前图片下标跟随重排");
         }
 
-        fs::remove_all(dir, ec);
         report = std::format("---- 排序自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
         return report;
     }
@@ -4723,10 +4997,13 @@ namespace {
                     toneStart + 250, got ? levels[bandOf(analyzer, 440.0)] : 0.0f));
         }
 
-        // 7) H-34 回归：ASS [V4+ Styles] 不污染 [Events] Format，且重叠字幕全部合并返回
+        // 7) H-34 / M-30 回归：ASS [V4+ Styles] 不污染 [Events]、重叠字幕合并、畸形行不泄漏元数据、SRT 保留普通 '<'
         {
-            const auto tmpAss = std::filesystem::temp_directory_path() /
-                std::format(L"JarkViewer-ass-test-{}.ass", GetCurrentProcessId());
+            const auto tmpDir = uniqueTempPath(L"JarkViewer-sub-test");
+            std::error_code ec;
+            std::filesystem::create_directories(tmpDir, ec);
+            TempDirCleanup subCleanup{ tmpDir, true };
+            const auto tmpAss = tmpDir / L"test.ass";
             {
                 std::ofstream out(tmpAss, std::ios::binary | std::ios::trunc);
                 out << "[V4+ Styles]\n"
@@ -4739,8 +5016,6 @@ namespace {
             }
             jark::SubtitleTrack::Track track;
             const bool parsed = jark::SubtitleTrack::parseFile(tmpAss, track);
-            std::error_code ec;
-            std::filesystem::remove(tmpAss, ec);
             check(parsed && track.cues.size() == 2 && track.prefixMaxEndMs.size() == 2 &&
                 track.prefixMaxEndMs[1] == 5000,
                 "ASS 解析区分节区并构建前缀最大结束时间");
@@ -4763,6 +5038,17 @@ namespace {
                 check(at2500 == "LongLine\nShortLine" && at4000 == "LongLine",
                     std::format("重叠字幕在 2500ms 合并显示并在短字幕结束后保留长字幕（'{}' / '{}'）", at2500, at4000));
             }
+
+            const auto tmpSrt = tmpDir / L"test.srt";
+            {
+                std::ofstream out(tmpSrt, std::ios::binary | std::ios::trunc);
+                out << "1\n00:00:01,000 --> 00:00:03,000\n<i>Hello</i> x < 5 and <3\n";
+            }
+            jark::SubtitleTrack::Track srtTrack;
+            const bool srtOk = jark::SubtitleTrack::parseFile(tmpSrt, srtTrack);
+            check(srtOk && srtTrack.cues.size() == 1 && srtTrack.cues[0].text == "Hello x < 5 and <3",
+                std::format("SRT 剥离 HTML 标签同时保留普通小于号与 <3（'{}'）",
+                    srtTrack.cues.empty() ? std::string() : srtTrack.cues[0].text));
         }
 
         report = std::format("---- 频谱自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
@@ -4943,6 +5229,28 @@ namespace {
                         "pq_sdr_tone_mapping_and_alpha");
                 }
             }
+        }
+
+        // M-20 / M-24 回归：非连续浮点 ROI + ±Inf/NaN 转 8 位不抛异常不变全黑；Adobe GainMap 省略 GainMapMax 默认 1.0。
+        {
+            cv::Mat backing(6, 8, CV_32FC3, cv::Scalar(0.5f, 1.0f, 0.25f));
+            backing.at<cv::Vec3f>(1, 1) = cv::Vec3f(std::numeric_limits<float>::infinity(),
+                -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN());
+            cv::Mat roi = backing(cv::Rect(1, 1, 4, 4));
+            check(!roi.isContinuous(), "float_roi_non_continuous");
+            ImageDatabase::convertMatToCV_8U(roi);
+            check(roi.type() == CV_8UC3 && roi.at<cv::Vec3b>(1, 1)[1] == 255 &&
+                std::abs(static_cast<int>(roi.at<cv::Vec3b>(1, 1)[0]) - 128) <= 1,
+                "convertMatToCV_8U_non_continuous_inf_nan_safe");
+
+            const std::string omittedMaxXmp =
+                R"(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">)"
+                R"(<rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:HDRCapacityMax="1.0"/>)"
+                R"(</rdf:RDF></x:xmpmeta>)";
+            jark::GainMapMetadata omittedMeta{};
+            check(jark::parseAdobeGainMapXmp(omittedMaxXmp, omittedMeta) &&
+                std::abs(omittedMeta.gainMapMax[0] - 1.0f) < 1e-4f,
+                "adobe_gainmap_omitted_max_defaults_to_1");
         }
 
         // 可选文件必须解码出 HDR 源，同时交付同方向、同尺寸的 SDR 位图。
@@ -5367,11 +5675,17 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }
     if (thumbnailTest || shellThumbnailTest || thumbnailWriter >= 0) {
-        // probe 在 GUI 设置初始化前运行，明确使用独立测试目录，不迁移或清理用户缓存。
-        const std::filesystem::path directory = batchOptions.outputDirectory.empty()
-            ? std::filesystem::temp_directory_path() / L"JarkViewer-thumbnail-tests"
+        if (shellThumbnailTest && targets.empty()) {
+            std::println("usage: JarkViewer.exe --probe --shell-thumbnail <file...> [--out-dir <dir>] [--out <report>]");
+            return 2;
+        }
+        // probe 在 GUI 设置初始化前运行，明确使用独立随机临时目录，不迁移或清理用户缓存。
+        const bool ephemeralDir = batchOptions.outputDirectory.empty();
+        const std::filesystem::path directory = ephemeralDir
+            ? uniqueTempPath(L"JarkViewer-thumbnail-tests")
             : std::filesystem::path(batchOptions.outputDirectory);
         std::filesystem::create_directories(directory);
+        TempDirCleanup thumbDirCleanup{ directory, ephemeralDir };
         std::ostringstream output;
         bool ok = true;
         if (thumbnailWriter >= 0)
@@ -5423,30 +5737,50 @@ int runDecodeProbe(const std::vector<std::wstring>& argv) {
     }
 
     if (audioTest) {
+        if (targets.empty()) {
+            std::println("usage: JarkViewer.exe --probe --audio-test <media-file> [--out <report>]");
+            return 2;
+        }
         const auto text = runAudioTest(targets.front());
         emit(text);
         return text.find("比值") != std::string::npos && text.find("FAIL") == std::string::npos ? 0 : 1;
     }
 
     if (playbackTest) {
+        if (targets.empty()) {
+            std::println("usage: JarkViewer.exe --probe --playback-test <media-file...> [--out <report>]");
+            return 2;
+        }
         const auto text = runPlaybackTest(targets);
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }
 
     if (hardwareTest) {
+        if (targets.empty()) {
+            std::println("usage: JarkViewer.exe --probe --hw-test <media-file...> [--out <report>]");
+            return 2;
+        }
         const auto text = runHardwareTest(targets);
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }
 
     if (timelineTest) {
+        if (targets.empty()) {
+            std::println("usage: JarkViewer.exe --probe --timeline-test <media-file...> [--out <report>]");
+            return 2;
+        }
         const auto text = runTimelineTest(targets);
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;
     }
 
     if (videoTest) {
+        if (targets.empty()) {
+            std::println("usage: JarkViewer.exe --probe --video-test <media-file...> [--out <report>]");
+            return 2;
+        }
         const auto text = runVideoTest(targets);
         emit(text);
         return text.find("FAIL") == std::string::npos ? 0 : 1;

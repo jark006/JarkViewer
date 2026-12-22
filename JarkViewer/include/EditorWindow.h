@@ -53,6 +53,16 @@ public:
     void close() {
         visible_ = false;
         statusToastActive_ = false;
+        drawingShape_ = false;
+        textPlaced_ = false;
+        textInput_.clear();
+        clearSelection();
+        sourcePath_.clear();
+        // 关闭时立即释放原图、撤销栈与编辑器纹理槽，避免数百 MB 内存/显存长期滞留。
+        document_.reset({});
+        canvasTexture_ = 0;
+        textureDirty_ = true;
+        jark::ui::UiHost::instance().releaseTexture(2);
         jark::ui::UiHost::instance().requestUiFrames();
     }
     bool visible() const { return visible_; }
@@ -134,12 +144,27 @@ private:
 
         // 视图变换：图像像素 -> 屏幕像素。编辑/标注按适应窗口固定显示，不提供缩放：
         // 标注坐标与显示一一对应，避免缩放带来的误标与坐标换算问题。
-        fitScale_ = (std::min)(region.x / document_.width(), region.y / document_.height());
-        if (fitScale_ <= 0.0f)
+        const int docW = document_.width();
+        const int docH = document_.height();
+        if (docW <= 0 || docH <= 0) {
+            imageRect_ = ImVec4(origin.x, origin.y, 0.0f, 0.0f);
+            viewScale_ = 1.0f;
+            ImGui::GetWindowDrawList()->AddRectFilled({ origin.x, origin.y },
+                { origin.x + (std::max)(region.x, 0.0f), origin.y + (std::max)(region.y, 0.0f) },
+                ImGui::GetColorU32(ImGuiCol_FrameBg));
+            ImGui::EndChild();
+            return;
+        }
+
+        if (region.x > 0.0f && region.y > 0.0f)
+            fitScale_ = (std::min)(region.x / static_cast<float>(docW), region.y / static_cast<float>(docH));
+        else
+            fitScale_ = 1.0f;
+        if (!std::isfinite(fitScale_) || fitScale_ <= 0.0f)
             fitScale_ = 1.0f;
 
         const float viewScale = fitScale_;
-        const ImVec2 imageSize(document_.width() * viewScale, document_.height() * viewScale);
+        const ImVec2 imageSize(docW * viewScale, docH * viewScale);
         const ImVec2 imagePos(
             origin.x + (region.x - imageSize.x) * 0.5f,
             origin.y + (region.y - imageSize.y) * 0.5f);
@@ -172,8 +197,10 @@ private:
         if (textPlaced_ && currentTool() == jark::AnnoTool::Text)
             drawPendingText(drawList);
 
-        // 交互：整块画布区域都可响应
-        ImGui::InvisibleButton("canvasInput", region, ImGuiButtonFlags_MouseButtonLeft);
+        // 交互：整块画布区域都可响应（极小窗口下保证尺寸 > 0，避免 ImGui 断言）
+        ImGui::InvisibleButton("canvasInput",
+            { (std::max)(region.x, 1.0f), (std::max)(region.y, 1.0f) },
+            ImGuiButtonFlags_MouseButtonLeft);
 
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         handleCanvasDrawing(mouse);
@@ -188,8 +215,9 @@ private:
     cv::Point toImage(const ImVec2& screen) const {
         const int width = document_.width();
         const int height = document_.height();
-        const int x = static_cast<int>(std::lround((screen.x - imageRect_.x) / viewScale_));
-        const int y = static_cast<int>(std::lround((screen.y - imageRect_.y) / viewScale_));
+        const float safeScale = (std::isfinite(viewScale_) && viewScale_ > 0.0f) ? viewScale_ : 1.0f;
+        const int x = static_cast<int>(std::lround((screen.x - imageRect_.x) / safeScale));
+        const int y = static_cast<int>(std::lround((screen.y - imageRect_.y) / safeScale));
         // 拖到画面外时夹回图内：标注/裁剪坐标必须落在图像上
         return { std::clamp(x, 0, (std::max)(width - 1, 0)), std::clamp(y, 0, (std::max)(height - 1, 0)) };
     }
@@ -586,6 +614,13 @@ private:
             return;
 
         ImGuiIO& io = ImGui::GetIO();
+        // 文本框输入期间保留键盘事件给输入框本身，避免 Ctrl+Z/Y/C、Esc 或工具快捷键误触发。
+        if (io.WantTextInput) {
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S))
+                saveAs();
+            return;
+        }
+
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) undo();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) redo();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) saveAs();
@@ -685,6 +720,8 @@ private:
     void applyTransform(int operation) {
         cv::Mat result;
         const cv::Mat flat = document_.flatten();
+        if (flat.empty())
+            return;
 
         if (operation == 1)
             cv::rotate(flat, result, cv::ROTATE_90_COUNTERCLOCKWISE);
@@ -703,6 +740,8 @@ private:
 
     void invertColors() {
         const cv::Mat flat = document_.flatten();
+        if (flat.empty())
+            return;
         std::vector<cv::Mat> channels;
         cv::split(flat, channels);
         for (size_t i = 0; i < 3 && i < channels.size(); ++i)

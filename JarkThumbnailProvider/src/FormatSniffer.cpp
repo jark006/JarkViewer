@@ -43,32 +43,53 @@ bool brandMatches(std::span<const uint8_t> data, size_t offset, std::array<char,
 bool bmffHasBrand(std::span<const uint8_t> data, std::initializer_list<std::array<char, 4>> brands) noexcept {
     constexpr size_t scanLimit = 96;
     constexpr size_t maxBrandScan = 512;
-    const size_t limit = std::min(data.size(), scanLimit);
+    size_t boxOffset = 0;
 
-    for (size_t boxOffset = 0; boxOffset + 12 <= limit; ++boxOffset) {
-        if (!matchesFourCc(data, boxOffset + 4, { 'f', 't', 'y', 'p' })) {
-            continue;
-        }
-
-        uint32_t boxSize = readBe32(data, boxOffset);
-        size_t clampedSize = boxSize;
-        if (clampedSize < 16 || clampedSize > data.size() - boxOffset) {
-            clampedSize = std::min<size_t>(data.size() - boxOffset, scanLimit);
-        }
-        clampedSize = std::min<size_t>(clampedSize, maxBrandScan);
-
-        const size_t brandEnd = boxOffset + clampedSize;
-        // 偏移 +8 为 major_brand，+12 为 32 位 minor_version（非 4CC），+16 起为 compatible_brands。
-        for (size_t brandOffset = boxOffset + 8; brandOffset + 4 <= brandEnd; brandOffset += 4) {
-            if (brandOffset == boxOffset + 12) {
-                continue;
+    for (int boxIndex = 0; boxIndex < 8 && boxOffset + 8 <= data.size() && boxOffset < scanLimit; ++boxIndex) {
+        uint64_t boxSize = readBe32(data, boxOffset);
+        size_t headerLen = 8;
+        if (boxSize == 1) {
+            if (boxOffset + 16 > data.size()) {
+                break;
             }
-            for (const auto& brand : brands) {
-                if (brandMatches(data, brandOffset, brand)) {
-                    return true;
+            boxSize = (static_cast<uint64_t>(readBe32(data, boxOffset + 8)) << 32) |
+                static_cast<uint64_t>(readBe32(data, boxOffset + 12));
+            headerLen = 16;
+        }
+        else if (boxSize == 0) {
+            boxSize = data.size() - boxOffset;
+        }
+
+        if (boxSize < headerLen || boxSize > data.size() - boxOffset) {
+            break;
+        }
+
+        if (matchesFourCc(data, boxOffset + 4, { 'f', 't', 'y', 'p' })) {
+            if (boxSize < headerLen + 8) {
+                return false;
+            }
+            const size_t clampedSize = static_cast<size_t>(std::min<uint64_t>(boxSize, maxBrandScan));
+            const size_t brandEnd = boxOffset + clampedSize;
+            const size_t majorOffset = boxOffset + headerLen;
+            const size_t minorOffset = majorOffset + 4;
+            // major_brand 在 +headerLen，minor_version 在 +headerLen+4（跳过），compatible_brands 在 +headerLen+8 起。
+            for (size_t brandOffset = majorOffset; brandOffset + 4 <= brandEnd; brandOffset += 4) {
+                if (brandOffset == minorOffset) {
+                    continue;
+                }
+                for (const auto& brand : brands) {
+                    if (brandMatches(data, brandOffset, brand)) {
+                        return true;
+                    }
                 }
             }
+            return false;
         }
+
+        if (boxSize >= scanLimit - boxOffset) {
+            break;
+        }
+        boxOffset += static_cast<size_t>(boxSize);
     }
 
     return false;

@@ -90,12 +90,28 @@ inline std::vector<uint8_t> largestIcon(Bytes b) {
     if (b.size() < 6 || b[0] || b[1] || b[3] || (b[2] != 1 && b[2] != 2)) return {};
     size_t count = b[4] | size_t(b[5]) << 8;
     if (!count || count > (b.size() - 6) / 16) return {};
-    size_t best = 0, area = 0;
+    size_t best = 0, area = 0, bestBpp = 0, bestLength = 0;
     for (size_t i = 0; i < count; ++i) {
         size_t p = 6 + i * 16, offset = le32(b, p + 12), length = le32(b, p + 8);
         if (offset > b.size() || length > b.size() - offset || !length) continue;
         size_t pixels = size_t(b[p] ? b[p] : 256) * (b[p + 1] ? b[p + 1] : 256);
-        if (pixels > area) { best = p; area = pixels; }
+        size_t bpp = 0;
+        if (length >= 8 && b[offset] == 0x89 && b[offset + 1] == 'P' &&
+            b[offset + 2] == 'N' && b[offset + 3] == 'G') {
+            bpp = 32;
+        }
+        else if (length >= 16 && le32(b, offset) >= 40) {
+            bpp = b[offset + 14] | (size_t(b[offset + 15]) << 8);
+        }
+        else if (b[2] == 1) {
+            bpp = b[p + 6] | (size_t(b[p + 7]) << 8);
+        }
+        if (pixels > area || (pixels == area && (bpp > bestBpp || (bpp == bestBpp && length > bestLength)))) {
+            best = p;
+            area = pixels;
+            bestBpp = bpp;
+            bestLength = length;
+        }
     }
     if (!area) return {};
     std::vector<uint8_t> result(b.begin(), b.begin() + 6);
@@ -123,7 +139,35 @@ template<class Decode>
 std::vector<Bitmap> decodeIcns(Bytes b, Decode decode) {
     std::vector<IcnsEntry> entries;
     if (!parseIcns(b, entries)) return {};
+    // 预建 4 种旧版 8-bit 掩码索引，避免每个旧图标都遍历全部条目产生 O(N^2 * pixels) CPU DoS。
+    struct MaskSlot {
+        bool present = false;
+        bool invalid = false;
+        Bytes data;
+    };
+    MaskSlot masks[4]{}; // 0: s8mk(16), 1: l8mk(32), 2: h8mk(48), 3: t8mk(128)
+    auto maskIndex = [](std::string_view type) -> int {
+        if (type == "s8mk") return 0;
+        if (type == "l8mk") return 1;
+        if (type == "h8mk") return 2;
+        if (type == "t8mk") return 3;
+        return -1;
+    };
+    constexpr size_t kMaskCounts[4] = { 16u * 16u, 32u * 32u, 48u * 48u, 128u * 128u };
+    for (const auto& m : entries) {
+        const int idx = maskIndex(m.type);
+        if (idx < 0) continue;
+        if (m.data.size() != kMaskCounts[idx]) {
+            masks[idx].invalid = true;
+        }
+        else if (!masks[idx].present) {
+            masks[idx].present = true;
+            masks[idx].data = m.data;
+        }
+    }
+
     std::vector<Bitmap> result;
+    constexpr size_t kMaxIcnsBytes = 128ull << 20;
     size_t totalBytes = 0;
     for (const auto& e : entries) {
         Bitmap img;
@@ -132,8 +176,8 @@ std::vector<Bitmap> decodeIcns(Bytes b, Decode decode) {
             e.type == "ic08" || e.type == "ic09" || e.type == "ic10" || e.type == "ic11" ||
             e.type == "ic12" || e.type == "ic13" || e.type == "ic14" || e.type == "icsb" || e.type == "icsB") {
             if (decode(e.data, img)) {
+                if (img.bgra.size() > kMaxIcnsBytes - totalBytes) return {};
                 totalBytes += img.bgra.size();
-                if (totalBytes > (128ull << 20)) return {};
                 result.push_back(std::move(img));
             }
             continue;
@@ -149,13 +193,14 @@ std::vector<Bitmap> decodeIcns(Bytes b, Decode decode) {
                 img.bgra[i * 4] = img.bgra[i * 4 + 1] = img.bgra[i * 4 + 2] = e.data[i / 8] & bit ? 0 : 255;
                 img.bgra[i * 4 + 3] = e.data[plane + i / 8] & bit ? 255 : 0;
             }
+            if (img.bgra.size() > kMaxIcnsBytes - totalBytes) return {};
             totalBytes += img.bgra.size();
-            if (totalBytes > (128ull << 20)) return {};
             result.push_back(std::move(img));
             continue;
         }
-        int side = e.type == "is32" ? 16 : e.type == "il32" ? 32 : e.type == "ih32" ? 48 : e.type == "it32" ? 128 : 0;
-        if (!side) continue;
+        int slot = e.type == "is32" ? 0 : e.type == "il32" ? 1 : e.type == "ih32" ? 2 : e.type == "it32" ? 3 : -1;
+        if (slot < 0) continue;
+        int side = slot == 0 ? 16 : slot == 1 ? 32 : slot == 2 ? 48 : 128;
         size_t count = size_t(side) * side;
         img.width = img.height = side;
         img.bgra.assign(count * 4, 255);
@@ -189,14 +234,15 @@ std::vector<Bitmap> decodeIcns(Bytes b, Decode decode) {
             }
             ok = ok && p == data.size();
         }
-        std::string_view mask = side == 16 ? "s8mk" : side == 32 ? "l8mk" : side == 48 ? "h8mk" : "t8mk";
-        for (const auto& m : entries) if (m.type == mask) {
-            if (m.data.size() != count) { ok = false; break; }
-            for (size_t i = 0; i < count; ++i) img.bgra[i * 4 + 3] = m.data[i];
+        if (masks[slot].invalid) {
+            ok = false;
+        }
+        else if (masks[slot].present) {
+            for (size_t i = 0; i < count; ++i) img.bgra[i * 4 + 3] = masks[slot].data[i];
         }
         if (ok) {
+            if (img.bgra.size() > kMaxIcnsBytes - totalBytes) return {};
             totalBytes += img.bgra.size();
-            if (totalBytes > (128ull << 20)) return {};
             result.push_back(std::move(img));
         }
     }

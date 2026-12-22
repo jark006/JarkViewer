@@ -98,6 +98,9 @@ public:
     // 拖动松手后要等它落位再恢复播放，否则会先按错位置出一小段声
     bool seekLandingPending() const noexcept;
 
+    // 异步 seek 命令是否仍在等待视频/音频线程处理（纯音频切轨时需等 audioAppliedSerial 追平再恢复播放）
+    bool seekPending() const noexcept;
+
     // 暂停中单帧前进/后退（direction = +1 / -1）：以当前帧时间戳移一帧，
     // 内部走同一条精确 seek 路径。播放中调用会先暂停。
     bool stepFrame(int direction);

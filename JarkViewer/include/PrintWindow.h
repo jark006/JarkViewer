@@ -59,7 +59,12 @@ public:
 
     void close() {
         visible_ = false;
+        // 关闭时立即释放原图/预览位图与槽 1 纹理，避免 16K 图关闭后继续占用数百 MB 内存与显存。
+        sourceImage_.release();
+        previewImage_.release();
         previewTexture_ = 0;
+        previewDirty_ = true;
+        jark::ui::UiHost::instance().releaseTexture(1);
         jark::ui::UiHost::instance().requestUiFrames();
     }
 

@@ -43,9 +43,8 @@ def fixture(version, mode, depth, compression, alpha=False, spot=False, tagged=F
     expected = np.concatenate([rgb, ((opacity * 255 + maximum // 2) // maximum
                                      if alpha else np.full((height, width), 255))[..., None]], axis=-1).astype(np.uint8)
     if alpha:
-        if mode != 4:
-            channels = [(c * opacity + maximum // 2) // maximum + maximum - opacity for c in channels]
-            expected[opacity == 0, :3] = 0
+        channels = [(c * opacity + maximum // 2) // maximum + maximum - opacity for c in channels]
+        expected[opacity == 0, :3] = 0
         channels.append(opacity)
     if spot:
         channels.append(np.zeros((height, width), np.uint16))

@@ -14,9 +14,10 @@ enum class Blend { Normal, Multiply, Screen, Overlay, Darken, Lighten, Dodge, Bu
     Addition, Subtract, Divide, GrainExtract, GrainMerge, LinearBurn, HsvHue, HsvSaturation, HsvValue,
     HslColor, LegacySoftLight };
 
-inline double linear(double x) { return x <= .04045 ? x / 12.92 : std::pow((x + .055) / 1.055, 2.4); }
-inline double nonlinear(double x) { return x <= .0031308 ? x * 12.92 : 1.055 * std::pow(x, 1 / 2.4) - .055; }
-inline uint8_t byte(double x) { return uint8_t(std::lround(std::clamp(x, 0.0, 1.0) * 255)); }
+inline double clampUnit(double x) noexcept { return std::isfinite(x) ? std::clamp(x, 0.0, 1.0) : 0.0; }
+inline double linear(double x) { x = clampUnit(x); return x <= .04045 ? x / 12.92 : std::pow((x + .055) / 1.055, 2.4); }
+inline double nonlinear(double x) { x = clampUnit(x); return x <= .0031308 ? x * 12.92 : 1.055 * std::pow(x, 1 / 2.4) - .055; }
+inline uint8_t byte(double x) { return uint8_t(std::lround(clampUnit(x) * 255)); }
 
 using Color = std::array<double, 3>;
 struct ToneTransfer {
@@ -24,15 +25,17 @@ struct ToneTransfer {
     double (*decode)(void*, int, double);
     double (*encode)(void*, int, double);
 };
-inline double decodeTone(const ToneTransfer* tone, int channel, double value) { return tone ? tone->decode(tone->context, channel, value) : linear(value); }
-inline double encodeTone(const ToneTransfer* tone, int channel, double value) { return tone ? tone->encode(tone->context, channel, value) : nonlinear(value); }
+inline double decodeTone(const ToneTransfer* tone, int channel, double value) { return clampUnit(tone ? tone->decode(tone->context, channel, value) : linear(value)); }
+inline double encodeTone(const ToneTransfer* tone, int channel, double value) { return clampUnit(tone ? tone->encode(tone->context, channel, value) : nonlinear(value)); }
 inline double luminance(const Color& c) { return .3 * c[0] + .59 * c[1] + .11 * c[2]; }
 inline double saturation(const Color& c) { return *std::max_element(c.begin(), c.end()) - *std::min_element(c.begin(), c.end()); }
 inline Color setLum(Color c, double value) {
+    value = clampUnit(value);
     double delta = value - luminance(c); for (auto& v : c) v += delta;
     double low = *std::min_element(c.begin(), c.end()), high = *std::max_element(c.begin(), c.end());
-    if (low < 0) for (auto& v : c) v = value + (v - value) * value / (value - low);
-    if (high > 1) for (auto& v : c) v = value + (v - value) * (1 - value) / (high - value);
+    if (low < 0 && value > low) for (auto& v : c) v = value + (v - value) * value / (value - low);
+    if (high > 1 && high > value) for (auto& v : c) v = value + (v - value) * (1 - value) / (high - value);
+    for (auto& v : c) v = clampUnit(v);
     return c;
 }
 inline Color setSat(Color c, double value) {
@@ -54,11 +57,17 @@ inline Color rgbToHsv(Color c) {
     return { hue, hi ? delta / hi : 0, hi };
 }
 inline Color hsvToRgb(Color c) {
-    double h = c[0] * 6, f = h - std::floor(h), p = c[2] * (1 - c[1]);
-    double q = c[2] * (1 - c[1] * f), t = c[2] * (1 - c[1] * (1 - f));
-    switch (int(h) % 6) {
-    case 0: return { c[2], t, p }; case 1: return { q, c[2], p }; case 2: return { p, c[2], t };
-    case 3: return { p, q, c[2] }; case 4: return { t, p, c[2] }; default: return { c[2], p, q };
+    double hue = std::isfinite(c[0]) ? c[0] - std::floor(c[0]) : 0.0;
+    double sat = clampUnit(c[1]);
+    double val = clampUnit(c[2]);
+    double h = hue * 6.0;
+    int sector = static_cast<int>(std::floor(h));
+    if (sector < 0 || sector >= 6) sector = 0;
+    double f = h - std::floor(h), p = val * (1 - sat);
+    double q = val * (1 - sat * f), t = val * (1 - sat * (1 - f));
+    switch (sector) {
+    case 0: return { val, t, p }; case 1: return { q, val, p }; case 2: return { p, val, t };
+    case 3: return { p, q, val }; case 4: return { t, p, val }; default: return { val, p, q };
     }
 }
 
@@ -97,7 +106,7 @@ inline Color blend(Color b, Color s, Blend mode) {
         case Blend::Burn: value = x == 1 ? 1 : y == 0 ? 0 : 1 - (1 - x) / y; break;
         case Blend::HardLight: value = y <= .5 ? 2 * x * y : 1 - 2 * (1 - x) * (1 - y); break;
         case Blend::SoftLight: value = y <= .5 ? x - (1 - 2 * y) * x * (1 - x) :
-            x + (2 * y - 1) * ((x <= .25 ? ((16 * x - 12) * x + 4) * x : std::sqrt(x)) - x); break;
+            x + (2 * y - 1) * ((x <= .25 ? ((16 * x - 12) * x + 4) * x : std::sqrt((std::max)(0.0, x))) - x); break;
         case Blend::Difference: value = std::abs(x - y); break;
         case Blend::Exclusion: value = x + y - 2 * x * y; break;
         case Blend::Addition: value = x + y; break;

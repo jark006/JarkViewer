@@ -1166,8 +1166,21 @@ bool decodeBlpDxt(const uint8_t* data, size_t size, uint32_t width, uint32_t hei
 
 bool decodeBlpPalette(const uint8_t* indices, size_t indexCount, const uint8_t* alphaData, size_t alphaSize,
     int alphaDepth, const uint32_t* palette, uint32_t width, uint32_t height, ThumbBitmap& out) {
+    if (!checkedDimensions(width, height)) {
+        return false;
+    }
     const size_t pixelCount = static_cast<size_t>(width) * height;
-    if (indexCount < pixelCount || !checkedDimensions(width, height)) {
+    if (indexCount < pixelCount) {
+        return false;
+    }
+    if (alphaDepth != 0 && alphaDepth != 1 && alphaDepth != 4 && alphaDepth != 8) {
+        return false;
+    }
+    const size_t requiredAlphaBytes = alphaDepth == 1 ? ((pixelCount + 7) / 8)
+        : alphaDepth == 4 ? ((pixelCount + 1) / 2)
+        : alphaDepth == 8 ? pixelCount
+        : 0;
+    if (requiredAlphaBytes > 0 && (!alphaData || alphaSize < requiredAlphaBytes)) {
         return false;
     }
 
@@ -1234,11 +1247,12 @@ bool decodeBlpJpeg(const uint8_t* header, size_t headerSize, const uint8_t* body
     return decodeWic(jpeg, out) || decodeStb(jpeg, out);
 }
 
-bool firstMip(const uint32_t (&offsets)[16], const uint32_t (&sizes)[16], uint32_t& offset, uint32_t& size) noexcept {
+bool firstMip(const uint32_t (&offsets)[16], const uint32_t (&sizes)[16], uint32_t& offset, uint32_t& size, int& mipIdx) noexcept {
     for (int i = 0; i < 16; ++i) {
         if (offsets[i] != 0 && sizes[i] != 0) {
             offset = offsets[i];
             size = sizes[i];
+            mipIdx = i;
             return true;
         }
     }
@@ -1263,9 +1277,15 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
         std::memcpy(&header, data.data(), sizeof(header));
         uint32_t mipOffset = 0;
         uint32_t mipSize = 0;
+        int mipIdx = 0;
         if (!checkedDimensions(header.width, header.height) ||
-            !firstMip(header.mipmapOffset, header.mipmapSize, mipOffset, mipSize) ||
+            !firstMip(header.mipmapOffset, header.mipmapSize, mipOffset, mipSize, mipIdx) ||
             !rangeInside(data.size(), mipOffset, mipSize)) {
+            return false;
+        }
+        const uint32_t mipWidth = (std::max)(1u, header.width >> mipIdx);
+        const uint32_t mipHeight = (std::max)(1u, header.height >> mipIdx);
+        if (!checkedDimensions(mipWidth, mipHeight)) {
             return false;
         }
 
@@ -1290,7 +1310,7 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
                 return false;
             }
 
-            const size_t pixelCount = static_cast<size_t>(header.width) * header.height;
+            const size_t pixelCount = static_cast<size_t>(mipWidth) * mipHeight;
             const uint8_t* alphaData = nullptr;
             size_t alphaSize = 0;
             int alphaDepth = 0;
@@ -1305,7 +1325,7 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
             std::array<uint32_t, 256> palette{};
             std::memcpy(palette.data(), data.data() + paletteOffset, paletteBytes);
             return decodeBlpPalette(mipData, mipSize, alphaData, alphaSize, alphaDepth,
-                palette.data(), header.width, header.height, out);
+                palette.data(), mipWidth, mipHeight, out);
         }
 
         return false;
@@ -1320,9 +1340,15 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
         std::memcpy(&header, data.data(), sizeof(header));
         uint32_t mipOffset = 0;
         uint32_t mipSize = 0;
+        int mipIdx = 0;
         if (!checkedDimensions(header.width, header.height) ||
-            !firstMip(header.mipmapOffset, header.mipmapSize, mipOffset, mipSize) ||
+            !firstMip(header.mipmapOffset, header.mipmapSize, mipOffset, mipSize, mipIdx) ||
             !rangeInside(data.size(), mipOffset, mipSize)) {
+            return false;
+        }
+        const uint32_t mipWidth = (std::max)(1u, header.width >> mipIdx);
+        const uint32_t mipHeight = (std::max)(1u, header.height >> mipIdx);
+        if (!checkedDimensions(mipWidth, mipHeight)) {
             return false;
         }
 
@@ -1334,7 +1360,7 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
                 return false;
             }
 
-            const size_t pixelCount = static_cast<size_t>(header.width) * header.height;
+            const size_t pixelCount = static_cast<size_t>(mipWidth) * mipHeight;
             const uint8_t* alphaData = nullptr;
             size_t alphaSize = 0;
             if (header.alphaDepth > 0 && mipSize > pixelCount) {
@@ -1345,7 +1371,7 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
             std::array<uint32_t, 256> palette{};
             std::memcpy(palette.data(), data.data() + paletteOffset, paletteBytes);
             return decodeBlpPalette(mipData, mipSize, alphaData, alphaSize, header.alphaDepth,
-                palette.data(), header.width, header.height, out);
+                palette.data(), mipWidth, mipHeight, out);
         }
 
         if (header.encoding == 2) {
@@ -1355,7 +1381,7 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
             else if (header.alphaEncoding == 7) dxtType = 5;
             else return false;
 
-            if (!decodeBlpDxt(mipData, mipSize, header.width, header.height, dxtType, out)) {
+            if (!decodeBlpDxt(mipData, mipSize, mipWidth, mipHeight, dxtType, out)) {
                 return false;
             }
             if (dxtType == 1 && header.alphaDepth == 0) {
@@ -1368,7 +1394,7 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
         }
 
         if (header.encoding == 3) {
-            return decodeBlpRawBgra(mipData, mipSize, header.width, header.height, out);
+            return decodeBlpRawBgra(mipData, mipSize, mipWidth, mipHeight, out);
         }
     }
 

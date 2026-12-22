@@ -4,31 +4,103 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <vector>
 
 namespace jark {
 
 cv::Mat toBgrImage(const cv::Mat& image) {
-    if (image.empty())
+    if (image.empty() || image.channels() < 1 || image.channels() > 4)
         return {};
 
-    switch (image.channels()) {
+    // 先归一化至 CV_8U，避免非 8 位图像（如 CV_16U/CV_32F）按 uchar 错读像素缓冲。
+    const int channels = image.channels();
+    const int u8Type = CV_MAKETYPE(CV_8U, channels);
+    cv::Mat u8;
+    switch (image.depth()) {
+    case CV_8U:
+        u8 = image;
+        break;
+    case CV_16U:
+        image.convertTo(u8, u8Type, 255.0 / 65535.0);
+        break;
+    case CV_8S:
+        image.convertTo(u8, u8Type, 1.0, 128.0);
+        break;
+    case CV_16S:
+        image.convertTo(u8, u8Type, 255.0 / 65535.0, 128.0);
+        break;
+    default: {
+        cv::Mat f32;
+        image.convertTo(f32, CV_MAKETYPE(CV_32F, channels));
+        float minVal = (std::numeric_limits<float>::infinity)();
+        float maxVal = -(std::numeric_limits<float>::infinity)();
+        const int rowElems = f32.cols * channels;
+        for (int y = 0; y < f32.rows; ++y) {
+            float* row = f32.ptr<float>(y);
+            for (int i = 0; i < rowElems; ++i) {
+                if (!std::isfinite(row[i])) {
+                    row[i] = 0.0f;
+                }
+                else {
+                    if (row[i] < minVal) minVal = row[i];
+                    if (row[i] > maxVal) maxVal = row[i];
+                }
+            }
+        }
+        if (!std::isfinite(minVal) || !std::isfinite(maxVal)) {
+            u8 = cv::Mat::zeros(image.size(), u8Type);
+        }
+        else if (minVal >= 0.0f && maxVal <= 1.0f) {
+            f32.convertTo(u8, u8Type, 255.0);
+        }
+        else if (maxVal == minVal) {
+            f32.convertTo(u8, u8Type, 0.0, 127.5);
+        }
+        else {
+            const double span = static_cast<double>(maxVal) - static_cast<double>(minVal);
+            f32.convertTo(u8, u8Type, 255.0 / span, -static_cast<double>(minVal) * 255.0 / span);
+        }
+        break;
+    }
+    }
+
+    switch (channels) {
     case 1: {
         cv::Mat bgr;
-        cv::cvtColor(image, bgr, cv::COLOR_GRAY2BGR);
+        cv::cvtColor(u8, bgr, cv::COLOR_GRAY2BGR);
+        return bgr;
+    }
+    case 2: {
+        // 灰度 + Alpha：按白底做 source-over 合成
+        cv::Mat bgr(u8.rows, u8.cols, CV_8UC3);
+        for (int y = 0; y < u8.rows; ++y) {
+            const auto* source = u8.ptr<uchar>(y);
+            auto* target = bgr.ptr<uchar>(y);
+            for (int x = 0; x < u8.cols; ++x) {
+                const int gray = source[x * 2];
+                const int alpha = source[x * 2 + 1];
+                const auto blended = static_cast<uchar>((gray * alpha + 255 * (255 - alpha) + 127) / 255);
+                target[x * 3] = blended;
+                target[x * 3 + 1] = blended;
+                target[x * 3 + 2] = blended;
+            }
+        }
         return bgr;
     }
     case 3:
-        return image.clone();
+        return u8.data == image.data ? u8.clone() : u8;
     case 4: {
         // Alpha 与白底混合（打印/转换场景下纸张是白的）
-        cv::Mat bgr(image.rows, image.cols, CV_8UC3);
-        for (int y = 0; y < image.rows; ++y) {
-            const auto* source = image.ptr<uchar>(y);
+        cv::Mat bgr(u8.rows, u8.cols, CV_8UC3);
+        for (int y = 0; y < u8.rows; ++y) {
+            const auto* source = u8.ptr<uchar>(y);
             auto* target = bgr.ptr<uchar>(y);
-            for (int x = 0; x < image.cols; ++x) {
+            for (int x = 0; x < u8.cols; ++x) {
                 const int alpha = source[x * 4 + 3];
+                const int invAlpha = 255 - alpha;
                 for (int c = 0; c < 3; ++c)
-                    target[x * 3 + c] = static_cast<uchar>((source[x * 4 + c] * alpha + 255 * (255 - alpha) + 255) >> 8);
+                    target[x * 3 + c] = static_cast<uchar>((source[x * 4 + c] * alpha + 255 * invAlpha + 127) / 255);
             }
         }
         return bgr;
@@ -95,6 +167,9 @@ cv::Mat balancedImageBrightness(const cv::Mat& inputImage) {
 }
 
 void floydSteinbergDithering(cv::Mat& image) {
+    if (image.empty() || image.type() != CV_8UC3)
+        return;
+
     cv::cvtColor(image, image, cv::COLOR_BGR2GRAY);
 
     const int height = image.rows;
@@ -130,6 +205,11 @@ void floydSteinbergDithering(cv::Mat& image) {
 void applyImageAdjustments(cv::Mat& image, int brightness, int contrast, uint32_t colorMode, bool invertColors) {
     if (image.empty())
         return;
+    if (image.type() != CV_8UC3) {
+        image = toBgrImage(image);
+        if (image.empty())
+            return;
+    }
 
     switch (static_cast<ColorMode>(colorMode)) {
     case ColorMode::Gray:

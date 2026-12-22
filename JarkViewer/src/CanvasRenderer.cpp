@@ -107,17 +107,21 @@ cv::Point2d comparisonPanCenter(cv::Point2d center, cv::Size imageSize, int rota
     if (imageSize.empty() || viewportSize.empty())
         return { 0.5, 0.5 };
 
-    const auto view = comparisonViewState(imageSize, rotation, viewportSize, fitRelativeZoom, center);
+    const cv::Point2d safeCenter{
+        std::isfinite(center.x) ? std::clamp(center.x, 0.0, 1.0) : 0.5,
+        std::isfinite(center.y) ? std::clamp(center.y, 0.0, 1.0) : 0.5
+    };
+    const auto view = comparisonViewState(imageSize, rotation, viewportSize, fitRelativeZoom, safeCenter);
     const auto geometry = imageGeometry(view, viewportSize);
     const auto panAxis = [](double position, int movement, double rendered, int viewport) {
-        if (rendered <= viewport)
+        if (!std::isfinite(rendered) || rendered <= viewport)
             return 0.5;
         const double halfVisible = viewport / (2.0 * rendered);
         return std::clamp(position - movement / rendered, halfVisible, 1.0 - halfVisible);
     };
     return {
-        panAxis(center.x, delta.x, geometry.renderedSize.width, viewportSize.width),
-        panAxis(center.y, delta.y, geometry.renderedSize.height, viewportSize.height)
+        panAxis(safeCenter.x, delta.x, geometry.renderedSize.width, viewportSize.width),
+        panAxis(safeCenter.y, delta.y, geometry.renderedSize.height, viewportSize.height)
     };
 }
 
@@ -179,7 +183,7 @@ namespace {
         const int canvasH = canvas.rows;
         const int canvasW = canvas.cols;
 
-        if (srcH <= 0 || srcW <= 0)
+        if (srcH <= 0 || srcW <= 0 || canvasH <= 0 || canvasW <= 0 || canvas.type() != CV_8UC4)
             return;
 
         // 主画布与鸟瞰共用几何；位图尺寸仍只决定采样密度。
@@ -221,33 +225,37 @@ namespace {
             view.slideX, view.slideY,
             xStart, yStart, xEnd, yEnd, canvasW, canvasH, srcScaleX, srcScaleY);
 
-        uint32_t* ptrStart = (uint32_t*)canvas.ptr();
-        uint32_t* ptrEnd = ptrStart + canvasH * canvasW;
-        std::fill(ptrStart, ptrEnd, canvasBackgroundColor());
+        const uint32_t bgColor = canvasBackgroundColor();
+        for (int y = 0; y < canvasH; ++y) {
+            uint32_t* row = canvas.ptr<uint32_t>(y);
+            std::fill(row, row + canvasW, bgColor);
+        }
 
         if (view.border) { // 普通图像  画边框（主页/解码失败的界面画面不画）
             const uint32_t lineColor = 0xFF808080;
-            if (0 < xStart and xStart < canvasW) {
+            if (0 < xStart && xStart < canvasW) {
                 const int yMax = (std::min)(yEnd + 1, canvasH);
                 for (int y = (std::max)(yStart - 1, 0); y < yMax; y++) {
-                    ((uint32_t*)canvas.ptr())[y * canvasW + xStart - 1] = lineColor;
+                    canvas.ptr<uint32_t>(y)[xStart - 1] = lineColor;
                 }
             }
-            if (0 < xEnd and xEnd < canvasW) {
+            if (0 < xEnd && xEnd < canvasW) {
                 const int yMax = (std::min)(yEnd + 1, canvasH);
                 for (int y = (std::max)(yStart - 1, 0); y < yMax; y++) {
-                    ((uint32_t*)canvas.ptr())[y * canvasW + xEnd] = lineColor;
+                    canvas.ptr<uint32_t>(y)[xEnd] = lineColor;
                 }
             }
 
-            if (0 < yStart and yStart < canvasH) {
+            if (0 < yStart && yStart < canvasH) {
+                uint32_t* row = canvas.ptr<uint32_t>(yStart - 1);
                 for (int x = xStart; x < xEnd; x++) {
-                    ((uint32_t*)canvas.ptr())[(yStart - 1) * canvasW + x] = lineColor;
+                    row[x] = lineColor;
                 }
             }
-            if (0 < yEnd and yEnd < canvasH) {
+            if (0 < yEnd && yEnd < canvasH) {
+                uint32_t* row = canvas.ptr<uint32_t>(yEnd);
                 for (int x = xStart; x < xEnd; x++) {
-                    ((uint32_t*)canvas.ptr())[yEnd * canvasW + x] = lineColor;
+                    row[x] = lineColor;
                 }
             }
         }
@@ -265,7 +273,7 @@ namespace {
         switch (srcImg.type()) {
         case CV_8UC4: {
             concurrency::parallel_for(yStart, yEnd, [&](int y) {
-                auto ptr = ((uint32_t*)canvas.ptr()) + y * canvasW;
+                auto ptr = canvas.ptr<uint32_t>(y);
                 const int srcY = clampCoord(static_cast<double>(static_cast<int64_t>(y) - sampleDeltaH) * zoomInvertY, srcH - 1);
 
                 switch (rotation) {
@@ -299,7 +307,7 @@ namespace {
 
         case CV_8UC3: {
             concurrency::parallel_for(yStart, yEnd, [&](int y) {
-                auto ptr = ((uint32_t*)canvas.ptr()) + y * canvasW;
+                auto ptr = canvas.ptr<uint32_t>(y);
                 const int srcY = clampCoord(static_cast<double>(static_cast<int64_t>(y) - sampleDeltaH) * zoomInvertY, srcH - 1);
 
                 switch (rotation) {
@@ -333,7 +341,7 @@ namespace {
 
         case CV_8UC1: {
             concurrency::parallel_for(yStart, yEnd, [&](int y) {
-                auto ptr = ((uint32_t*)canvas.ptr()) + y * canvasW;
+                auto ptr = canvas.ptr<uint32_t>(y);
                 const int srcY = clampCoord(static_cast<double>(static_cast<int64_t>(y) - sampleDeltaH) * zoomInvertY, srcH - 1);
 
                 switch (rotation) {

@@ -437,10 +437,21 @@ $playerFrameWait = [regex]::Match($videoPlayerCpp, '(?ms)DWORD VideoPlayerApp::f
 Report (($viewerFrameWait -ne '') -and ($playerFrameWait -ne '') -and ($viewerFrameWait -notmatch 'anyWindowVisible\(\)') -and ($playerFrameWait -notmatch 'hasVisibleWindows\(\)')) `
     "静止模态窗口不强制看图/播放器主循环以显示刷新率持续空刷"
 
-# 20. 安全加固基线（H-01 / H-07 / H-36 / H-40）：栈保护 /GS、FFmpeg 禁网、缩略图解包无预读线程、主窗禁 detach。
+# 20. 安全加固基线（H-01 / H-07 / H-36 / H-40 / M-39）：栈保护 /GS、禁用 /fp:fast、完整应用清单、FFmpeg 禁网、缩略图解包无预读线程、主窗禁 detach。
 Report (($viewerProject -notmatch '<BufferSecurityCheck>false</BufferSecurityCheck>') -and
     ($thumbnailProject -notmatch '<BufferSecurityCheck>false</BufferSecurityCheck>')) `
     "两个工程均未关闭缓冲区安全检查 /GS"
+Report (($viewerProject -notmatch '<FloatingPointModel>Fast</FloatingPointModel>') -and
+    ($thumbnailProject -notmatch '<FloatingPointModel>Fast</FloatingPointModel>')) `
+    "两个工程均不使用 /fp:fast（保证 std::isfinite 等 IEEE 754 安全门禁语义）"
+$manifestPath = Join-Path $Root "JarkViewer/JarkViewer.manifest"
+$manifestXml = if (Test-Path -LiteralPath $manifestPath) { Get-Content -Raw -LiteralPath $manifestPath -Encoding UTF8 } else { "" }
+Report (($viewerProject -match 'JarkViewer\.manifest') -and
+    ($manifestXml -match 'level="asInvoker"') -and
+    ($manifestXml -match 'PerMonitorV2') -and
+    ($manifestXml -match '<longPathAware[^>]*>true</longPathAware>') -and
+    ($manifestXml -match '\{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a\}')) `
+    "JarkViewer 应用清单完整配置 asInvoker / PerMonitorV2 / longPathAware / Win10-11 supportedOS"
 Report (($decoderCpp -notmatch 'avformat_network_init') -and ($decoderCpp -match 'rawContext->io_open\s*=')) `
     "MediaDecoder 不初始化 FFmpeg 网络层并绑定 io_open 拦截回调"
 $thumbServiceCpp = Read-Source "JarkViewer/src/ThumbnailService.cpp"

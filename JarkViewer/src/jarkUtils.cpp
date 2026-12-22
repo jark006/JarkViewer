@@ -14,6 +14,9 @@
 
 #include <cstdint>
 #include <atomic>
+#include <cctype>
+#include <cmath>
+#include <cwctype>
 #include <fstream>
 #include <mutex>
 #include <unordered_set>
@@ -276,30 +279,55 @@ static inline std::string unicodeToUTF8(uint32_t codePoint) {
 }
 
 std::string jarkUtils::convertUnicodeEscapesToUTF8(string_view str) {
+    auto parseHex4 = [&](size_t pos, uint32_t& out) -> bool {
+        if (pos + 4 > str.length())
+            return false;
+        uint32_t value = 0;
+        for (size_t k = 0; k < 4; ++k) {
+            const unsigned char ch = static_cast<unsigned char>(str[pos + k]);
+            if (!std::isxdigit(ch))
+                return false;
+            value <<= 4;
+            if (ch >= '0' && ch <= '9')
+                value |= static_cast<uint32_t>(ch - '0');
+            else if (ch >= 'a' && ch <= 'f')
+                value |= static_cast<uint32_t>(ch - 'a' + 10);
+            else
+                value |= static_cast<uint32_t>(ch - 'A' + 10);
+        }
+        out = value;
+        return true;
+    };
+
     std::string result;
+    result.reserve(str.length());
 
     for (size_t i = 0; i < str.length(); ++i) {
-        if (i + 5 < str.length() &&
-            str[i] == '\\' && str[i + 1] == 'u') {
-
-            std::string hexStr(str.substr(i + 2, 4));
-
-            bool validHex = true;
-            for (char c : hexStr) {
-                if (!isxdigit(c)) {
-                    validHex = false;
-                    break;
+        uint32_t codePoint = 0;
+        if (i + 5 < str.length() && str[i] == '\\' && str[i + 1] == 'u' &&
+            parseHex4(i + 2, codePoint)) {
+            if (codePoint >= 0xD800 && codePoint <= 0xDBFF) {
+                uint32_t lowSurrogate = 0;
+                if (i + 11 < str.length() && str[i + 6] == '\\' && str[i + 7] == 'u' &&
+                    parseHex4(i + 8, lowSurrogate) &&
+                    lowSurrogate >= 0xDC00 && lowSurrogate <= 0xDFFF) {
+                    const uint32_t combined = 0x10000u +
+                        ((codePoint - 0xD800u) << 10) + (lowSurrogate - 0xDC00u);
+                    result += unicodeToUTF8(combined);
+                    i += 11;
+                    continue;
                 }
+                result += unicodeToUTF8(0xFFFDu);
+                i += 5;
+                continue;
             }
-
-            if (validHex) {
-                uint32_t codePoint = std::stoul(hexStr, nullptr, 16);
-                result += unicodeToUTF8(codePoint);
-                i += 5; // 跳过已处理的字符
+            if (codePoint >= 0xDC00 && codePoint <= 0xDFFF) {
+                result += unicodeToUTF8(0xFFFDu);
+                i += 5;
+                continue;
             }
-            else {
-                result.push_back(str[i]);
-            }
+            result += unicodeToUTF8(codePoint);
+            i += 5; // 跳过已处理的字符
         }
         else {
             result.push_back(str[i]);
@@ -343,10 +371,11 @@ std::string jarkUtils::size2Str(const size_t fileSize) {
 }
 
 std::string jarkUtils::timeStamp2Str(time_t timeStamp) {
-    timeStamp += 8ULL * 3600; // UTC+8
-    std::tm* ptm = std::gmtime(&timeStamp);
+    std::tm tmBuf{};
+    if (localtime_s(&tmBuf, &timeStamp) != 0)
+        return {};
     std::stringstream ss;
-    ss << std::put_time(ptm, "%Y-%m-%d %H:%M:%S UTC+8");
+    ss << std::put_time(&tmBuf, "%Y-%m-%d %H:%M:%S");
     return ss.str();
 }
 
@@ -473,26 +502,60 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
         return;
     }
 
+    cv::Mat normalizedImage;
     cv::Mat processedImage;
 
-    // 转换为BGRA格式
+    // 转换为 CV_8U + BGRA 格式，避免 16-bit/浮点矩阵按 8-bit 步长写入 DIB 越界或花屏。
     try {
-        if (image.channels() == 1) {
-            cv::cvtColor(image, processedImage, cv::COLOR_GRAY2BGRA);
+        if (image.depth() == CV_8U) {
+            normalizedImage = image;
         }
-        else if (image.channels() == 3) {
-            cv::cvtColor(image, processedImage, cv::COLOR_BGR2BGRA);
+        else if (image.depth() == CV_16U) {
+            image.convertTo(normalizedImage, CV_8U, 1.0 / 257.0);
         }
-        else if (image.channels() == 4) {
-            processedImage = image.clone();
+        else if (image.depth() == CV_32F || image.depth() == CV_64F) {
+            cv::Mat floatMat;
+            if (image.depth() == CV_32F)
+                floatMat = image.clone();
+            else
+                image.convertTo(floatMat, CV_32F);
+            const int channels = floatMat.channels();
+            double maxVal = 0.0;
+            for (int y = 0; y < floatMat.rows; ++y) {
+                float* row = floatMat.ptr<float>(y);
+                const size_t count = static_cast<size_t>(floatMat.cols) * channels;
+                for (size_t i = 0; i < count; ++i) {
+                    if (!std::isfinite(row[i]))
+                        row[i] = 0.0f;
+                    else if (row[i] > maxVal)
+                        maxVal = row[i];
+                }
+            }
+            const double scale = (maxVal > 1.0 && maxVal <= 255.0) ? 1.0 : 255.0;
+            cv::Mat clamped;
+            cv::min(cv::max(floatMat, 0.0f), static_cast<float>(scale == 1.0 ? 255.0 : 1.0), clamped);
+            clamped.convertTo(normalizedImage, CV_8U, scale);
+        }
+        else {
+            image.convertTo(normalizedImage, CV_8U);
+        }
+
+        if (normalizedImage.channels() == 1) {
+            cv::cvtColor(normalizedImage, processedImage, cv::COLOR_GRAY2BGRA);
+        }
+        else if (normalizedImage.channels() == 3) {
+            cv::cvtColor(normalizedImage, processedImage, cv::COLOR_BGR2BGRA);
+        }
+        else if (normalizedImage.channels() == 4) {
+            processedImage = normalizedImage.clone();
         }
         else {
             jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
-                wstringToUtf8(std::format(L"{} {}", getUIStringW(UIStringWideId::Channel).c_str(), image.channels())));
+                wstringToUtf8(std::format(L"{} {}", getUIStringW(UIStringWideId::Channel).c_str(), normalizedImage.channels())));
             return;
         }
     }
-    catch (const cv::Exception& e) {
+    catch (const std::exception& e) {
         jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
             jarkUtils::wstringToUtf8(jarkUtils::utf8ToWstring(e.what())));
         return;
@@ -501,6 +564,27 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
     // 检查并缩放图像（保持宽高比）
     if (!limitSizeTo16K(processedImage))
         return;
+
+    // 剪贴板同时放 CF_DIBV5 与 CF_DIB：限制总像素预算（<= 64M 像素，单份 DIB <= 256 MiB），
+    // 防止超大 16K 图同步 GlobalAlloc 超过 1~2 GiB 失败或触发内存尖峰。
+    constexpr uint64_t kMaxClipboardPixels = 64ULL * 1000 * 1000;
+    const uint64_t totalPixels = static_cast<uint64_t>(processedImage.cols) *
+        static_cast<uint64_t>(processedImage.rows);
+    if (totalPixels > kMaxClipboardPixels) {
+        const double scale = std::sqrt(static_cast<double>(kMaxClipboardPixels) / static_cast<double>(totalPixels));
+        const int newWidth = (std::max)(1, static_cast<int>(std::floor(processedImage.cols * scale)));
+        const int newHeight = (std::max)(1, static_cast<int>(std::floor(processedImage.rows * scale)));
+        try {
+            cv::Mat resized;
+            cv::resize(processedImage, resized, cv::Size(newWidth, newHeight), 0, 0, cv::INTER_AREA);
+            processedImage = std::move(resized);
+        }
+        catch (const std::exception& e) {
+            jark::ui::DialogService::instance().error(getUIString(UIStringId::Error),
+                jarkUtils::wstringToUtf8(jarkUtils::utf8ToWstring(e.what())));
+            return;
+        }
+    }
 
     const int width = processedImage.cols;
     const int height = processedImage.rows;
@@ -521,11 +605,11 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
         return;
     }
 
-    int dibStride = width * 4;
-    int imageDataSize = dibStride * height;
+    const size_t dibStride = static_cast<size_t>(width) * 4;
+    const size_t imageDataSize = dibStride * static_cast<size_t>(height);
 
     // 创建CF_DIBV5格式数据
-    int dibv5Size = sizeof(BITMAPV5HEADER) + imageDataSize;
+    const size_t dibv5Size = sizeof(BITMAPV5HEADER) + imageDataSize;
     HGLOBAL hDibV5 = GlobalAlloc(GMEM_MOVEABLE, dibv5Size);
     if (hDibV5) {
         LPVOID pDibV5 = GlobalLock(hDibV5);
@@ -540,7 +624,7 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
             pBmpV5Header->bV5Planes = 1;
             pBmpV5Header->bV5BitCount = 32;
             pBmpV5Header->bV5Compression = BI_BITFIELDS;
-            pBmpV5Header->bV5SizeImage = imageDataSize;
+            pBmpV5Header->bV5SizeImage = static_cast<DWORD>(imageDataSize);
             pBmpV5Header->bV5XPelsPerMeter = 0;
             pBmpV5Header->bV5YPelsPerMeter = 0;
             pBmpV5Header->bV5ClrUsed = 0;
@@ -560,8 +644,8 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
             BYTE* pImageData = static_cast<BYTE*>(pDibV5) + sizeof(BITMAPV5HEADER);
             for (int y = 0; y < height; y++) {
                 const BYTE* srcRow = processedImage.ptr<BYTE>(height - 1 - y);
-                BYTE* dstRow = pImageData + y * dibStride;
-                memcpy(dstRow, srcRow, width * 4ULL);
+                BYTE* dstRow = pImageData + static_cast<size_t>(y) * dibStride;
+                memcpy(dstRow, srcRow, dibStride);
             }
 
             GlobalUnlock(hDibV5);
@@ -580,7 +664,7 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
     flattenRGBAonWhite(processedImage);
 
     // 创建CF_DIB格式数据
-    int dibSize = sizeof(BITMAPINFOHEADER) + imageDataSize;
+    const size_t dibSize = sizeof(BITMAPINFOHEADER) + imageDataSize;
     HGLOBAL hDib = GlobalAlloc(GMEM_MOVEABLE, dibSize);
     if (hDib) {
         LPVOID pDib = GlobalLock(hDib);
@@ -595,14 +679,14 @@ void jarkUtils::copyImageToClipboard(const cv::Mat& image, wstring_view filePath
             pBmpHeader->biPlanes = 1;
             pBmpHeader->biBitCount = 32;
             pBmpHeader->biCompression = BI_RGB; // CF_DIB通常使用BI_RGB
-            pBmpHeader->biSizeImage = imageDataSize;
+            pBmpHeader->biSizeImage = static_cast<DWORD>(imageDataSize);
 
             // 复制图像数据
             BYTE* pImageData = static_cast<BYTE*>(pDib) + sizeof(BITMAPINFOHEADER);
             for (int y = 0; y < height; y++) {
                 const BYTE* srcRow = processedImage.ptr<BYTE>(height - 1 - y);
-                BYTE* dstRow = pImageData + y * dibStride;
-                memcpy(dstRow, srcRow, width * 4ULL);
+                BYTE* dstRow = pImageData + static_cast<size_t>(y) * dibStride;
+                memcpy(dstRow, srcRow, dibStride);
             }
 
             GlobalUnlock(hDib);
@@ -875,7 +959,7 @@ static bool isExt(const std::wstring& path, const std::wstring& ext) {
     std::wstring fileExt = path.substr(dotPos);
     return std::equal(fileExt.begin(), fileExt.end(), ext.begin(),
         [](wchar_t a, wchar_t b) {
-            return std::tolower(a) == b;
+            return std::towlower(a) == std::towlower(b);
         });
 }
 

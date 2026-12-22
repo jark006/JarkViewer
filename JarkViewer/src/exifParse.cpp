@@ -12,8 +12,8 @@ namespace {
 
     // 粗略判断一段 UTF-16 解出来的文本"像不像话"：可打印 ASCII 加分；控制字符、
     // 以及"低字节为 0"的高位字符（典型的字节序判反——ASCII 文本会被解成 0xXX00 形状的汉字）扣分
-    int textPlausibility(const std::wstring& text) {
-        int score = 0;
+    int64_t textPlausibility(const std::wstring& text) {
+        int64_t score = 0;
         for (const wchar_t c : text) {
             if (c == L'\t' || c == L'\r' || c == L'\n')
                 ++score;
@@ -74,8 +74,8 @@ namespace {
             bytes = bytes.subspan(2);
         }
         else {
-            const int bigScore = textPlausibility(decodeUtf16(bytes, true));
-            const int littleScore = textPlausibility(decodeUtf16(bytes, false));
+            const int64_t bigScore = textPlausibility(decodeUtf16(bytes, true));
+            const int64_t littleScore = textPlausibility(decodeUtf16(bytes, false));
             if (std::abs(bigScore - littleScore) >= 8)
                 bigEndian = bigScore > littleScore;
         }
@@ -87,9 +87,10 @@ namespace {
     // 注：Exiv2 回吐的字节序不一定与文件 TIFF 头一致（实测 'II' 文件也可能拿到小端），
     // 所以正文的端序交给 utf16ToUtf8 自己判断，这里只把文件字节序当兜底偏好。
     std::string decodeUserCommentValue(const Exiv2::Value& value, Exiv2::ByteOrder byteOrder) {
+        constexpr size_t kMaxCommentBytes = 16ULL << 20;
         auto clonedValue = value.clone();
-        const size_t size = clonedValue->size();
-        if (size == 0 || size > INT32_MAX)
+        const size_t size = clonedValue ? clonedValue->size() : 0;
+        if (size == 0 || size > kMaxCommentBytes)
             return {};
 
         std::vector<uint8_t> buffer(size);
@@ -291,18 +292,37 @@ namespace {
         try {
             if (separator == std::string_view::npos) {
                 value = std::stod(std::string(text));
-                return true;
+                return std::isfinite(value);
             }
             const double numerator = std::stod(std::string(text.substr(0, separator)));
             const double denominator = std::stod(std::string(text.substr(separator + 1)));
-            if (denominator == 0.0)
+            if (!std::isfinite(numerator) || !std::isfinite(denominator) || denominator == 0.0)
                 return false;
             value = numerator / denominator;
-            return true;
+            return std::isfinite(value);
         }
         catch (const std::exception&) {
             return false;
         }
+    }
+
+    // 按 UTF-8 码点边界安全截断至 <= maxBytes，避免劈裂多字节中文字符。
+    std::string truncateUtf8(std::string_view text, size_t maxBytes) {
+        if (text.size() <= maxBytes)
+            return std::string(text);
+        size_t end = maxBytes;
+        while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0u) == 0x80u)
+            --end;
+        if (end < text.size()) {
+            const unsigned char lead = static_cast<unsigned char>(text[end]);
+            size_t seqLen = 1;
+            if ((lead & 0xE0u) == 0xC0u) seqLen = 2;
+            else if ((lead & 0xF0u) == 0xE0u) seqLen = 3;
+            else if ((lead & 0xF8u) == 0xF0u) seqLen = 4;
+            if (end + seqLen <= maxBytes)
+                end += seqLen;
+        }
+        return std::string(text.substr(0, end));
     }
 
     // 定点格式化并去掉尾随的 0 与小数点（2.80 -> 2.8、8.0 -> 8）
@@ -323,36 +343,39 @@ namespace {
         switch (tagId) {
         case 0x829A: { // ExposureTime 曝光时间
             double seconds = 0.0;
-            if (!parseExifFraction(value, seconds) || seconds <= 0.0)
+            if (!parseExifFraction(value, seconds) || seconds <= 1e-9 || seconds > 1e9)
                 return {};
             // 相机存进 EXIF 的分数五花八门（尼康把 1/60 秒存成 10/600），
             // 照搬分母会差十倍，按值重算分母；一秒以上写小数
             if (seconds >= 1.0)
                 return std::format("{} s", trimFixed(seconds, 1));
-            return std::format("1/{} s", std::lround(1.0 / seconds));
+            const double inv = 1.0 / seconds;
+            if (!std::isfinite(inv) || inv > 1e9)
+                return {};
+            return std::format("1/{} s", std::llround(inv));
         }
         case 0x829D: { // FNumber 光圈值
             double fNumber = 0.0;
-            if (!parseExifFraction(value, fNumber) || fNumber <= 0.0)
+            if (!parseExifFraction(value, fNumber) || fNumber <= 0.0 || fNumber > 1e6)
                 return {};
             return std::format("f/{}", trimFixed(fNumber, 1));
         }
         case 0x920A: { // FocalLength 焦距
             double focalLength = 0.0;
-            if (!parseExifFraction(value, focalLength) || focalLength <= 0.0)
+            if (!parseExifFraction(value, focalLength) || focalLength <= 0.0 || focalLength > 1e6)
                 return {};
             return std::format("{} mm", trimFixed(focalLength, 1));
         }
         case 0x8827:   // ISOSpeedRatings（旧名）
         case 0x8833: { // ISOSpeed
             double iso = 0.0;
-            if (!parseExifFraction(value, iso) || iso <= 0.0)
+            if (!parseExifFraction(value, iso) || iso <= 0.0 || iso > 1e9)
                 return {};
-            return std::format("ISO {}", std::lround(iso));
+            return std::format("ISO {}", std::llround(iso));
         }
         case 0x9204: { // ExposureBiasValue 曝光补偿：保留三分之一档这类常用步进
             double exposureBias = 0.0;
-            if (!parseExifFraction(value, exposureBias))
+            if (!parseExifFraction(value, exposureBias) || std::abs(exposureBias) > 1e6)
                 return {};
             const long long thirds = std::llround(exposureBias * 3.0);
             if (thirds == 0)
@@ -363,9 +386,9 @@ namespace {
         }
         case 0x0112: { // Orientation 方向
             double orientation = 0.0;
-            if (!parseExifFraction(value, orientation))
+            if (!parseExifFraction(value, orientation) || orientation < 1.0 || orientation > 8.0)
                 return {};
-            switch (std::lround(orientation)) {
+            switch (std::llround(orientation)) {
             case 1: return getUIString(UIStringId::Normal); // 正常
             case 3: return getUIString(UIStringId::Rotate180); // 旋转180°
             case 6: return getUIString(UIStringId::Rotate90Clockwise); // 顺时针旋转90°
@@ -420,69 +443,15 @@ std::string ExifParse::exifDataToString(wstring_view path, const Exiv2::ExifData
         }
 
         std::string tagValue;
-        if (tag.typeId() == Exiv2::TypeId::undefined || tagName == "Exif.Image.XMLPacket") {
-            auto tmp = tag.toString();
-            std::istringstream iss(tmp);
-            std::string result;
-            int number;
-            while (iss >> number) {
-                if (number < ' ' || number > 127)
-                    break;
-                result += static_cast<char>(number);
-            }
-            tagValue = result.empty() ? tmp : result + " [" + tmp + "]";
-        }
-        else {
-            tagValue = tag.toString();
-        }
-
-        if (tagName == "Exif.GPSInfo.GPSLatitudeRef" || tagName == "Exif.GPSInfo.GPSLongitudeRef") {
-            if (tagValue.length() > 0) {
-                switch (tagValue[0])
-                {
-                case 'N':tagValue = getUIString(UIStringId::NorthLatitude); break;
-                case 'S':tagValue = getUIString(UIStringId::SouthLatitude); break;
-                case 'E':tagValue = getUIString(UIStringId::EastLongitude); break;
-                case 'W':tagValue = getUIString(UIStringId::WestLongitude); break;
-                }
-            }
-        }
-
-        if (tagName == "Exif.Photo.MakerNote") {
-            if (tagValue.length() > 0 && tagValue.starts_with("Apple iOS")) {
-                tagValue = "Apple IOS";
-            }
-        }
-
-        if (tagName == "Exif.GPSInfo.GPSLatitude" || tagName == "Exif.GPSInfo.GPSLongitude") {
-            auto firstSpaceIdx = tagValue.find_first_of(' ');
-            auto secondSpaceIdx = tagValue.find_last_of(' ');
-            if (firstSpaceIdx != string::npos && secondSpaceIdx != string::npos && firstSpaceIdx < secondSpaceIdx) {
-                auto n1 = handleMathDiv(tagValue.substr(0, firstSpaceIdx));
-                auto n2 = handleMathDiv(tagValue.substr(firstSpaceIdx + 1, secondSpaceIdx - firstSpaceIdx - 1));
-                auto n3 = handleMathDiv(tagValue.substr(secondSpaceIdx + 1));
-                tagValue = std::format("{}°{}' {}'' ({})", n1, n2, n3, tagValue);
-            }
-        }
-        else if (tagName == "Exif.GPSInfo.GPSTimeStamp") {
-            auto firstSpaceIdx = tagValue.find_first_of(' ');
-            auto secondSpaceIdx = tagValue.find_last_of(' ');
-            if (firstSpaceIdx != string::npos && secondSpaceIdx != string::npos && firstSpaceIdx < secondSpaceIdx) {
-                auto n1 = handleMathDiv(tagValue.substr(0, firstSpaceIdx));
-                auto n2 = handleMathDiv(tagValue.substr(firstSpaceIdx + 1, secondSpaceIdx - firstSpaceIdx - 1));
-                auto n3 = handleMathDiv(tagValue.substr(secondSpaceIdx + 1));
-                tagValue = std::format("{}:{}:{} ({})", n1, n2, n3, tagValue);
-            }
-        }
-        else if (isUserCommentTag(tagName)) { // 可能包含 AI 生图提示词
+        const bool isUserComment = isUserCommentTag(tagName);
+        const bool isUnicodeXp = !isUserComment && exifTagsUnicodeStr.contains(tagName);
+        if (isUserComment) { // 先识别 UserComment，避免对多 MB 提示词多跑一次 tag.toString() + istringstream
             tagValue = decodeUserCommentValue(tag.value(), byteOrder);
-
             if (const auto promptText = jark::formatAiPromptText(tagValue); !promptText.empty())
                 tagValue = promptText;
         }
-        else if (exifTagsUnicodeStr.contains(tagName)) {
+        else if (isUnicodeXp) {
             auto tagValueClone = tag.value().clone();
-
             constexpr size_t kMaxXpTagBytes = 16ULL << 20;
             if (!tagValueClone || tagValueClone->size() == 0 || tagValueClone->size() > kMaxXpTagBytes) {
                 tagValue.clear();
@@ -497,22 +466,103 @@ std::string ExifParse::exifDataToString(wstring_view path, const Exiv2::ExifData
                 tagValue = jarkUtils::wstringToUtf8(wstring_view(buf.data(), len));
             }
         }
-        else if (const std::string formatted = formatExifValue(tag.tag(), tagValue); !formatted.empty()) {
-            // 摄影习惯的数值写法（1/60 s / f/2.8 / 89.9 mm / +1/3 EV / ISO 400 / 方向翻词）
-            tagValue = formatted;
+        else if (tag.typeId() == Exiv2::TypeId::undefined || tagName == "Exif.Image.XMLPacket") {
+            const size_t rawSize = tag.size();
+            constexpr size_t kMaxInlineUndefinedBytes = 4096;
+            if (rawSize > kMaxInlineUndefinedBytes) {
+                // 超大 MakerNote / XMLPacket 避免全量 toString() + istringstream 造成数 MB 临时内存尖峰；
+                // 仅在安全上限内取头字节预览或直接输出字节数。
+                if (rawSize <= (16ULL << 20)) {
+                    std::vector<uint8_t> raw(rawSize);
+                    tag.copy(raw.data(), byteOrder);
+                    const size_t previewLen = (std::min<size_t>)(raw.size(), 100);
+                    std::string asciiPrefix;
+                    for (size_t i = 0; i < previewLen && raw[i] >= ' ' && raw[i] <= 126; ++i)
+                        asciiPrefix.push_back(static_cast<char>(raw[i]));
+                    if (tagName == "Exif.Photo.MakerNote" && asciiPrefix.starts_with("Apple iOS"))
+                        tagValue = "Apple IOS";
+                    else
+                        tagValue = asciiPrefix.empty()
+                            ? formatUIString(UIStringId::MetadataValueLength, rawSize)
+                            : asciiPrefix + formatUIString(UIStringId::MetadataValueLength, rawSize);
+                }
+                else {
+                    tagValue = formatUIString(UIStringId::MetadataValueLength, rawSize);
+                }
+            }
+            else {
+                auto tmp = tag.toString();
+                std::istringstream iss(tmp);
+                std::string result;
+                int number = 0;
+                while (result.size() < 128 && (iss >> number)) {
+                    if (number < ' ' || number > 127)
+                        break;
+                    result += static_cast<char>(number);
+                }
+                tagValue = result.empty() ? tmp : result + " [" + tmp + "]";
+            }
         }
-        else if (2 < tagValue.length() && tagValue.length() < 100) {
-            auto res = handleMathDiv(tagValue);
-            if (!res.empty())
-                tagValue = std::format("{} ({})", res, tagValue);
+        else {
+            tagValue = tag.toString();
+        }
+
+        if (!isUserComment && !isUnicodeXp) {
+            if (tagName == "Exif.GPSInfo.GPSLatitudeRef" || tagName == "Exif.GPSInfo.GPSLongitudeRef") {
+                if (tagValue.length() > 0) {
+                    switch (tagValue[0])
+                    {
+                    case 'N':tagValue = getUIString(UIStringId::NorthLatitude); break;
+                    case 'S':tagValue = getUIString(UIStringId::SouthLatitude); break;
+                    case 'E':tagValue = getUIString(UIStringId::EastLongitude); break;
+                    case 'W':tagValue = getUIString(UIStringId::WestLongitude); break;
+                    }
+                }
+            }
+
+            if (tagName == "Exif.Photo.MakerNote") {
+                if (tagValue.length() > 0 && tagValue.starts_with("Apple iOS")) {
+                    tagValue = "Apple IOS";
+                }
+            }
+
+            if (tagName == "Exif.GPSInfo.GPSLatitude" || tagName == "Exif.GPSInfo.GPSLongitude") {
+                auto firstSpaceIdx = tagValue.find_first_of(' ');
+                auto secondSpaceIdx = tagValue.find_last_of(' ');
+                if (firstSpaceIdx != string::npos && secondSpaceIdx != string::npos && firstSpaceIdx < secondSpaceIdx) {
+                    auto n1 = handleMathDiv(tagValue.substr(0, firstSpaceIdx));
+                    auto n2 = handleMathDiv(tagValue.substr(firstSpaceIdx + 1, secondSpaceIdx - firstSpaceIdx - 1));
+                    auto n3 = handleMathDiv(tagValue.substr(secondSpaceIdx + 1));
+                    tagValue = std::format("{}°{}' {}'' ({})", n1, n2, n3, tagValue);
+                }
+            }
+            else if (tagName == "Exif.GPSInfo.GPSTimeStamp") {
+                auto firstSpaceIdx = tagValue.find_first_of(' ');
+                auto secondSpaceIdx = tagValue.find_last_of(' ');
+                if (firstSpaceIdx != string::npos && secondSpaceIdx != string::npos && firstSpaceIdx < secondSpaceIdx) {
+                    auto n1 = handleMathDiv(tagValue.substr(0, firstSpaceIdx));
+                    auto n2 = handleMathDiv(tagValue.substr(firstSpaceIdx + 1, secondSpaceIdx - firstSpaceIdx - 1));
+                    auto n3 = handleMathDiv(tagValue.substr(secondSpaceIdx + 1));
+                    tagValue = std::format("{}:{}:{} ({})", n1, n2, n3, tagValue);
+                }
+            }
+            else if (const std::string formatted = formatExifValue(tag.tag(), tagValue); !formatted.empty()) {
+                // 摄影习惯的数值写法（1/60 s / f/2.8 / 89.9 mm / +1/3 EV / ISO 400 / 方向翻词）
+                tagValue = formatted;
+            }
+            else if (2 < tagValue.length() && tagValue.length() < 100) {
+                auto res = handleMathDiv(tagValue);
+                if (!res.empty())
+                    tagValue = std::format("{} ({})", res, tagValue);
+            }
         }
 
         string tmp;
-        if (isUserCommentTag(tagName))
+        if (isUserComment)
             tmp = "\n" + translatedTagName + ": " + tagValue; // 可能是一整段提示词，不截断
         else
             tmp = "\n" + translatedTagName + ": " + (tagValue.length() < 100 ? tagValue :
-                tagValue.substr(0, 100) + formatUIString(UIStringId::MetadataValueLength, tagValue.length()));
+                truncateUtf8(tagValue, 100) + formatUIString(UIStringId::MetadataValueLength, tagValue.length()));
 
         if (toEnd)ossEnd << tmp;
         else oss << tmp;
