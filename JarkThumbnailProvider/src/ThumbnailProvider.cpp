@@ -68,6 +68,7 @@ IFACEMETHODIMP ThumbnailProvider::Initialize(IStream* stream, DWORD) noexcept {
             ULONG bytesRead = 0;
             HRESULT hr = stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &bytesRead);
             if (FAILED(hr)) {
+                m_data.clear();
                 return hr;
             }
 
@@ -75,7 +76,12 @@ IFACEMETHODIMP ThumbnailProvider::Initialize(IStream* stream, DWORD) noexcept {
                 break;
             }
 
-            if (m_data.size() > kMaxStreamBytes - bytesRead) {
+            if (bytesRead > buffer.size()) {
+                m_data.clear();
+                return E_UNEXPECTED;
+            }
+
+            if (bytesRead > kMaxStreamBytes - m_data.size()) {
                 m_data.clear();
                 return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
             }

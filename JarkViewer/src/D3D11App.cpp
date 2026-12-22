@@ -1,5 +1,6 @@
 #include "D3D11App.h"
 
+#include "ColorManager.h"
 #include "HdrImage.h"
 #include "SettingsStore.h"
 #include "UiHost.h"
@@ -1191,6 +1192,7 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_DISPLAYCHANGE:
+        ColorManager::invalidateMonitorIccCache();
         pApp->m_displayTimingDirty = true;
         pApp->markPresentRequested();
         jark::ui::UiHost::instance().requestUiFrames();

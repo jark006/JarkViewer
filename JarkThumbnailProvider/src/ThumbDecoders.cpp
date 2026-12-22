@@ -244,10 +244,23 @@ struct HeifImageDeleter {
     void operator()(heif_image* image) const noexcept { if (image) heif_image_release(image); }
 };
 
+bool decodeThumbnailInternal(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& out, int depth) noexcept;
+
 bool decodeHeif(std::span<const uint8_t> data, ThumbBitmap& out) {
     std::unique_ptr<heif_context, HeifContextDeleter> ctx(heif_context_alloc());
     if (!ctx) {
         return false;
+    }
+
+    if (heif_security_limits* limits = heif_context_get_security_limits(ctx.get())) {
+        constexpr uint64_t kMaxHeifPixels = 512ULL * 1024ULL * 1024ULL;
+        constexpr uint64_t kMaxHeifMemory = 512ULL * 1024ULL * 1024ULL;
+        if (limits->max_image_size_pixels == 0 || limits->max_image_size_pixels > kMaxHeifPixels) {
+            limits->max_image_size_pixels = kMaxHeifPixels;
+        }
+        if (limits->version >= 2 && (limits->max_total_memory == 0 || limits->max_total_memory > kMaxHeifMemory)) {
+            limits->max_total_memory = kMaxHeifMemory;
+        }
     }
 
     heif_error err = heif_context_read_from_memory_without_copy(ctx.get(), data.data(), data.size(), nullptr);
@@ -262,6 +275,14 @@ bool decodeHeif(std::span<const uint8_t> data, ThumbBitmap& out) {
     }
     std::unique_ptr<heif_image_handle, HeifImageHandleDeleter> handle(rawHandle);
 
+    // 解码前先以句柄标称尺寸做上限门禁，避免超大 HEIF 在解码阶段触发 OOM
+    const int handleWidth = heif_image_handle_get_width(handle.get());
+    const int handleHeight = heif_image_handle_get_height(handle.get());
+    if (handleWidth <= 0 || handleHeight <= 0 ||
+        !checkedDimensions(static_cast<uint32_t>(handleWidth), static_cast<uint32_t>(handleHeight))) {
+        return false;
+    }
+
     heif_image* rawImage = nullptr;
     err = heif_decode_image(handle.get(), &rawImage, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, nullptr);
     if (err.code) {
@@ -271,9 +292,10 @@ bool decodeHeif(std::span<const uint8_t> data, ThumbBitmap& out) {
 
     int stride = 0;
     const uint8_t* pixels = heif_image_get_plane_readonly(image.get(), heif_channel_interleaved, &stride);
-    const int width = heif_image_handle_get_width(handle.get());
-    const int height = heif_image_handle_get_height(handle.get());
-    return width > 0 && height > 0 && stride > 0 &&
+    // 必须使用实际解码平面尺寸而非句柄标称尺寸，防止旋转/裁剪/异常瓦片导致堆越界读
+    const int width = heif_image_get_width(image.get(), heif_channel_interleaved);
+    const int height = heif_image_get_height(image.get(), heif_channel_interleaved);
+    return pixels != nullptr && width > 0 && height > 0 && stride > 0 &&
         assignRgbaStrided(static_cast<uint32_t>(width), static_cast<uint32_t>(height), pixels, static_cast<size_t>(stride), true, out);
 }
 
@@ -419,7 +441,7 @@ bool hasLivpStillExtension(std::string_view filename) {
 }
 
 bool readCurrentZipFile(unzFile zipFile, const unz_file_info& fileInfo, std::vector<uint8_t>& out) {
-    constexpr uLong kMaxLivpStillBytes = 512UL * 1024UL * 1024UL;
+    constexpr uLong kMaxLivpStillBytes = 64UL * 1024UL * 1024UL;
     if (fileInfo.uncompressed_size == 0 || fileInfo.uncompressed_size > kMaxLivpStillBytes ||
         fileInfo.uncompressed_size > static_cast<uLong>(std::numeric_limits<unsigned>::max()) ||
         fileInfo.uncompressed_size > static_cast<uLong>(std::numeric_limits<int>::max())) {
@@ -472,7 +494,12 @@ bool extractLivpStillImage(std::span<const uint8_t> data, std::vector<uint8_t>& 
     do {
         unz_file_info fileInfo{};
         char filename[1024] = {};
-        if (unzGetCurrentFileInfo(zipFile, &fileInfo, filename, sizeof(filename), nullptr, 0, nullptr, 0) != UNZ_OK) {
+        // minizip 在条目名达到缓冲区长度时不写 NUL；留出 1 字节并拒绝截断条目名避免栈越界读
+        if (unzGetCurrentFileInfo(zipFile, &fileInfo, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0) != UNZ_OK) {
+            continue;
+        }
+        filename[sizeof(filename) - 1] = '\0';
+        if (fileInfo.size_filename == 0 || fileInfo.size_filename >= sizeof(filename)) {
             continue;
         }
 
@@ -488,13 +515,22 @@ bool extractLivpStillImage(std::span<const uint8_t> data, std::vector<uint8_t>& 
     return false;
 }
 
-bool decodeLivp(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& out) {
+bool decodeLivp(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& out, int depth) {
+    if (depth > 0) {
+        return false;
+    }
+
     std::vector<uint8_t> stillImage;
     if (!extractLivpStillImage(data, stillImage)) {
         return false;
     }
 
-    return decodeThumbnail(stillImage, maxEdge, out);
+    // 禁止嵌套 LIVP/ZIP 再次递归进入 decodeLivp，防止无限递归栈溢出与内存放大
+    if (sniffFormat(stillImage) == Format::Livp) {
+        return false;
+    }
+
+    return decodeThumbnailInternal(stillImage, maxEdge, out, depth + 1);
 }
 
 bool decodeWp2(std::span<const uint8_t> data, ThumbBitmap& out) {
@@ -804,12 +840,28 @@ bool decodePcx(std::span<const uint8_t> data, ThumbBitmap& out) {
         return false;
     }
 
+    // 先校验支持的 (bitsPerPixel, numPlanes) 与行字节数，防止后续像素读取越界
+    size_t minBytesPerLine = 0;
+    if (header.bitsPerPixel == 8 && (header.numPlanes == 1 || header.numPlanes == 3 || header.numPlanes == 4)) {
+        minBytesPerLine = static_cast<size_t>(width);
+    }
+    else if (header.bitsPerPixel == 1 && header.numPlanes == 1) {
+        minBytesPerLine = (static_cast<size_t>(width) + 7u) / 8u;
+    }
+    else {
+        return false;
+    }
+    if (static_cast<size_t>(header.bytesPerLine) < minBytesPerLine) {
+        return false;
+    }
+
     const uint8_t* imageData = data.data() + sizeof(PcxHeader);
     size_t imageDataSize = data.size() - sizeof(PcxHeader);
 
     std::array<std::array<uint8_t, 3>, 256> palette{};
     bool hasPalette = false;
-    if (header.bitsPerPixel == 8 && header.numPlanes == 1 && data.size() >= 769 && data[data.size() - 769] == 0x0C) {
+    // 必须校验 imageDataSize >= 769，避免 769..896 字节输入导致无符号下溢与堆越界读
+    if (header.bitsPerPixel == 8 && header.numPlanes == 1 && imageDataSize >= 769 && data[data.size() - 769] == 0x0C) {
         hasPalette = true;
         imageDataSize -= 769;
         const uint8_t* paletteData = data.data() + data.size() - 768;
@@ -818,8 +870,14 @@ bool decodePcx(std::span<const uint8_t> data, ThumbBitmap& out) {
         }
     }
 
+    constexpr uint64_t kMaxPcxDecodedBytes = 64ULL * 1024ULL * 1024ULL;
     const size_t bytesPerScanline = static_cast<size_t>(header.bytesPerLine) * header.numPlanes;
-    const size_t expectedSize = bytesPerScanline * static_cast<size_t>(height);
+    const uint64_t expectedSize64 = static_cast<uint64_t>(bytesPerScanline) * static_cast<uint64_t>(height);
+    if (expectedSize64 == 0 || expectedSize64 > kMaxPcxDecodedBytes ||
+        imageDataSize == 0 || (expectedSize64 + 62ULL) / 63ULL > imageDataSize) {
+        return false;
+    }
+    const size_t expectedSize = static_cast<size_t>(expectedSize64);
     const auto decoded = decodePcxRle(imageData, imageDataSize, expectedSize);
     if (decoded.size() < expectedSize) {
         return false;
@@ -1446,19 +1504,22 @@ bool decodeWic(std::span<const uint8_t> data, ThumbBitmap& out) {
     });
     return true;
 }
-}
 
-bool decodeThumbnail(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& out) noexcept {
+bool decodeThumbnailInternal(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& out, int depth) noexcept {
     out = {};
+    if (depth > 2) {
+        return false;
+    }
 
     try {
         switch (sniffFormat(data)) {
         case Format::Gzip: {
+            if (depth > 0) return false;
             std::vector<uint8_t> decoded;
             if (!jark::formats::inflateGzip(data, decoded)) return false;
             auto inner = sniffFormat(decoded);
             if (inner != Format::Svg && inner != Format::Metafile) return false;
-            return decodeThumbnail(decoded, maxEdge, out);
+            return decodeThumbnailInternal(decoded, maxEdge, out, depth + 1);
         }
         case Format::PaintZip: {
             std::vector<uint8_t> png;
@@ -1521,7 +1582,7 @@ bool decodeThumbnail(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitma
         case Format::Heif:
             return decodeHeif(data, out);
         case Format::Livp:
-            return decodeLivp(data, maxEdge, out);
+            return decodeLivp(data, maxEdge, out, depth);
         case Format::Wp2:
             return decodeWp2(data, out);
         case Format::Psd: {
@@ -1566,5 +1627,10 @@ bool decodeThumbnail(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitma
         out = {};
         return false;
     }
+}
+}
+
+bool decodeThumbnail(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& out) noexcept {
+    return decodeThumbnailInternal(data, maxEdge, out, 0);
 }
 }

@@ -367,9 +367,10 @@ cv::Mat renderError(PlaceholderKind kind, const std::wstring& detail, cv::Size s
         video = std::format("{}：{}", getUIString(kStrFormatsVideo), join(ImageDatabase::videoExt));
     }
 
-    // 格式清单按可用宽度折行后的实际高度（putAlignLeft 内部按 rect 宽度折行）
+    // 格式清单按可用宽度折行后的实际高度（putAlignLeft 内部按 rect 宽度折行）；
+    // 窗口缩窄至 <=140 逻辑像素时下限夹取到 1，避免后续除法触发硬件除零崩溃
     context.text->setSize(context.px(15));
-    const int blockWidth = context.px((std::min)(860.0f, widthLogical - 140.0f));
+    const int blockWidth = (std::max)(1, context.px((std::min)(860.0f, widthLogical - 140.0f)));
     const int blockLineHeight = context.text->lineHeight();
     struct FormatBlock {
         const std::string* text;

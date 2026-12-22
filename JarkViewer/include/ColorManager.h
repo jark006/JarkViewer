@@ -2,10 +2,16 @@
 
 #include "jarkUtils.h"
 
+#include <atomic>
+#include <memory>
+
 class ColorManager {
 public:
     void setWindow(HWND hwnd);
     void applyToImageAsset(ImageAsset& imageAsset);
+
+    // 显示拓扑或色彩配置变化（WM_DISPLAYCHANGE）时失效缓存，下一次解码重新查询显示器 ICC。
+    static void invalidateMonitorIccCache();
 
     // 直接作用于 Mat 的入口，返回是否真的执行了变换（恒等会跳过）。
     // 供自检直接调用：--probe --color-test
@@ -17,8 +23,8 @@ public:
     static std::string profileDescription(const std::vector<uint8_t>& icc);
 
 private:
-    HWND hwnd = nullptr;
+    std::atomic<HWND> hwnd{ nullptr };
 
-    std::vector<uint8_t> readMonitorIccProfile() const;
-    std::vector<uint8_t>& readMonitorIccProfileCached();
+    static std::vector<uint8_t> readMonitorIccProfileForDevice(const std::wstring& deviceName);
+    std::shared_ptr<const std::vector<uint8_t>> readMonitorIccProfileCached() const;
 };

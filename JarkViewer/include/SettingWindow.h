@@ -757,8 +757,25 @@ private:
         }
     }
 
+    // 跨看图/播放器窗口交接时 D3D11 设备会重建，按 UiHost 上下文代际自动失效旧 SRV 指针。
+    void invalidateTextures() {
+        aboutIcon_ = 0;
+        aboutIconTried_ = false;
+        aboutIconGeneration_ = 0;
+    }
+
     // 关于页的图标纹理：第一次用到时才解码上传
     ImTextureID aboutIconTexture() {
+        auto& uiHost = jark::ui::UiHost::instance();
+        if (!uiHost.ready()) {
+            invalidateTextures();
+            return 0;
+        }
+        const uint64_t generation = uiHost.contextGeneration();
+        if (aboutIconGeneration_ != generation) {
+            invalidateTextures();
+            aboutIconGeneration_ = generation;
+        }
         if (!aboutIconTried_) {
             aboutIconTried_ = true;
             const auto resource = jarkUtils::GetResource(IDB_PNG_ABOUT_ICON, L"PNG");
@@ -767,7 +784,7 @@ private:
                     static_cast<uint8_t*>(resource.ptr));
                 const cv::Mat image = cv::imdecode(pngData, cv::IMREAD_UNCHANGED);
                 if (!image.empty())
-                    aboutIcon_ = jark::ui::UiHost::instance().textureFromImage(image, 4); // 槽 4：关于页图标
+                    aboutIcon_ = uiHost.textureFromImage(image, 4); // 槽 4：关于页图标
             }
         }
         return aboutIcon_;
@@ -834,6 +851,7 @@ private:
 
     ImTextureID aboutIcon_ = 0;
     bool aboutIconTried_ = false;
+    uint64_t aboutIconGeneration_ = 0;
     bool updateBrowserFailed_ = false;
     std::string updateTestState_, updateTestTabs_;
     uint64_t lastPolledUpdateRevision_ = 0;

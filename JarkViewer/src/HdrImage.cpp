@@ -25,6 +25,7 @@ constexpr std::string_view kXmpHeader = "http://ns.adobe.com/xap/1.0/";
 constexpr std::string_view kIso21496Header = "urn:iso:std:iso:ts:21496:-1";
 constexpr std::string_view kMpfHeader = "MPF";
 constexpr std::array<float, 9> kIdentity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+constexpr int kMaxXmlTraversalDepth = 128;
 
 float srgbToLinearChannel(float c) noexcept {
     c = (std::max)(c, 0.0f);
@@ -206,7 +207,8 @@ std::vector<ByteSlice> parseMpfSecondarySlices(std::span<const uint8_t> fileBuf,
     if (readU16(tiff + 2, bigEndian) != 42)
         return slices;
     const uint32_t ifdOffset = readU32(tiff + 4, bigEndian);
-    if (ifdOffset + 2 > tiffLen)
+    // 全程使用 64 位无符号减法比较，避免恶意 32 位偏移/计数回绕绕过边界检查。
+    if (static_cast<uint64_t>(ifdOffset) > tiffLen || tiffLen - static_cast<uint64_t>(ifdOffset) < 2)
         return slices;
 
     const uint16_t entryCount = readU16(tiff + ifdOffset, bigEndian);
@@ -215,8 +217,8 @@ std::vector<ByteSlice> parseMpfSecondarySlices(std::span<const uint8_t> fileBuf,
     uint32_t mpEntryBytes = 0;
 
     for (uint16_t i = 0; i < entryCount; ++i) {
-        const size_t entryPos = static_cast<size_t>(ifdOffset) + 2 + static_cast<size_t>(i) * 12;
-        if (entryPos + 12 > tiffLen)
+        const uint64_t entryPos = static_cast<uint64_t>(ifdOffset) + 2ULL + static_cast<uint64_t>(i) * 12ULL;
+        if (entryPos > tiffLen || tiffLen - entryPos < 12)
             break;
         const uint16_t tag = readU16(tiff + entryPos, bigEndian);
         const uint32_t count = readU32(tiff + entryPos + 4, bigEndian);
@@ -230,7 +232,10 @@ std::vector<ByteSlice> parseMpfSecondarySlices(std::span<const uint8_t> fileBuf,
         }
     }
 
-    if (numImages < 2 || mpEntryBytes < numImages * 16 || mpEntryOffset + mpEntryBytes > tiffLen)
+    const uint64_t requiredMpBytes = static_cast<uint64_t>(numImages) * 16ULL;
+    if (numImages < 2 || requiredMpBytes > mpEntryBytes ||
+        static_cast<uint64_t>(mpEntryOffset) > tiffLen ||
+        tiffLen - static_cast<uint64_t>(mpEntryOffset) < mpEntryBytes)
         return slices;
 
     for (uint32_t i = 1; i < numImages; ++i) {
@@ -239,8 +244,10 @@ std::vector<ByteSlice> parseMpfSecondarySlices(std::span<const uint8_t> fileBuf,
         const uint32_t dataOffset = readU32(tiff + pos + 8, bigEndian);
         if (imgSize < 64 || dataOffset == 0)
             continue;
-        const size_t fileOffset = tiffBase + dataOffset;
-        if (fileOffset + imgSize > fileBuf.size())
+        if (static_cast<uint64_t>(dataOffset) > fileBuf.size() - tiffBase)
+            continue;
+        const size_t fileOffset = tiffBase + static_cast<size_t>(dataOffset);
+        if (static_cast<size_t>(imgSize) > fileBuf.size() - fileOffset)
             continue;
         if (fileBuf[fileOffset] == 0xFF && fileBuf[fileOffset + 1] == 0xD8)
             slices.push_back({ fileOffset, imgSize });
@@ -257,8 +264,8 @@ size_t parsePrimaryXmpGainMapLength(std::string_view xmpXml) {
         return 0;
 
     size_t result = 0;
-    const auto walk = [&](auto&& self, const tinyxml2::XMLElement* elem) -> void {
-        if (!elem || result > 0)
+    const auto walk = [&](auto&& self, const tinyxml2::XMLElement* elem, int depth) -> void {
+        if (!elem || result > 0 || depth > kMaxXmlTraversalDepth)
             return;
         if (const char* sem = elem->Attribute("Item:Semantic")) {
             if (std::string_view(sem) == "GainMap") {
@@ -271,9 +278,9 @@ size_t parsePrimaryXmpGainMapLength(std::string_view xmpXml) {
             }
         }
         for (const auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement())
-            self(self, child);
+            self(self, child, depth + 1);
     };
-    walk(walk, doc.RootElement());
+    walk(walk, doc.RootElement(), 0);
     return result;
 }
 
@@ -388,8 +395,8 @@ bool parseAdobeGainMapXmp(std::string_view xmpXml, GainMapMetadata& out) {
         return false;
 
     const tinyxml2::XMLElement* foundDesc = nullptr;
-    const auto findDesc = [&](auto&& self, const tinyxml2::XMLElement* elem) -> void {
-        if (!elem || foundDesc)
+    const auto findDesc = [&](auto&& self, const tinyxml2::XMLElement* elem, int depth) -> void {
+        if (!elem || foundDesc || depth > kMaxXmlTraversalDepth)
             return;
         if (elem->Attribute("hdrgm:GainMapMax") || elem->FirstChildElement("hdrgm:GainMapMax") ||
             elem->Attribute("hdrgm:Version")) {
@@ -399,9 +406,9 @@ bool parseAdobeGainMapXmp(std::string_view xmpXml, GainMapMetadata& out) {
             }
         }
         for (const auto* child = elem->FirstChildElement(); child; child = child->NextSiblingElement())
-            self(self, child);
+            self(self, child, depth + 1);
     };
-    findDesc(findDesc, doc.RootElement());
+    findDesc(findDesc, doc.RootElement(), 0);
     if (!foundDesc)
         return false;
 

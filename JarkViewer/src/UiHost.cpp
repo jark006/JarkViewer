@@ -131,6 +131,7 @@ bool UiHost::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* context,
     platform.Platform_CreateWindow = createModalPlatformWindow;
 
     initialized_ = true;
+    ++contextGeneration_;
     updateLocalization();
 
     const UINT dpi = ::GetDpiForWindow(hwnd);
@@ -146,6 +147,7 @@ void UiHost::shutdown() {
         return;
 
     releaseTextures();
+    ++contextGeneration_;
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

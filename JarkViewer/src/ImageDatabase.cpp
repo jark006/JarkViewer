@@ -1140,11 +1140,6 @@ static int getTrailingZeros(uint32_t value) {
     return _BitScanForward(&index, value) ? static_cast<int>(index) : 0;
 }
 
-static size_t computePixelDataSize(int width, int bitCount, int rows) {
-    int rowBytes = ((width * bitCount + 31) / 32) * 4;
-    return (size_t)rowBytes * rows;
-}
-
 cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize, const IconDirEntry& entry) {
     if (!dibData || dibSize < 4) return cv::Mat();
 
@@ -1211,19 +1206,39 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
         isTopDown = (dibHeight < 0);
         if (isTopDown) dibHeight = -dibHeight;
 
-        // 读取掩码 (V4/V5)
-        if (headerSize >= 108) {
-            const uint32_t* masks = reinterpret_cast<const uint32_t*>(dibData + 40);
-            redMask = masks[0];
-            greenMask = masks[1];
-            blueMask = masks[2];
-            if (headerSize >= 124) alphaMask = masks[3];
+        // 读取位域掩码：V2(52) 起含 RGB 掩码，V3(56)/V4(108)/V5(124) 含 Alpha 掩码
+        if (headerSize >= 52) {
+            std::memcpy(&redMask, dibData + 40, sizeof(uint32_t));
+            std::memcpy(&greenMask, dibData + 44, sizeof(uint32_t));
+            std::memcpy(&blueMask, dibData + 48, sizeof(uint32_t));
+            if (headerSize >= 56) {
+                std::memcpy(&alphaMask, dibData + 52, sizeof(uint32_t));
+            }
         }
     }
 
-    // BI_BITFIELDS 且 40 字节头时掩码数组（R/G/B/A 各 4 字节）紧跟头部之后，读取前确认在数据内
-    if (compression == 3 && headerSize == 40 && headerSize + 16 > dibSize) {
-        JARK_LOG("Invalid DIB bitfield masks");
+    // BI_BITFIELDS 且 40 字节头时 3 个 DWORD 掩码（12 字节）紧跟头部之后，读取前确认在数据内
+    size_t bitfieldMaskBytes = 0;
+    if (compression == 3 && headerSize == 40) {
+        if (headerSize + 12 > dibSize) {
+            JARK_LOG("Invalid DIB bitfield masks");
+            return cv::Mat();
+        }
+        std::memcpy(&redMask, dibData + headerSize, sizeof(uint32_t));
+        std::memcpy(&greenMask, dibData + headerSize + 4, sizeof(uint32_t));
+        std::memcpy(&blueMask, dibData + headerSize + 8, sizeof(uint32_t));
+        alphaMask = 0;
+        bitfieldMaskBytes = 12;
+    }
+
+    if (bitCount != 1 && bitCount != 4 && bitCount != 8 && bitCount != 16 && bitCount != 24 && bitCount != 32) {
+        JARK_LOG("Unsupported ICO DIB bitCount: {}", bitCount);
+        return cv::Mat();
+    }
+
+    if (compression == 3 && (bitCount == 16 || bitCount == 32) &&
+        redMask == 0 && greenMask == 0 && blueMask == 0) {
+        JARK_LOG("Invalid zero DIB bitfield masks");
         return cv::Mat();
     }
 
@@ -1264,9 +1279,10 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
 
     int32_t pixelRows = hasAndMaskInImageData ? realHeight : absDibHeight;
 
-    // 尺寸上限：防伪造的超大尺寸让图像分配与行字节计算失去约束（ICO 实际远小于此）
-    if (realWidth <= 0 || realWidth > 8192 || realHeight <= 0 || realHeight > 8192) {
-        JARK_LOG("ICO DIB size out of range: {}x{}", realWidth, realHeight);
+    // 尺寸上限与行数边界：防止伪造尺寸或 entry 与 DIB 高度失配导致 bgra 堆缓冲区越界写
+    if (realWidth <= 0 || realWidth > 8192 || realHeight <= 0 || realHeight > 8192 ||
+        pixelRows <= 0 || pixelRows > realHeight) {
+        JARK_LOG("ICO DIB size out of range: {}x{} (pixelRows={})", realWidth, realHeight, pixelRows);
         return cv::Mat();
     }
 
@@ -1275,7 +1291,7 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
     if (bitCount <= 8) {
         numColors = (clrUsed == 0) ? (1 << bitCount) : static_cast<int>(clrUsed);
     }
-    size_t paletteOffset = headerSize;
+    size_t paletteOffset = headerSize + bitfieldMaskBytes;
     const uint8_t* paletteData = dibData + paletteOffset;
     size_t paletteEntrySize = (headerSize == 12) ? 3 : 4;
     if (numColors > 0) {
@@ -1287,13 +1303,15 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
     size_t paletteSize = numColors * paletteEntrySize;
 
     // 像素数据位置：像素行按行布局必须有完整数据（不信任 imageSize 字段）
-    const uint8_t* pixelData = dibData + paletteOffset + paletteSize;
-    size_t pixelRowBytes = ((realWidth * bitCount + 31) / 32) * 4;
-    if (paletteOffset + paletteSize > dibSize || pixelRows * pixelRowBytes > dibSize - paletteOffset - paletteSize) {
+    const size_t pixelRowBytes = ((static_cast<size_t>(realWidth) * bitCount + 31u) / 32u) * 4u;
+    const size_t requiredPixelBytes = static_cast<size_t>(pixelRows) * pixelRowBytes;
+    if (paletteOffset > dibSize || paletteSize > dibSize - paletteOffset ||
+        requiredPixelBytes > dibSize - paletteOffset - paletteSize) {
         JARK_LOG("ICO DIB pixel data out of range");
         return cv::Mat();
     }
-    size_t pixelDataSize = (imageSize == 0) ? computePixelDataSize(realWidth, bitCount, pixelRows) : imageSize;
+    const uint8_t* pixelData = dibData + paletteOffset + paletteSize;
+    size_t pixelDataSize = (imageSize == 0) ? requiredPixelBytes : imageSize;
 
     // 解码调色板：解码下标由位深决定（可达 1<<bitCount），分配要盖住整个下标范围，
     // 文件声明的项数不足时缺项保持默认值，不能按 numColors 缩小分配
@@ -1318,11 +1336,19 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
 
     // 创建 BGRA 图像
     cv::Mat bgra(realHeight, realWidth, CV_8UC4, cv::Scalar(0, 0, 0, 0));
-    uint8_t* bgraData = bgra.data;
+
+    const auto extractChannel = [](uint32_t val, uint32_t mask, uint32_t shift, uint32_t maxVal, uint8_t zeroDefault) -> uint8_t {
+        if (mask == 0 || maxVal == 0)
+            return zeroDefault;
+        const uint64_t raw = (val & mask) >> shift;
+        return static_cast<uint8_t>((std::min<uint64_t>)(255ULL, (raw * 255ULL) / maxVal));
+    };
 
     // 解码行函数
     auto decodeRow = [&](int y, const uint8_t* src) {
-        uint8_t* dst = bgraData + y * realWidth * 4;
+        if (y < 0 || y >= realHeight)
+            return;
+        uint8_t* dst = bgra.ptr<uint8_t>(y);
         if (bitCount == 1) {
             for (int x = 0; x < realWidth; ++x) {
                 int byte = x / 8;
@@ -1354,30 +1380,21 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
             }
         }
         else if (bitCount == 16) {
-            uint32_t rM = redMask ? redMask : 0x7C00;
-            uint32_t gM = greenMask ? greenMask : 0x03E0;
-            uint32_t bM = blueMask ? blueMask : 0x001F;
-            if (compression == 3 && headerSize == 40) {
-                // BITMAPINFOHEADER + BI_BITFIELDS，掩码紧随头部
-                const uint32_t* masks = reinterpret_cast<const uint32_t*>(dibData + headerSize);
-                rM = masks[0];
-                gM = masks[1];
-                bM = masks[2];
-            }
-            int rShift = getTrailingZeros(rM);
-            int rBits = (rM >> rShift) & 0xFFFF;
-            int gShift = getTrailingZeros(gM);
-            int gBits = (gM >> gShift) & 0xFFFF;
-            int bShift = getTrailingZeros(bM);
-            int bBits = (bM >> bShift) & 0xFFFF;
+            const uint32_t rM = (compression == 3) ? (redMask & 0xFFFFu) : (redMask ? (redMask & 0xFFFFu) : 0x7C00u);
+            const uint32_t gM = (compression == 3) ? (greenMask & 0xFFFFu) : (greenMask ? (greenMask & 0xFFFFu) : 0x03E0u);
+            const uint32_t bM = (compression == 3) ? (blueMask & 0xFFFFu) : (blueMask ? (blueMask & 0xFFFFu) : 0x001Fu);
+            const uint32_t rShift = rM ? static_cast<uint32_t>(getTrailingZeros(rM)) : 0u;
+            const uint32_t rMax = rM ? (rM >> rShift) : 0u;
+            const uint32_t gShift = gM ? static_cast<uint32_t>(getTrailingZeros(gM)) : 0u;
+            const uint32_t gMax = gM ? (gM >> gShift) : 0u;
+            const uint32_t bShift = bM ? static_cast<uint32_t>(getTrailingZeros(bM)) : 0u;
+            const uint32_t bMax = bM ? (bM >> bShift) : 0u;
             for (int x = 0; x < realWidth; ++x) {
-                uint16_t val = *reinterpret_cast<const uint16_t*>(src + x * 2);
-                uint8_t r = ((val & rM) >> rShift) * 255 / rBits;
-                uint8_t g = ((val & gM) >> gShift) * 255 / gBits;
-                uint8_t b = ((val & bM) >> bShift) * 255 / bBits;
-                dst[x * 4 + 0] = b;
-                dst[x * 4 + 1] = g;
-                dst[x * 4 + 2] = r;
+                uint16_t val = 0;
+                std::memcpy(&val, src + static_cast<size_t>(x) * 2u, sizeof(val));
+                dst[x * 4 + 0] = extractChannel(val, bM, bShift, bMax, 0);
+                dst[x * 4 + 1] = extractChannel(val, gM, gShift, gMax, 0);
+                dst[x * 4 + 2] = extractChannel(val, rM, rShift, rMax, 0);
                 dst[x * 4 + 3] = 255;
             }
         }
@@ -1399,32 +1416,22 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
                 }
             }
             else if (compression == 3) { // BI_BITFIELDS
-                uint32_t rM = redMask, gM = greenMask, bM = blueMask, aM = alphaMask;
-                if (headerSize == 40) {
-                    const uint32_t* masks = reinterpret_cast<const uint32_t*>(dibData + headerSize);
-                    rM = masks[0];
-                    gM = masks[1];
-                    bM = masks[2];
-                    aM = (headerSize >= 108) ? masks[3] : 0;
-                }
-                int rShift = getTrailingZeros(rM);
-                int rBits = (rM >> rShift) & 0xFFFF;
-                int gShift = getTrailingZeros(gM);
-                int gBits = (gM >> gShift) & 0xFFFF;
-                int bShift = getTrailingZeros(bM);
-                int bBits = (bM >> bShift) & 0xFFFF;
-                int aShift = aM ? getTrailingZeros(aM) : 0;
-                int aBits = aM ? ((aM >> aShift) & 0xFFFF) : 0;
+                const uint32_t rM = redMask, gM = greenMask, bM = blueMask, aM = alphaMask;
+                const uint32_t rShift = rM ? static_cast<uint32_t>(getTrailingZeros(rM)) : 0u;
+                const uint32_t rMax = rM ? (rM >> rShift) : 0u;
+                const uint32_t gShift = gM ? static_cast<uint32_t>(getTrailingZeros(gM)) : 0u;
+                const uint32_t gMax = gM ? (gM >> gShift) : 0u;
+                const uint32_t bShift = bM ? static_cast<uint32_t>(getTrailingZeros(bM)) : 0u;
+                const uint32_t bMax = bM ? (bM >> bShift) : 0u;
+                const uint32_t aShift = aM ? static_cast<uint32_t>(getTrailingZeros(aM)) : 0u;
+                const uint32_t aMax = aM ? (aM >> aShift) : 0u;
                 for (int x = 0; x < realWidth; ++x) {
-                    uint32_t val = *reinterpret_cast<const uint32_t*>(src + x * 4);
-                    uint8_t r = ((val & rM) >> rShift) * 255 / rBits;
-                    uint8_t g = ((val & gM) >> gShift) * 255 / gBits;
-                    uint8_t b = ((val & bM) >> bShift) * 255 / bBits;
-                    uint8_t a = aM ? (((val & aM) >> aShift) * 255 / aBits) : 255;
-                    dst[x * 4 + 0] = b;
-                    dst[x * 4 + 1] = g;
-                    dst[x * 4 + 2] = r;
-                    dst[x * 4 + 3] = a;
+                    uint32_t val = 0;
+                    std::memcpy(&val, src + static_cast<size_t>(x) * 4u, sizeof(val));
+                    dst[x * 4 + 0] = extractChannel(val, bM, bShift, bMax, 0);
+                    dst[x * 4 + 1] = extractChannel(val, gM, gShift, gMax, 0);
+                    dst[x * 4 + 2] = extractChannel(val, rM, rShift, rMax, 0);
+                    dst[x * 4 + 3] = extractChannel(val, aM, aShift, aMax, 255);
                 }
             }
         }
@@ -1433,31 +1440,31 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
     // 解码像素行（方向处理）
     if (isTopDown) {
         for (int y = 0; y < pixelRows; ++y) {
-            decodeRow(y, pixelData + y * pixelRowBytes);
+            decodeRow(y, pixelData + static_cast<size_t>(y) * pixelRowBytes);
         }
     }
     else {
         for (int y = 0; y < pixelRows; ++y) {
-            decodeRow(pixelRows - 1 - y, pixelData + y * pixelRowBytes);
+            decodeRow(pixelRows - 1 - y, pixelData + static_cast<size_t>(y) * pixelRowBytes);
         }
     }
 
     // AND 掩码处理：内嵌（紧跟像素行数据）与独立（位于像素数据段之后）两种布局，
     // 使用前都先确认整段掩码落在条目数据内，越界就当作没有掩码
-    const size_t andRowBytes = ((realWidth + 31) / 32) * 4;
-    const size_t andSize = andRowBytes * realHeight;
+    const size_t andRowBytes = ((static_cast<size_t>(realWidth) + 31u) / 32u) * 4u;
+    const size_t andSize = andRowBytes * static_cast<size_t>(realHeight);
     const size_t pixelAreaSize = dibSize - paletteOffset - paletteSize;
     const uint8_t* andData = nullptr;
     {
-        const size_t andOffset = hasAndMaskInImageData ? pixelRows * pixelRowBytes : pixelDataSize;
+        const size_t andOffset = hasAndMaskInImageData ? requiredPixelBytes : pixelDataSize;
         if (andOffset <= pixelAreaSize && andSize <= pixelAreaSize - andOffset)
             andData = pixelData + andOffset;
     }
 
     if (andData) {
         for (int y = 0; y < realHeight; ++y) {
-            const uint8_t* rowAnd = andData + y * andRowBytes;
-            uint8_t* rowBgra = bgraData + (isTopDown ? y : (realHeight - 1 - y)) * realWidth * 4;
+            const uint8_t* rowAnd = andData + static_cast<size_t>(y) * andRowBytes;
+            uint8_t* rowBgra = bgra.ptr<uint8_t>(isTopDown ? y : (realHeight - 1 - y));
             for (int x = 0; x < realWidth; ++x) {
                 int byte = x / 8;
                 int bit = 7 - (x % 8);
@@ -1473,7 +1480,7 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
     else {
         // 无 AND 掩码，确保不透明
         for (int y = 0; y < realHeight; ++y) {
-            uint8_t* rowBgra = bgraData + (isTopDown ? y : (realHeight - 1 - y)) * realWidth * 4;
+            uint8_t* rowBgra = bgra.ptr<uint8_t>(isTopDown ? y : (realHeight - 1 - y));
             for (int x = 0; x < realWidth; ++x) {
                 if (rowBgra[x * 4 + 3] == 0) rowBgra[x * 4 + 3] = 255;
             }
@@ -1599,8 +1606,6 @@ std::tuple<cv::Mat, string> ImageDatabase::loadICO(wstring_view path, std::span<
 
 // https://github.com/MolecularMatters/psd_sdk
 cv::Mat ImageDatabase::loadPSD(wstring_view path, std::span<const uint8_t> buf) {
-    const int32_t CHANNEL_NOT_FOUND = UINT_MAX;
-
     cv::Mat img;
 
     psd::MallocAllocator allocator;
@@ -1620,111 +1625,29 @@ cv::Mat ImageDatabase::loadPSD(wstring_view path, std::span<const uint8_t> buf) 
     }
 
     // the sample only supports RGB colormode
-    if (document->colorMode != psd::colorMode::RGB)
+    constexpr uint32_t kMaxPsdEdge = 65536u;
+    constexpr uint64_t kMaxPsdPixels = 256ULL * 1024ULL * 1024ULL;
+    const uint64_t canvasPixels = static_cast<uint64_t>(document->width) * static_cast<uint64_t>(document->height);
+    if (document->colorMode != psd::colorMode::RGB ||
+        document->width == 0 || document->height == 0 ||
+        document->width > kMaxPsdEdge || document->height > kMaxPsdEdge ||
+        canvasPixels > kMaxPsdPixels ||
+        (document->bitsPerChannel != 8 && document->bitsPerChannel != 16 && document->bitsPerChannel != 32))
     {
-        JARK_LOG("Document is not in RGB color mode {}", jarkUtils::wstringToUtf8(path));
+        JARK_LOG("Document unsupported or out of range ({}x{}, {}bpp, mode={}) {}",
+            document->width, document->height, document->bitsPerChannel, document->colorMode,
+            jarkUtils::wstringToUtf8(path));
         DestroyDocument(document, &allocator);
         file.Close();
         return {};
     }
 
-    // extract all layers and masks.
+    // 仅读取是否含透明蒙版标记；避免展开未使用的各图层整画布像素导致大量内存泄漏。
     bool hasTransparencyMask = false;
     psd::LayerMaskSection* layerMaskSection = ParseLayerMaskSection(document, &file, &allocator);
     if (layerMaskSection)
     {
         hasTransparencyMask = layerMaskSection->hasTransparencyMask;
-
-        // extract all layers one by one. this should be done in parallel for maximum efficiency.
-        for (unsigned int i = 0; i < layerMaskSection->layerCount; ++i)
-        {
-            psd::Layer* layer = &layerMaskSection->layers[i];
-            ExtractLayer(document, &file, &allocator, layer);
-
-            // check availability of R, G, B, and A channels.
-            // we need to determine the indices of channels individually, because there is no guarantee that R is the first channel,
-            // G is the second, B is the third, and so on.
-            const unsigned int indexR = FindChannel(layer, psd::channelType::R);
-            const unsigned int indexG = FindChannel(layer, psd::channelType::G);
-            const unsigned int indexB = FindChannel(layer, psd::channelType::B);
-            const unsigned int indexA = FindChannel(layer, psd::channelType::TRANSPARENCY_MASK);
-
-            // note that channel data is only as big as the layer it belongs to, e.g. it can be smaller or bigger than the canvas,
-            // depending on where it is positioned. therefore, we use the provided utility functions to expand/shrink the channel data
-            // to the canvas size. of course, you can work with the channel data directly if you need to.
-            void* canvasData[4] = {};
-            unsigned int channelCount = 0u;
-            if ((indexR != CHANNEL_NOT_FOUND) && (indexG != CHANNEL_NOT_FOUND) && (indexB != CHANNEL_NOT_FOUND))
-            {
-                // RGB channels were found.
-                canvasData[0] = ExpandChannelToCanvas(document, &allocator, layer, &layer->channels[indexR]);
-                canvasData[1] = ExpandChannelToCanvas(document, &allocator, layer, &layer->channels[indexG]);
-                canvasData[2] = ExpandChannelToCanvas(document, &allocator, layer, &layer->channels[indexB]);
-                channelCount = 3u;
-
-                if (indexA != CHANNEL_NOT_FOUND)
-                {
-                    // A channel was also found.
-                    canvasData[3] = ExpandChannelToCanvas(document, &allocator, layer, &layer->channels[indexA]);
-                    channelCount = 4u;
-                }
-            }
-
-            // interleave the different pieces of planar canvas data into one RGB or RGBA image, depending on what channels
-            // we found, and what color mode the document is stored in.
-            uint8_t* image8 = nullptr;
-            uint16_t* image16 = nullptr;
-            float32_t* image32 = nullptr;
-            if (channelCount == 3u)
-            {
-                if (document->bitsPerChannel == 8)
-                {
-                    image8 = CreateInterleavedImage<uint8_t>(&allocator, canvasData[0], canvasData[1], canvasData[2], document->width, document->height);
-                }
-                else if (document->bitsPerChannel == 16)
-                {
-                    image16 = CreateInterleavedImage<uint16_t>(&allocator, canvasData[0], canvasData[1], canvasData[2], document->width, document->height);
-                }
-                else if (document->bitsPerChannel == 32)
-                {
-                    image32 = CreateInterleavedImage<float32_t>(&allocator, canvasData[0], canvasData[1], canvasData[2], document->width, document->height);
-                }
-            }
-            else if (channelCount == 4u)
-            {
-                if (document->bitsPerChannel == 8)
-                {
-                    image8 = CreateInterleavedImage<uint8_t>(&allocator, canvasData[0], canvasData[1], canvasData[2], canvasData[3], document->width, document->height);
-                }
-                else if (document->bitsPerChannel == 16)
-                {
-                    image16 = CreateInterleavedImage<uint16_t>(&allocator, canvasData[0], canvasData[1], canvasData[2], canvasData[3], document->width, document->height);
-                }
-                else if (document->bitsPerChannel == 32)
-                {
-                    image32 = CreateInterleavedImage<float32_t>(&allocator, canvasData[0], canvasData[1], canvasData[2], canvasData[3], document->width, document->height);
-                }
-            }
-
-            allocator.Free(canvasData[0]);
-            allocator.Free(canvasData[1]);
-            allocator.Free(canvasData[2]);
-            allocator.Free(canvasData[3]);
-
-            // get the layer name.
-            // Unicode data is preferred because it is not truncated by Photoshop, but unfortunately it is optional.
-            // fall back to the ASCII name in case no Unicode name was found.
-            std::wstringstream layerName;
-            if (layer->utf16Name)
-            {
-                layerName << reinterpret_cast<wchar_t*>(layer->utf16Name);
-            }
-            else
-            {
-                layerName << layer->name.c_str();
-            }
-        }
-
         DestroyLayerMaskSection(layerMaskSection, &allocator);
     }
 
@@ -1735,85 +1658,54 @@ cv::Mat ImageDatabase::loadPSD(wstring_view path, std::span<const uint8_t> buf) 
         psd::ImageDataSection* imageData = ParseImageDataSection(document, &file, &allocator);
         if (imageData)
         {
-            // interleave the planar image data into one RGB or RGBA image.
-            // store the rest of the (alpha) channels and the transparency mask separately.
             const unsigned int imageCount = imageData->imageCount;
+            const bool isRgb = (imageCount == 3) || (imageCount >= 4 && !hasTransparencyMask);
+            const unsigned int requiredChannels = isRgb ? 3u : 4u;
 
-            // note that an image can have more than 3 channels, but still no transparency mask in case all extra channels
-            // are actual alpha channels.
-            bool isRgb = false;
-            if (imageCount == 3)
-            {
-                // imageData->images[0], imageData->images[1] and imageData->images[2] contain the R, G, and B channels of the merged image.
-                // they are always the size of the canvas/document, so we can interleave them using imageUtil::InterleaveRGB directly.
-                isRgb = true;
+            bool channelsValid = imageData->images != nullptr && imageCount >= requiredChannels;
+            for (unsigned int c = 0; channelsValid && c < requiredChannels; ++c) {
+                if (!imageData->images[c].data)
+                    channelsValid = false;
             }
-            else if (imageCount >= 4)
+
+            if (channelsValid)
             {
-                // check if we really have a transparency mask that belongs to the "main" merged image.
-                if (hasTransparencyMask)
+                uint8_t* image8 = nullptr;
+                uint16_t* image16 = nullptr;
+                float32_t* image32 = nullptr;
+                if (isRgb)
                 {
-                    // we have 4 or more images/channels, and a transparency mask.
-                    // this means that images 0-3 are RGBA, respectively.
-                    isRgb = false;
+                    if (document->bitsPerChannel == 8)
+                        image8 = CreateInterleavedImage<uint8_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, document->width, document->height);
+                    else if (document->bitsPerChannel == 16)
+                        image16 = CreateInterleavedImage<uint16_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, document->width, document->height);
+                    else if (document->bitsPerChannel == 32)
+                        image32 = CreateInterleavedImage<float32_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, document->width, document->height);
                 }
                 else
                 {
-                    // we have 4 or more images stored in the document, but none of them is the transparency mask.
-                    // this means we are dealing with RGB (!) data, and several additional alpha channels.
-                    isRgb = true;
+                    if (document->bitsPerChannel == 8)
+                        image8 = CreateInterleavedImage<uint8_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, imageData->images[3].data, document->width, document->height);
+                    else if (document->bitsPerChannel == 16)
+                        image16 = CreateInterleavedImage<uint16_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, imageData->images[3].data, document->width, document->height);
+                    else if (document->bitsPerChannel == 32)
+                        image32 = CreateInterleavedImage<float32_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, imageData->images[3].data, document->width, document->height);
                 }
-            }
 
-            uint8_t* image8 = nullptr;
-            uint16_t* image16 = nullptr;
-            float32_t* image32 = nullptr;
-            if (isRgb)
-            {
-                // RGB
-                if (document->bitsPerChannel == 8)
-                {
-                    image8 = CreateInterleavedImage<uint8_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, document->width, document->height);
+                if (document->bitsPerChannel == 8 && image8) {
+                    img = cv::Mat(static_cast<int>(document->height), static_cast<int>(document->width), CV_8UC4, image8).clone();
                 }
-                else if (document->bitsPerChannel == 16)
-                {
-                    image16 = CreateInterleavedImage<uint16_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, document->width, document->height);
+                else if (document->bitsPerChannel == 16 && image16) {
+                    cv::Mat(static_cast<int>(document->height), static_cast<int>(document->width), CV_16UC4, image16).convertTo(img, CV_8UC4, 255.0 / 65535.0);
                 }
-                else if (document->bitsPerChannel == 32)
-                {
-                    image32 = CreateInterleavedImage<float32_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, document->width, document->height);
+                else if (document->bitsPerChannel == 32 && image32) {
+                    cv::Mat(static_cast<int>(document->height), static_cast<int>(document->width), CV_32FC4, image32).convertTo(img, CV_8UC4, 255.0);
                 }
-            }
-            else
-            {
-                // RGBA
-                if (document->bitsPerChannel == 8)
-                {
-                    image8 = CreateInterleavedImage<uint8_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, imageData->images[3].data, document->width, document->height);
-                }
-                else if (document->bitsPerChannel == 16)
-                {
-                    image16 = CreateInterleavedImage<uint16_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, imageData->images[3].data, document->width, document->height);
-                }
-                else if (document->bitsPerChannel == 32)
-                {
-                    image32 = CreateInterleavedImage<float32_t>(&allocator, imageData->images[0].data, imageData->images[1].data, imageData->images[2].data, imageData->images[3].data, document->width, document->height);
-                }
-            }
 
-            if (document->bitsPerChannel == 8) {
-                img = cv::Mat(document->height, document->width, CV_8UC4, image8).clone();
+                allocator.Free(image8);
+                allocator.Free(image16);
+                allocator.Free(image32);
             }
-            else if (document->bitsPerChannel == 16) {
-                cv::Mat(document->height, document->width, CV_16UC4, image16).convertTo(img, CV_8UC4, 255.0 / 65535.0);
-            }
-            else if (document->bitsPerChannel == 32) {
-                cv::Mat(document->height, document->width, CV_32FC4, image32).convertTo(img, CV_8UC4, 255.0);
-            }
-
-            allocator.Free(image8);
-            allocator.Free(image16);
-            allocator.Free(image32);
 
             DestroyImageDataSection(imageData, &allocator);
         }
@@ -2608,15 +2500,32 @@ cv::Mat ImageDatabase::loadPCX(wstring_view path, std::span<const uint8_t> buf) 
         return cv::Mat();
     }
 
+    // 先验证支持的位深/平面数与行跨度，再限制总解码预算，避免 bytesPerLine 越界与超大预分配 OOM
+    size_t minBytesPerLine = 0;
+    if (header.bitsPerPixel == 8 && (header.numPlanes == 1 || header.numPlanes == 3 || header.numPlanes == 4)) {
+        minBytesPerLine = static_cast<size_t>(width);
+    }
+    else if (header.bitsPerPixel == 1 && header.numPlanes == 1) {
+        minBytesPerLine = (static_cast<size_t>(width) + 7u) / 8u;
+    }
+    else {
+        JARK_LOG("不支持的PCX格式: {} bpp, {} planes", (int)header.bitsPerPixel, (int)header.numPlanes);
+        return cv::Mat();
+    }
+
+    if (header.bytesPerLine == 0 || static_cast<size_t>(header.bytesPerLine) < minBytesPerLine) {
+        JARK_LOG("无效的PCX行字节数: bytesPerLine={}, min={}", header.bytesPerLine, minBytesPerLine);
+        return cv::Mat();
+    }
+
     // 解码图像数据
     const uint8_t* imageData = buf.data() + sizeof(PCXHeader);
     size_t imageDataSize = buf.size() - sizeof(PCXHeader);
 
-    // 处理256色调色板(如果存在)
+    // 处理256色调色板(如果存在)：必须基于 imageDataSize 判断，避免 769..896 字节文件造成无符号下溢
     std::vector<cv::Vec3b> palette;
     if (header.bitsPerPixel == 8 && header.numPlanes == 1) {
-        // 256色调色板在文件末尾
-        if (buf.size() >= 769 && buf[buf.size() - 769] == 0x0C) {
+        if (imageDataSize >= 769 && buf[buf.size() - 769] == 0x0C) {
             imageDataSize -= 769;
             const uint8_t* paletteData = buf.data() + buf.size() - 768;
 
@@ -2629,9 +2538,18 @@ cv::Mat ImageDatabase::loadPCX(wstring_view path, std::span<const uint8_t> buf) 
         }
     }
 
-    // 计算每行总字节数
-    size_t bytesPerScanline = header.bytesPerLine * header.numPlanes;
-    size_t expectedSize = bytesPerScanline * height;
+    // 计算每行总字节数并校验上限与 RLE 理论最大膨胀比（每 2 字节最多展开 63 字节）
+    constexpr uint64_t kMaxPcxDecodedBytes = 256ULL * 1024ULL * 1024ULL;
+    const size_t bytesPerLine = static_cast<size_t>(header.bytesPerLine);
+    const size_t bytesPerScanline = bytesPerLine * static_cast<size_t>(header.numPlanes);
+    const uint64_t expectedSize64 = static_cast<uint64_t>(bytesPerScanline) * static_cast<uint64_t>(height);
+    if (expectedSize64 == 0 || expectedSize64 > kMaxPcxDecodedBytes ||
+        imageDataSize == 0 || (expectedSize64 + 62ULL) / 63ULL > imageDataSize) {
+        JARK_LOG("PCX解码尺寸超限或数据不足: {}x{}, expected={}, input={}",
+            width, height, expectedSize64, imageDataSize);
+        return cv::Mat();
+    }
+    const size_t expectedSize = static_cast<size_t>(expectedSize64);
 
     // RLE解码
     std::vector<uint8_t> decoded = decodeRLE(imageData, imageDataSize, expectedSize);
@@ -2649,8 +2567,9 @@ cv::Mat ImageDatabase::loadPCX(wstring_view path, std::span<const uint8_t> buf) 
         result = cv::Mat(height, width, CV_8UC3);
 
         for (int y = 0; y < height; y++) {
+            const size_t rowOffset = static_cast<size_t>(y) * bytesPerLine;
             for (int x = 0; x < width; x++) {
-                uint8_t index = decoded[y * header.bytesPerLine + x];
+                uint8_t index = decoded[rowOffset + static_cast<size_t>(x)];
                 if (!palette.empty()) {
                     result.at<cv::Vec3b>(y, x) = palette[index];
                 }
@@ -2665,11 +2584,12 @@ cv::Mat ImageDatabase::loadPCX(wstring_view path, std::span<const uint8_t> buf) 
         result = cv::Mat(height, width, CV_8UC3);
 
         for (int y = 0; y < height; y++) {
-            size_t rowOffset = y * bytesPerScanline;
+            const size_t rowOffset = static_cast<size_t>(y) * bytesPerScanline;
             for (int x = 0; x < width; x++) {
-                uint8_t r = decoded[rowOffset + x];
-                uint8_t g = decoded[rowOffset + header.bytesPerLine + x];
-                uint8_t b = decoded[rowOffset + header.bytesPerLine * 2 + x];
+                const size_t ux = static_cast<size_t>(x);
+                uint8_t r = decoded[rowOffset + ux];
+                uint8_t g = decoded[rowOffset + bytesPerLine + ux];
+                uint8_t b = decoded[rowOffset + bytesPerLine * 2u + ux];
                 result.at<cv::Vec3b>(y, x) = cv::Vec3b(b, g, r);
             }
         }
@@ -2679,12 +2599,13 @@ cv::Mat ImageDatabase::loadPCX(wstring_view path, std::span<const uint8_t> buf) 
         result = cv::Mat(height, width, CV_8UC4);
 
         for (int y = 0; y < height; y++) {
-            size_t rowOffset = y * bytesPerScanline;
+            const size_t rowOffset = static_cast<size_t>(y) * bytesPerScanline;
             for (int x = 0; x < width; x++) {
-                uint8_t r = decoded[rowOffset + x];
-                uint8_t g = decoded[rowOffset + header.bytesPerLine + x];
-                uint8_t b = decoded[rowOffset + header.bytesPerLine * 2 + x];
-                uint8_t a = decoded[rowOffset + header.bytesPerLine * 3 + x];
+                const size_t ux = static_cast<size_t>(x);
+                uint8_t r = decoded[rowOffset + ux];
+                uint8_t g = decoded[rowOffset + bytesPerLine + ux];
+                uint8_t b = decoded[rowOffset + bytesPerLine * 2u + ux];
+                uint8_t a = decoded[rowOffset + bytesPerLine * 3u + ux];
                 result.at<cv::Vec4b>(y, x) = cv::Vec4b(b, g, r, a);
             }
         }
@@ -2694,16 +2615,14 @@ cv::Mat ImageDatabase::loadPCX(wstring_view path, std::span<const uint8_t> buf) 
         result = cv::Mat(height, width, CV_8UC1);
 
         for (int y = 0; y < height; y++) {
+            const size_t rowOffset = static_cast<size_t>(y) * bytesPerLine;
             for (int x = 0; x < width; x++) {
-                int byteIdx = y * header.bytesPerLine + (x / 8);
+                const size_t byteIdx = rowOffset + static_cast<size_t>(x / 8);
                 int bitIdx = 7 - (x % 8);
                 uint8_t pixel = (decoded[byteIdx] >> bitIdx) & 1;
                 result.at<uint8_t>(y, x) = pixel ? 255 : 0;
             }
         }
-    }
-    else {
-        JARK_LOG("不支持的PCX格式: {} bpp, {} planes", (int)header.bitsPerPixel, (int)header.numPlanes);
     }
 
     return result;

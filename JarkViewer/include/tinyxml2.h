@@ -1,5 +1,7 @@
 /*
 Original code by Lee Thomason (www.grinninglizard.com)
+Modified for JarkViewer: backported security fixes for Parse(p, len) bounds,
+invalid numeric character references, element depth limit, and iterative teardown.
 
 This software is provided 'as-is', without any express or implied
 warranty. In no event will the authors be held liable for any
@@ -126,6 +128,10 @@ static const int TIXML2_MAJOR_VERSION = 2;
 static const int TIXML2_MINOR_VERSION = 1;
 static const int TIXML2_PATCH_VERSION = 0;
 
+#ifndef TINYXML2_MAX_ELEMENT_DEPTH
+static const int TINYXML2_MAX_ELEMENT_DEPTH = 128;
+#endif
+
 namespace cv
 {
 namespace tinyxml2
@@ -186,6 +192,8 @@ public:
 
     char* ParseText( char* in, const char* endTag, int strFlags );
     char* ParseName( char* in );
+
+    void TransferTo( StrPair* other );
 
 private:
     void Reset();
@@ -492,12 +500,18 @@ public:
     // Anything in the high order range of UTF-8 is assumed to not be whitespace. This isn't
     // correct, but simple, and usually works.
     static const char* SkipWhiteSpace( const char* p )	{
+        if ( !p ) {
+            return 0;
+        }
         while( !IsUTF8Continuation(*p) && isspace( *reinterpret_cast<const unsigned char*>(p) ) ) {
             ++p;
         }
         return p;
     }
     static char* SkipWhiteSpace( char* p )				{
+        if ( !p ) {
+            return 0;
+        }
         while( !IsUTF8Continuation(*p) && isspace( *reinterpret_cast<unsigned char*>(p) ) )		{
             ++p;
         }
@@ -1022,7 +1036,8 @@ enum XMLError {
     XML_ERROR_PARSING,
 
     XML_CAN_NOT_CONVERT_TEXT,
-    XML_NO_TEXT_NODE
+    XML_NO_TEXT_NODE,
+    XML_ELEMENT_DEPTH_EXCEEDED
 };
 
 
@@ -1506,6 +1521,7 @@ enum Whitespace {
 class TINYXML2_LIB XMLDocument : public XMLNode
 {
     friend class XMLElement;
+    friend class XMLNode;
 public:
     /// constructor
     XMLDocument( bool processEntities = true, Whitespace = PRESERVE_WHITESPACE );
@@ -1650,7 +1666,9 @@ public:
     	It will be unlinked from the DOM.
     */
     void DeleteNode( XMLNode* node )	{
-        node->_parent->DeleteChild( node );
+        if ( node && node->_parent ) {
+            node->_parent->DeleteChild( node );
+        }
     }
 
     void SetError( XMLError error, const char* str1, const char* str2 );
@@ -1691,6 +1709,25 @@ private:
     XMLDocument( const XMLDocument& );	// not supported
     void operator=( const XMLDocument& );	// not supported
 
+    class DepthTracker {
+    public:
+        explicit DepthTracker( XMLDocument* document ) : _document( document ) {
+            if ( _document ) {
+                _document->PushDepth();
+            }
+        }
+        ~DepthTracker() {
+            if ( _document ) {
+                _document->PopDepth();
+            }
+        }
+    private:
+        XMLDocument* _document;
+    };
+
+    void PushDepth();
+    void PopDepth();
+
     bool        _writeBOM;
     bool        _processEntities;
     XMLError    _errorID;
@@ -1698,6 +1735,7 @@ private:
     const char* _errorStr1;
     const char* _errorStr2;
     char*       _charBuffer;
+    int         _parsingDepth;
 
     MemPoolT< sizeof(XMLElement) >	 _elementPool;
     MemPoolT< sizeof(XMLAttribute) > _attributePool;

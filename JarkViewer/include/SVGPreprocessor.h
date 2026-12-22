@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <tinyxml2.h>
@@ -16,16 +17,23 @@
 class SVGPreprocessor {
 public:
     std::string preprocessSVG(const char* svgContentPtr, size_t nBytes, const std::string& language = "en") {
+        if (!svgContentPtr || nBytes == 0) {
+            return {};
+        }
+
         cv::tinyxml2::XMLDocument doc;
         if (doc.Parse(svgContentPtr, nBytes) != cv::tinyxml2::XML_SUCCESS) {
             return {};
         }
 
-        processSwitchElements(doc.RootElement(), language);
+        size_t remainingCloneNodes = kMaxClonedNodes;
+        processSwitchElements(doc.RootElement(), language, 0, remainingCloneNodes);
 
         std::map<std::string, std::string> customProperties;
-        collectCustomProperties(doc.RootElement(), customProperties);
-        resolveCssValues(doc.RootElement(), customProperties);
+        collectCustomProperties(doc.RootElement(), customProperties, 0);
+
+        CssResolutionBudget budget;
+        resolveCssValues(doc.RootElement(), customProperties, budget, 0);
 
         cv::tinyxml2::XMLPrinter printer;
         doc.Print(&printer);
@@ -33,10 +41,25 @@ public:
     }
 
 private:
+    static constexpr int kMaxDomDepth = 128;
+    static constexpr size_t kMaxClonedNodes = 16384;
+    static constexpr int kMaxCssResolveDepth = 8;
+    static constexpr int kMaxCssStepsPerValue = 64;
+    static constexpr size_t kMaxDocumentCssSubstitutions = 4096;
+    static constexpr size_t kMaxCssValueBytes = 64 * 1024;
+    static constexpr size_t kMaxStyleTextBytes = 1024 * 1024;
+    static constexpr size_t kMaxCustomProperties = 4096;
+    static constexpr size_t kMaxCustomPropertyNameBytes = 256;
+
+    struct CssResolutionBudget {
+        size_t remainingSubstitutions = kMaxDocumentCssSubstitutions;
+    };
+
     // ---------------- <switch> / systemLanguage ----------------
 
-    void processSwitchElements(cv::tinyxml2::XMLElement* element, const std::string& language) {
-        if (!element) return;
+    void processSwitchElements(cv::tinyxml2::XMLElement* element, const std::string& language,
+        int depth, size_t& remainingCloneNodes) {
+        if (!element || depth > kMaxDomDepth) return;
 
         // 先处理所有子元素中的switch（深度优先）
         std::vector<cv::tinyxml2::XMLElement*> children;
@@ -45,16 +68,17 @@ private:
         }
 
         for (auto child : children) {
-            processSwitchElements(child, language);
+            processSwitchElements(child, language, depth + 1, remainingCloneNodes);
         }
 
         // 处理当前元素如果是 switch
-        if (std::string(element->Name()) == "switch") {
-            processSwitchElement(element, language);
+        if (element->Name() && std::strcmp(element->Name(), "switch") == 0) {
+            processSwitchElement(element, language, depth, remainingCloneNodes);
         }
     }
 
-    void processSwitchElement(cv::tinyxml2::XMLElement* switchElement, const std::string& language) {
+    void processSwitchElement(cv::tinyxml2::XMLElement* switchElement, const std::string& language,
+        int depth, size_t& remainingCloneNodes) {
         cv::tinyxml2::XMLElement* selectedChild = nullptr;
 
         // 按顺序检查子元素
@@ -65,12 +89,22 @@ private:
             }
         }
 
-        if (selectedChild) {
-            auto parent = switchElement->Parent();
-            auto doc = switchElement->GetDocument();
+        auto parent = switchElement->Parent();
+        if (!parent) {
+            return;
+        }
 
-            // 手动克隆选中的元素
-            auto clonedElement = cloneElement(selectedChild, doc);
+        if (selectedChild) {
+            auto doc = switchElement->GetDocument();
+            if (!doc) {
+                return;
+            }
+
+            // 手动克隆选中的元素（受 DOM 深度与节点总数上限约束）
+            auto clonedElement = cloneElement(selectedChild, doc, depth, remainingCloneNodes);
+            if (!clonedElement) {
+                return;
+            }
 
             // 替换 switch 元素
             parent->InsertAfterChild(switchElement, clonedElement);
@@ -78,13 +112,18 @@ private:
         }
         else {
             // 如果没有匹配的元素，删除整个switch
-            auto parent = switchElement->Parent();
             parent->DeleteChild(switchElement);
         }
     }
 
     // 手动实现元素克隆
-    cv::tinyxml2::XMLElement* cloneElement(cv::tinyxml2::XMLElement* source, cv::tinyxml2::XMLDocument* doc) {
+    cv::tinyxml2::XMLElement* cloneElement(cv::tinyxml2::XMLElement* source, cv::tinyxml2::XMLDocument* doc,
+        int depth, size_t& remainingCloneNodes) {
+        if (!source || !doc || depth > kMaxDomDepth || remainingCloneNodes == 0) {
+            return nullptr;
+        }
+        --remainingCloneNodes;
+
         auto cloned = doc->NewElement(source->Name());
 
         // 复制属性
@@ -98,9 +137,13 @@ private:
         }
 
         // 递归复制子元素
-        for (auto child = source->FirstChildElement(); child; child = child->NextSiblingElement()) {
-            auto clonedChild = cloneElement(child, doc);
-            cloned->InsertEndChild(clonedChild);
+        if (depth < kMaxDomDepth && remainingCloneNodes > 0) {
+            for (auto child = source->FirstChildElement(); child && remainingCloneNodes > 0; child = child->NextSiblingElement()) {
+                auto clonedChild = cloneElement(child, doc, depth + 1, remainingCloneNodes);
+                if (clonedChild) {
+                    cloned->InsertEndChild(clonedChild);
+                }
+            }
         }
 
         return cloned;
@@ -202,12 +245,16 @@ private:
     // 把 var(--x[, fallback]) / light-dark(a, b) 折叠成 lunaSVG 认得的字面量。
     // light-dark 取**亮色分支**：查看器画布深浅主题下都保持可读，且结果不随主题变化
     // （位图光栅化结果会进 LRU 缓存，随主题变化的颜色没有意义）。
+    // 通过活跃变量集合阻断环引用、单值字节上限和整文档总替换预算防止指数展开（Billion Laughs）。
     static std::string resolveCssValue(const std::string& input,
-        const std::map<std::string, std::string>& properties, int depth) {
-        if (depth > 8) return input;
+        const std::map<std::string, std::string>& properties, int depth,
+        CssResolutionBudget& budget, std::vector<std::string_view>& activeVars,
+        size_t maxOutputBytes) {
+        if (depth > kMaxCssResolveDepth || budget.remainingSubstitutions == 0 || input.size() > maxOutputBytes)
+            return input;
 
         std::string value = input;
-        for (int guard = 0; guard < 64; ++guard) {
+        for (int guard = 0; guard < kMaxCssStepsPerValue && budget.remainingSubstitutions > 0; ++guard) {
             const size_t varPos = findFunction(value, "var(", 0);
             const size_t lightDarkPos = findFunction(value, "light-dark(", 0);
             if (varPos == std::string::npos && lightDarkPos == std::string::npos)
@@ -223,6 +270,8 @@ private:
             if (splitArguments(value, openParen, args, closeParen) == std::string::npos)
                 break; // 括号不配对，放弃
 
+            --budget.remainingSubstitutions;
+
             std::string replacement;
             bool resolved = true;
             if (isVar) {
@@ -230,13 +279,27 @@ private:
                     resolved = false;
                 }
                 else {
-                    const auto found = properties.find(args[0]);
-                    if (found != properties.end())
-                        replacement = resolveCssValue(found->second, properties, depth + 1);
-                    else if (args.size() >= 2)
-                        replacement = resolveCssValue(args[1], properties, depth + 1);
-                    else
-                        resolved = false; // 未定义且没有回退值：保持原样
+                    const std::string_view varName(args[0]);
+                    if (std::find(activeVars.begin(), activeVars.end(), varName) != activeVars.end()) {
+                        // 检测到环引用（如 --a: var(--b); --b: var(--a)），停止展开
+                        resolved = false;
+                    }
+                    else {
+                        const auto found = properties.find(args[0]);
+                        if (found != properties.end()) {
+                            activeVars.push_back(found->first);
+                            replacement = resolveCssValue(found->second, properties, depth + 1,
+                                budget, activeVars, kMaxCssValueBytes);
+                            activeVars.pop_back();
+                        }
+                        else if (args.size() >= 2) {
+                            replacement = resolveCssValue(args[1], properties, depth + 1,
+                                budget, activeVars, kMaxCssValueBytes);
+                        }
+                        else {
+                            resolved = false; // 未定义且没有回退值：保持原样
+                        }
+                    }
                 }
             }
             else {
@@ -244,23 +307,32 @@ private:
                     resolved = false;
                 }
                 else {
-                    replacement = resolveCssValue(args[0], properties, depth + 1);
+                    replacement = resolveCssValue(args[0], properties, depth + 1,
+                        budget, activeVars, kMaxCssValueBytes);
                 }
             }
 
             if (!resolved)
-                break; // 不认识的写法，避免原地打转
+                break; // 不认识或存在循环依赖的写法，避免原地打转
 
-            value.replace(pos, closeParen - pos + 1, replacement);
+            const size_t replaceLen = closeParen - pos + 1;
+            if (replacement.size() > maxOutputBytes ||
+                value.size() - replaceLen > maxOutputBytes - replacement.size()) {
+                break; // 超出输出字节预算，停止继续展开
+            }
+
+            value.replace(pos, replaceLen, replacement);
         }
         return value;
     }
 
     // 抓取 `--name: value`：既覆盖 <style> 规则表里的 :root{...}，也覆盖内联 style 属性
-    static void extractCustomProperties(const std::string& css,
-        std::map<std::string, std::string>& properties) {
+    static void extractCustomProperties(std::string_view css,
+        std::map<std::string, std::string>& properties, size_t maxCssBytes) {
+        if (css.size() > maxCssBytes)
+            return;
         size_t pos = 0;
-        while ((pos = css.find("--", pos)) != std::string::npos) {
+        while ((pos = css.find("--", pos)) != std::string_view::npos) {
             const size_t nameStart = pos;
             size_t nameEnd = nameStart + 2;
             while (nameEnd < css.size()) {
@@ -268,7 +340,7 @@ private:
                 if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') ++nameEnd;
                 else break;
             }
-            if (nameEnd == nameStart + 2) {
+            if (nameEnd == nameStart + 2 || nameEnd - nameStart > kMaxCustomPropertyNameBytes) {
                 pos = nameEnd;
                 continue;
             }
@@ -284,57 +356,71 @@ private:
             size_t valueEnd = colon;
             while (valueEnd < css.size() && css[valueEnd] != ';' && css[valueEnd] != '}') ++valueEnd;
 
-            const std::string name = css.substr(nameStart, nameEnd - nameStart);
-            const std::string propValue = trimCopy(css.substr(colon, valueEnd - colon));
-            if (!propValue.empty())
-                properties[name] = propValue;
+            if (valueEnd - colon <= kMaxCssValueBytes) {
+                const std::string name(css.substr(nameStart, nameEnd - nameStart));
+                const std::string propValue = trimCopy(std::string(css.substr(colon, valueEnd - colon)));
+                if (!propValue.empty() && propValue.size() <= kMaxCssValueBytes) {
+                    if (properties.size() < kMaxCustomProperties || properties.find(name) != properties.end())
+                        properties[name] = propValue;
+                }
+            }
             pos = valueEnd;
         }
     }
 
     void collectCustomProperties(cv::tinyxml2::XMLElement* element,
-        std::map<std::string, std::string>& properties) {
-        if (!element) return;
+        std::map<std::string, std::string>& properties, int depth) {
+        if (!element || depth > kMaxDomDepth) return;
 
-        if (std::strcmp(element->Name(), "style") == 0) {
+        if (element->Name() && std::strcmp(element->Name(), "style") == 0) {
             if (const char* text = element->GetText())
-                extractCustomProperties(text, properties);
+                extractCustomProperties(text, properties, kMaxStyleTextBytes);
         }
         if (const char* style = element->Attribute("style"))
-            extractCustomProperties(style, properties);
+            extractCustomProperties(style, properties, kMaxCssValueBytes);
 
         for (auto child = element->FirstChildElement(); child; child = child->NextSiblingElement())
-            collectCustomProperties(child, properties);
+            collectCustomProperties(child, properties, depth + 1);
     }
 
     void resolveCssValues(cv::tinyxml2::XMLElement* element,
-        const std::map<std::string, std::string>& properties) {
-        if (!element) return;
+        const std::map<std::string, std::string>& properties,
+        CssResolutionBudget& budget, int depth) {
+        if (!element || depth > kMaxDomDepth || budget.remainingSubstitutions == 0) return;
+
+        std::vector<std::string_view> activeVars;
+        activeVars.reserve(kMaxCssResolveDepth + 1);
 
         // XMLAttribute 只读，改动要经回 XMLElement::SetAttribute（按名字匹配已有属性）；
         // 先把结果收集起来，避免遍历过程中创建属性导致迭代器失效
         std::vector<std::pair<std::string, std::string>> updates;
-        for (auto attr = element->FirstAttribute(); attr; attr = attr->Next()) {
+        for (auto attr = element->FirstAttribute(); attr && budget.remainingSubstitutions > 0; attr = attr->Next()) {
             const std::string original = attr->Value() ? attr->Value() : "";
-            if (!needsCssResolution(original))
+            if (original.size() > kMaxCssValueBytes || !needsCssResolution(original))
                 continue;
-            const std::string resolved = resolveCssValue(original, properties, 0);
+            activeVars.clear();
+            const std::string resolved = resolveCssValue(original, properties, 0,
+                budget, activeVars, kMaxCssValueBytes);
             if (resolved != original)
                 updates.emplace_back(attr->Name() ? attr->Name() : "", resolved);
         }
         for (const auto& [name, value] : updates)
             element->SetAttribute(name.c_str(), value.c_str());
 
-        if (std::strcmp(element->Name(), "style") == 0) {
+        if (budget.remainingSubstitutions > 0 && element->Name() && std::strcmp(element->Name(), "style") == 0) {
             if (const char* text = element->GetText()) {
                 const std::string original(text);
-                const std::string resolved = resolveCssValue(original, properties, 0);
-                if (resolved != original)
-                    element->SetText(resolved.c_str());
+                if (original.size() <= kMaxStyleTextBytes && needsCssResolution(original)) {
+                    activeVars.clear();
+                    const std::string resolved = resolveCssValue(original, properties, 0,
+                        budget, activeVars, kMaxStyleTextBytes);
+                    if (resolved != original)
+                        element->SetText(resolved.c_str());
+                }
             }
         }
 
-        for (auto child = element->FirstChildElement(); child; child = child->NextSiblingElement())
-            resolveCssValues(child, properties);
+        for (auto child = element->FirstChildElement(); child && budget.remainingSubstitutions > 0; child = child->NextSiblingElement())
+            resolveCssValues(child, properties, budget, depth + 1);
     }
 };

@@ -1,4 +1,6 @@
+#include "AdditionalImageFormats.h"
 #include "DecodeProbe.h"
+#include "tinyxml2.h"
 
 #include "FormatSniffer.h"
 #include "ImageDatabase.h"
@@ -769,6 +771,50 @@ namespace {
             cv::Mat alphaJpgBack = cv::imdecode(alphaJpg, cv::IMREAD_UNCHANGED);
             check(alphaJpgBack.type() == CV_8UC3 && alphaJpgBack.at<cv::Vec3b>(10, 10)[0] > 240,
                 "透明：jpg 透明区域铺白底");
+        }
+
+        // 多通道/高位深/浮点输入转标注画布（防止 2 通道无限递归、>4 通道异常、浮点截断黑屏）
+        {
+            cv::Mat ga8(8, 8, CV_8UC2, cv::Scalar(180, 96));
+            const cv::Mat c8 = jark::toAnnoCanvas(ga8);
+            check(c8.type() == CV_8UC4 && c8.at<cv::Vec4b>(0, 0) == cv::Vec4b(180, 180, 180, 96),
+                "画布转换：2 通道 CV_8UC2 灰度+Alpha 正确展开为 BGRA");
+
+            cv::Mat ga16(8, 8, CV_16UC2, cv::Scalar(65535, 32768));
+            const cv::Mat c16 = jark::toAnnoCanvas(ga16);
+            check(c16.type() == CV_8UC4 && c16.at<cv::Vec4b>(0, 0)[0] == 255 &&
+                std::abs(static_cast<int>(c16.at<cv::Vec4b>(0, 0)[3]) - 128) <= 1,
+                "画布转换：2 通道 CV_16UC2 正确缩放并展开为 BGRA");
+
+            cv::Mat multiCh(4, 4, CV_8UC(6), cv::Scalar::all(0));
+            for (int y = 0; y < multiCh.rows; ++y) {
+                uint8_t* row = multiCh.ptr<uint8_t>(y);
+                for (int x = 0; x < multiCh.cols; ++x) {
+                    row[x * 6 + 0] = 10; row[x * 6 + 1] = 20; row[x * 6 + 2] = 30; row[x * 6 + 3] = 200;
+                    row[x * 6 + 4] = 99; row[x * 6 + 5] = 88;
+                }
+            }
+            const cv::Mat cMulti = jark::toAnnoCanvas(multiCh);
+            check(cMulti.type() == CV_8UC4 && cMulti.at<cv::Vec4b>(0, 0) == cv::Vec4b(10, 20, 30, 200),
+                "画布转换：>4 通道图像安全裁剪前 4 通道不抛异常");
+
+            cv::Mat floatImg(4, 4, CV_32FC3, cv::Scalar(0.5f, 1.0f, 0.0f));
+            floatImg.at<cv::Vec3f>(0, 1) = cv::Vec3f(std::numeric_limits<float>::quiet_NaN(), 0.25f, 0.75f);
+            const cv::Mat cFloat = jark::toAnnoCanvas(floatImg);
+            check(cFloat.type() == CV_8UC4 && std::abs(static_cast<int>(cFloat.at<cv::Vec4b>(0, 0)[0]) - 128) <= 1 &&
+                cFloat.at<cv::Vec4b>(0, 0)[1] == 255 && cFloat.at<cv::Vec4b>(0, 1)[0] == 0,
+                "画布转换：浮点图 [0,1] 正确归一化且清洗 NaN");
+        }
+
+        // 窄窗口错误占位屏渲染：逻辑宽度 <= 140 时不得触发硬件整数除零
+        {
+            const cv::Mat narrow1 = jark::renderInfoScreen(PlaceholderKind::DecodeFailed,
+                L"D:\\test\\broken.bin", { 100, 200 }, 1.0f);
+            const cv::Mat narrow2 = jark::renderInfoScreen(PlaceholderKind::DecodeFailed,
+                L"D:\\test\\broken.bin", { 280, 200 }, 2.0f);
+            check(narrow1.type() == CV_8UC4 && narrow1.cols == 100 && narrow1.rows == 200 &&
+                narrow2.type() == CV_8UC4 && narrow2.cols == 280 && narrow2.rows == 200,
+                "错误占位屏：窄窗口（逻辑宽 <= 140px）安全渲染不除零");
         }
 
         // 真实图片：画一遍全部标注并保存，便于人眼确认
@@ -3399,6 +3445,34 @@ namespace {
                 "P3 纯绿 → sRGB 仍是纯绿（通道顺序没反）");
         }
 
+        // 7) 并发色彩管理与显示缓存失效：多线程共享 ColorManager / 失效缓存不竞争崩溃
+        {
+            const bool savedEnable = GlobalVar::settingParameter.enableColorManagement;
+            GlobalVar::settingParameter.enableColorManagement = true;
+            ColorManager manager;
+            manager.setWindow(GetDesktopWindow());
+            std::atomic<bool> raceOk{ true };
+            std::vector<std::thread> workers;
+            for (int t = 0; t < 4; ++t) {
+                workers.emplace_back([&, t]() {
+                    for (int iter = 0; iter < 16; ++iter) {
+                        if ((iter + t) % 4 == 0)
+                            ColorManager::invalidateMonitorIccCache();
+                        ImageAsset asset{ ImageFormat::Still };
+                        asset.primaryFrame = cv::Mat(16, 16, CV_8UC4, cv::Scalar(10, 20, 30, 255));
+                        asset.iccProfile = gammaProfile;
+                        manager.applyToImageAsset(asset);
+                        if (asset.primaryFrame.empty() || asset.primaryFrame.type() != CV_8UC4)
+                            raceOk.store(false, std::memory_order_relaxed);
+                    }
+                });
+            }
+            for (auto& w : workers)
+                w.join();
+            GlobalVar::settingParameter.enableColorManagement = savedEnable;
+            check(raceOk.load(), "多线程并发应用 ICC 与缓存失效无竞争崩溃");
+        }
+
         report = std::format("---- 色彩管理自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
         return report;
     }
@@ -3597,6 +3671,68 @@ namespace {
                 check(darkPixels == 0,
                     std::format("textPath 已知缺失：不渲染任何文字（暗像素 {}；支持后此条会失败，改文档即可）", darkPixels));
             }
+        }
+
+        // 安全边界回归（C-01 / C-02 / C-11）：tinyxml2 切片越界/非法实体/深嵌套、CSS var() 炸弹与截断 EMF
+        {
+            // 非 NUL 结尾的全空白与截断 BOM 切片：不得越过 len 读取后续内容
+            const std::string wsTail = "   <svg/>";
+            cv::tinyxml2::XMLDocument wsDoc;
+            check(wsDoc.Parse(wsTail.data(), 3) == cv::tinyxml2::XML_ERROR_EMPTY_DOCUMENT,
+                "tinyxml2：全空白切片严格限制在 len 内");
+
+            const std::string bomTail = "\xEF\xBB\xBF<svg/>";
+            cv::tinyxml2::XMLDocument bomDoc;
+            check(bomDoc.Parse(bomTail.data(), 2) != cv::tinyxml2::XML_SUCCESS &&
+                !bomDoc.HasBOM() && bomDoc.RootElement() == nullptr,
+                "tinyxml2：截断 UTF-8 BOM 切片严格限制在 len 内");
+
+            // 非法数字字符实体：不得返回空指针解引用崩溃
+            const std::string badEntityXml = "<root>&#abc; &#xZ; &#; &#x; &#99999999999999999999; &#0; &#65;</root>";
+            cv::tinyxml2::XMLDocument entDoc;
+            const bool entParsed = entDoc.Parse(badEntityXml.data(), badEntityXml.size()) == cv::tinyxml2::XML_SUCCESS;
+            const char* entText = (entParsed && entDoc.RootElement()) ? entDoc.RootElement()->GetText() : nullptr;
+            check(entParsed && entText != nullptr && std::string_view(entText).find('A') != std::string_view::npos,
+                "tinyxml2：非法数字实体不崩溃且保留合法实体解码");
+
+            // 超深元素嵌套：按 TINYXML2_MAX_ELEMENT_DEPTH 拒绝且析构不栈溢出
+            std::string deepXml = "<svg>";
+            for (int i = 0; i < 200; ++i) deepXml += "<g>";
+            deepXml += "<rect/>";
+            for (int i = 0; i < 200; ++i) deepXml += "</g>";
+            deepXml += "</svg>";
+            cv::tinyxml2::XMLDocument deepDoc;
+            check(deepDoc.Parse(deepXml.data(), deepXml.size()) == cv::tinyxml2::XML_ELEMENT_DEPTH_EXCEEDED,
+                "tinyxml2：超深嵌套返回 XML_ELEMENT_DEPTH_EXCEEDED 且不栈溢出");
+
+            // CSS var() 环引用与指数炸弹：有界快速返回
+            const std::string cycleSvg = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">)svg"
+                R"svg(<style>:root{--a:var(--b);--b:var(--a);--s:var(--s);}</style>)svg"
+                R"svg(<rect fill="var(--a)" stroke="var(--s)" width="16" height="16"/></svg>)svg";
+            check(!SVGPreprocessor().preprocessSVG(cycleSvg.data(), cycleSvg.size()).empty(),
+                "SVG CSS var()：环引用安全终止");
+
+            std::string bombStyle = ":root{--v0:#0123456789abcdef0123456789abcdef;";
+            for (int i = 1; i <= 8; ++i) {
+                bombStyle += std::format("--v{}:", i);
+                for (int k = 0; k < 16; ++k) bombStyle += std::format("var(--v{}) ", i - 1);
+                bombStyle += ";";
+            }
+            bombStyle += "}";
+            const std::string bombSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"><style>" +
+                bombStyle + "</style><rect fill=\"var(--v8)\" width=\"16\" height=\"16\"/></svg>";
+            const std::string bombOut = SVGPreprocessor().preprocessSVG(bombSvg.data(), bombSvg.size());
+            check(!bombOut.empty() && bombOut.size() < 256 * 1024,
+                std::format("SVG CSS var()：指数展开受预算限制（输出 {} 字节）", bombOut.size()));
+
+            // 截断 48 字节 EMF 区域渲染：不得向外抛出未捕获 InvalidImage 终止进程
+            std::vector<uint8_t> truncEmf(48, 0);
+            truncEmf[0] = 1; truncEmf[4] = 48;
+            std::memcpy(truncEmf.data() + 40, " EMF", 4);
+            jark::formats::Bitmap emfOut;
+            const jark::formats::MetafileRegion region{ 0, 0, 16, 16, 0 };
+            check(!jark::formats::renderMetafileRegion(truncEmf, emfOut, 16, 16, region),
+                "WMF/EMF：截断 EMF 区域渲染安全返回 false 不触发 terminate");
         }
 
         report = std::format("---- SVG 自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
@@ -4478,6 +4614,58 @@ namespace {
             constexpr std::array<float, 9> identity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
             const auto sdr = jark::encodeLinearSdr(sdrFloat, identity);
             check(sdr.at<cv::Vec3b>(0, 0) == cv::Vec3b(124, 188, 255), "linear_sdr_uses_srgb_transfer");
+        }
+
+        // 3b) JPEG MPF 32 位偏移/计数回绕防御（C-06）
+        {
+            const auto makeMpfJpeg = [](const std::vector<uint8_t>& mpfPayload) {
+                std::vector<uint8_t> jpg{ 0xFF, 0xD8, 0xFF, 0xE2 };
+                const uint16_t segLen = static_cast<uint16_t>(mpfPayload.size() + 2);
+                jpg.push_back(static_cast<uint8_t>(segLen >> 8));
+                jpg.push_back(static_cast<uint8_t>(segLen & 0xFF));
+                jpg.insert(jpg.end(), mpfPayload.begin(), mpfPayload.end());
+                jpg.resize(std::max<size_t>(jpg.size(), 140), 0);
+                jpg[jpg.size() - 2] = 0xFF;
+                jpg[jpg.size() - 1] = 0xD9;
+                return jpg;
+            };
+            const auto appendLe16 = [](std::vector<uint8_t>& v, uint16_t x) {
+                v.push_back(static_cast<uint8_t>(x & 0xFF));
+                v.push_back(static_cast<uint8_t>((x >> 8) & 0xFF));
+            };
+            const auto appendLe32 = [](std::vector<uint8_t>& v, uint32_t x) {
+                v.push_back(static_cast<uint8_t>(x & 0xFF));
+                v.push_back(static_cast<uint8_t>((x >> 8) & 0xFF));
+                v.push_back(static_cast<uint8_t>((x >> 16) & 0xFF));
+                v.push_back(static_cast<uint8_t>((x >> 24) & 0xFF));
+            };
+            const cv::Mat baseImg(8, 8, CV_8UC3, cv::Scalar(128, 128, 128));
+
+            // Case 1: ifdOffset = 0xFFFFFFFE
+            std::vector<uint8_t> p1{ 'M', 'P', 'F', 0, 'I', 'I', 42, 0 };
+            appendLe32(p1, 0xFFFFFFFEu);
+            p1.resize(32, 0);
+            check(!jark::tryExtractJpegUltraHdr(makeMpfJpeg(p1), baseImg, 1, {}), "mpf_ifd_offset_wrap_rejected");
+
+            // Case 2: numImages = 0x10000001, mpEntryBytes = 16
+            std::vector<uint8_t> p2{ 'M', 'P', 'F', 0, 'I', 'I', 42, 0 };
+            appendLe32(p2, 8u);
+            appendLe16(p2, 2u);
+            appendLe16(p2, 0xB001u); appendLe16(p2, 4u); appendLe32(p2, 1u); appendLe32(p2, 0x10000001u);
+            appendLe16(p2, 0xB002u); appendLe16(p2, 7u); appendLe32(p2, 16u); appendLe32(p2, 40u);
+            appendLe32(p2, 0u);
+            p2.resize(64, 0);
+            check(!jark::tryExtractJpegUltraHdr(makeMpfJpeg(p2), baseImg, 1, {}), "mpf_num_images_wrap_rejected");
+
+            // Case 3: mpEntryOffset = 0xFFFFFFE0, mpEntryBytes = 32
+            std::vector<uint8_t> p3{ 'M', 'P', 'F', 0, 'I', 'I', 42, 0 };
+            appendLe32(p3, 8u);
+            appendLe16(p3, 2u);
+            appendLe16(p3, 0xB001u); appendLe16(p3, 4u); appendLe32(p3, 1u); appendLe32(p3, 2u);
+            appendLe16(p3, 0xB002u); appendLe16(p3, 7u); appendLe32(p3, 32u); appendLe32(p3, 0xFFFFFFE0u);
+            appendLe32(p3, 0u);
+            p3.resize(64, 0);
+            check(!jark::tryExtractJpegUltraHdr(makeMpfJpeg(p3), baseImg, 1, {}), "mpf_entry_offset_wrap_rejected");
         }
 
         // ST 2084 的 100 / 1000 nit 编码值，与 Windows scRGB 的 80 nit 单位对照。

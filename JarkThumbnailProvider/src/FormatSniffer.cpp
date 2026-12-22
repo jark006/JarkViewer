@@ -88,6 +88,30 @@ bool looksLikeSvg(std::span<const uint8_t> data) noexcept {
 
     return false;
 }
+
+// 与主查看器保持一致的 PCX 头部嗅探，避免任意以换行符 (0x0A) 开头的文件落入 PCX 解码器
+bool looksLikePcx(std::span<const uint8_t> data) noexcept {
+    if (data.size() < 128 || data[0] != 0x0A) {
+        return false;
+    }
+
+    const uint8_t version = data[1];
+    const uint8_t encoding = data[2];
+    const uint8_t bitsPerPixel = data[3];
+    const uint16_t xMin = static_cast<uint16_t>(data[4] | (static_cast<uint16_t>(data[5]) << 8));
+    const uint16_t yMin = static_cast<uint16_t>(data[6] | (static_cast<uint16_t>(data[7]) << 8));
+    const uint16_t xMax = static_cast<uint16_t>(data[8] | (static_cast<uint16_t>(data[9]) << 8));
+    const uint16_t yMax = static_cast<uint16_t>(data[10] | (static_cast<uint16_t>(data[11]) << 8));
+    const uint8_t planes = data[65];
+    const uint16_t bytesPerLine = static_cast<uint16_t>(data[66] | (static_cast<uint16_t>(data[67]) << 8));
+
+    const bool versionOk = version == 0 || version == 2 || version == 3 || version == 4 || version == 5;
+    const bool bppOk = bitsPerPixel == 1 || bitsPerPixel == 2 || bitsPerPixel == 4 || bitsPerPixel == 8;
+    const bool planesOk = planes >= 1 && planes <= 4;
+
+    return versionOk && encoding <= 1 && bppOk && planesOk &&
+        xMax >= xMin && yMax >= yMin && xMax > 0 && yMax > 0 && bytesPerLine > 0;
+}
 }
 
 Format sniffFormat(std::span<const uint8_t> data) noexcept {
@@ -184,10 +208,6 @@ Format sniffFormat(std::span<const uint8_t> data) noexcept {
         return Format::RawTiff;
     }
 
-    if (startsWith(data, { 0x0A }) && data.size() >= 128) {
-        return Format::Pcx;
-    }
-
     if (startsWith(data, { '#', '?', 'R', 'A', 'D', 'I', 'A', 'N', 'C', 'E' }) ||
         startsWith(data, { '#', '?', 'R', 'G', 'B', 'E' })) {
         return Format::Hdr;
@@ -202,6 +222,10 @@ Format sniffFormat(std::span<const uint8_t> data) noexcept {
 
     if (looksLikeSvg(data)) {
         return Format::Svg;
+    }
+
+    if (looksLikePcx(data)) {
+        return Format::Pcx;
     }
 
     return Format::Unknown;

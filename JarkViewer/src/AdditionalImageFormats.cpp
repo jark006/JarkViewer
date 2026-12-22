@@ -205,100 +205,116 @@ bool extractPaintComposite(std::span<const uint8_t> data, std::vector<uint8_t>& 
 static bool renderMetafileImpl(std::span<const uint8_t> data, Bitmap& out, uint32_t maxEdge,
     uint32_t targetWidth = 0, uint32_t targetHeight = 0, const MetafileRegion* region = nullptr) {
     out = {};
-    if (data.size() > (64u << 20) || sniff(data) != Kind::Metafile) return false;
-    HENHMETAFILE metafile = nullptr;
-    if (data.size() >= 44 && magic(data.subspan(40), " EMF")) {
-        Reader records(data); size_t count = 0; uint32_t last = 0;
-        while (records.remaining()) {
-            uint32_t type = records.u32(), size = records.u32();
-            if (size < 8 || size % 4 || ++count > 1000000) return false;
-            auto payload = records.take(size - 8); last = type;
-            // 纯 GDI 播放不理解 EMF+ 记录；不能把合法的 EMF+ 文件静默画成空白。
-            if (type == 70 && payload.size() >= 8 && magic(payload.subspan(4), "EMF+")) return false;
+    try {
+        if (data.size() > (64u << 20) || sniff(data) != Kind::Metafile) return false;
+        HENHMETAFILE metafile = nullptr;
+        if (data.size() >= 44 && magic(data.subspan(40), " EMF")) {
+            Reader records(data); size_t count = 0; uint32_t last = 0;
+            while (records.remaining()) {
+                uint32_t type = records.u32(), size = records.u32();
+                if (size < 8 || size % 4 || ++count > 1000000) return false;
+                auto payload = records.take(size - 8); last = type;
+                // 纯 GDI 播放不理解 EMF+ 记录；不能把合法的 EMF+ 文件静默画成空白。
+                if (type == 70 && payload.size() >= 8 && magic(payload.subspan(4), "EMF+")) return false;
+            }
+            Reader header(data); header.seek(48);
+            if (header.u32() != data.size() || header.u32() != count || last != 14) return false;
+            metafile = SetEnhMetaFileBits(unsigned(data.size()), data.data());
         }
-        Reader header(data); header.seek(48);
-        if (header.u32() != data.size() || header.u32() != count || last != 14) return false;
-        metafile = SetEnhMetaFileBits(unsigned(data.size()), data.data());
-    }
-    else {
-        METAFILEPICT picture{ MM_ANISOTROPIC, 25400, 25400, nullptr };
-        if (magic(data, std::string_view("\xd7\xcd\xc6\x9a", 4))) {
-            if (data.size() < 40) return false;
-            Reader checksum(data); uint16_t sum = 0; for (int i = 0; i < 10; ++i) sum ^= checksum.u16();
-            if (sum != checksum.u16()) return false;
-            Reader header(data); header.skip(6);
-            int left = header.i16(), top = header.i16(), right = header.i16(), bottom = header.i16();
-            uint16_t units = header.u16();
-            if (!units || right <= left || bottom <= top) return false;
-            picture.xExt = MulDiv(right - left, 2540, units); picture.yExt = MulDiv(bottom - top, 2540, units);
-            data = data.subspan(22);
+        else {
+            METAFILEPICT picture{ MM_ANISOTROPIC, 25400, 25400, nullptr };
+            if (magic(data, std::string_view("\xd7\xcd\xc6\x9a", 4))) {
+                if (data.size() < 40) return false;
+                Reader checksum(data); uint16_t sum = 0; for (int i = 0; i < 10; ++i) sum ^= checksum.u16();
+                if (sum != checksum.u16()) return false;
+                Reader header(data); header.skip(6);
+                int left = header.i16(), top = header.i16(), right = header.i16(), bottom = header.i16();
+                uint16_t units = header.u16();
+                if (!units || right <= left || bottom <= top) return false;
+                picture.xExt = MulDiv(right - left, 2540, units); picture.yExt = MulDiv(bottom - top, 2540, units);
+                data = data.subspan(22);
+            }
+            Reader records(data);
+            uint16_t type = records.u16();
+            if ((type != 1 && type != 2) || records.u16() != 9) return false;
+            uint16_t version = records.u16(); if (version != 0x100 && version != 0x300) return false;
+            if (uint64_t(records.u32()) * 2 != data.size()) return false;
+            records.skip(8); uint16_t last = 1; size_t count = 0;
+            while (records.remaining()) {
+                uint32_t size = records.u32(); last = records.u16();
+                if (size < 3 || ++count > 1000000) return false;
+                records.skip((size_t(size) - 3) * 2);
+                if (last == 0 && records.remaining()) return false;
+            }
+            if (last != 0) return false;
+            metafile = SetWinMetaFileBits(unsigned(data.size()), data.data(), nullptr, &picture);
         }
-        Reader records(data);
-        uint16_t type = records.u16();
-        if ((type != 1 && type != 2) || records.u16() != 9) return false;
-        uint16_t version = records.u16(); if (version != 0x100 && version != 0x300) return false;
-        if (uint64_t(records.u32()) * 2 != data.size()) return false;
-        records.skip(8); uint16_t last = 1; size_t count = 0;
-        while (records.remaining()) {
-            uint32_t size = records.u32(); last = records.u16();
-            if (size < 3 || ++count > 1000000) return false;
-            records.skip((size_t(size) - 3) * 2);
-            if (last == 0 && records.remaining()) return false;
+        if (!metafile) return false;
+        struct ReleaseMetafile { HENHMETAFILE handle; ~ReleaseMetafile() { DeleteEnhMetaFile(handle); } } release{ metafile };
+        ENHMETAHEADER header{};
+        if (!GetEnhMetaFileHeader(metafile, sizeof(header), &header)) return false;
+        double width = double(header.rclFrame.right) - header.rclFrame.left;
+        double height = double(header.rclFrame.bottom) - header.rclFrame.top;
+        if (width > 0 && height > 0) { width *= 96.0 / 2540; height *= 96.0 / 2540; }
+        else { width = double(header.rclBounds.right) - header.rclBounds.left + 1; height = double(header.rclBounds.bottom) - header.rclBounds.top + 1; }
+        if (width <= 0 || height <= 0 || width > 1e7 || height > 1e7) return false;
+        uint32_t intrinsicWidth = std::max(1u, uint32_t(std::llround(width))), intrinsicHeight = std::max(1u, uint32_t(std::llround(height)));
+        width = intrinsicWidth; height = intrinsicHeight;
+        double scale = std::min(1.0, double(std::clamp(maxEdge, 1u, 16384u)) / std::max(width, height));
+        uint32_t w = std::max(1u, uint32_t(std::ceil(width * scale))), h = std::max(1u, uint32_t(std::ceil(height * scale)));
+        if (region) { w = targetWidth; h = targetHeight; }
+        pixelBytes(w, h);
+        BITMAPINFO info{}; info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); info.bmiHeader.biWidth = int(w);
+        info.bmiHeader.biHeight = -int(h); info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32;
+        HDC dc = CreateCompatibleDC(nullptr); if (!dc) return false;
+        struct ReleaseDib {
+            HDC dc; HBITMAP bitmap = nullptr; HGDIOBJ old = nullptr;
+            ~ReleaseDib() { if (old) SelectObject(dc, old); if (bitmap) DeleteObject(bitmap); DeleteDC(dc); }
+        } releaseDib{ dc };
+        void* bits = nullptr; HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!bitmap || !bits) {
+            if (bitmap) DeleteObject(bitmap);
+            return false;
         }
-        if (last != 0) return false;
-        metafile = SetWinMetaFileBits(unsigned(data.size()), data.data(), nullptr, &picture);
-    }
-    if (!metafile) return false;
-    struct ReleaseMetafile { HENHMETAFILE handle; ~ReleaseMetafile() { DeleteEnhMetaFile(handle); } } release{ metafile };
-    ENHMETAHEADER header{};
-    if (!GetEnhMetaFileHeader(metafile, sizeof(header), &header)) return false;
-    double width = double(header.rclFrame.right) - header.rclFrame.left;
-    double height = double(header.rclFrame.bottom) - header.rclFrame.top;
-    if (width > 0 && height > 0) { width *= 96.0 / 2540; height *= 96.0 / 2540; }
-    else { width = double(header.rclBounds.right) - header.rclBounds.left + 1; height = double(header.rclBounds.bottom) - header.rclBounds.top + 1; }
-    if (width <= 0 || height <= 0 || width > 1e7 || height > 1e7) return false;
-    uint32_t intrinsicWidth = std::max(1u, uint32_t(std::llround(width))), intrinsicHeight = std::max(1u, uint32_t(std::llround(height)));
-    width = intrinsicWidth; height = intrinsicHeight;
-    double scale = std::min(1.0, double(std::clamp(maxEdge, 1u, 16384u)) / std::max(width, height));
-    uint32_t w = std::max(1u, uint32_t(std::ceil(width * scale))), h = std::max(1u, uint32_t(std::ceil(height * scale)));
-    if (region) { w = targetWidth; h = targetHeight; }
-    pixelBytes(w, h);
-    BITMAPINFO info{}; info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); info.bmiHeader.biWidth = int(w);
-    info.bmiHeader.biHeight = -int(h); info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32;
-    HDC dc = CreateCompatibleDC(nullptr); if (!dc) return false;
-    struct ReleaseDib {
-        HDC dc; HBITMAP bitmap = nullptr; HGDIOBJ old = nullptr;
-        ~ReleaseDib() { if (old) SelectObject(dc, old); if (bitmap) DeleteObject(bitmap); DeleteDC(dc); }
-    } releaseDib{ dc };
-    void* bits = nullptr; HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!bitmap) return false;
-    releaseDib.bitmap = bitmap; releaseDib.old = SelectObject(dc, bitmap);
-    std::memset(bits, 255, size_t(w) * h * 4);
-    RECT bounds{ 0, 0, int(w), int(h) };
-    if (region) {
-        if (!std::isfinite(region->left) || !std::isfinite(region->top) || !std::isfinite(region->width) ||
-            !std::isfinite(region->height) || region->width < 1 || region->height < 1) return false;
-        double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
-        switch (region->rotation & 3) {
-        case 1: a = 0; b = -1; c = 1; d = 0; f = width; break;
-        case 2: a = -1; d = -1; e = width; f = height; break;
-        case 3: a = 0; b = 1; c = -1; d = 0; e = height; break;
-        default: break;
+        releaseDib.bitmap = bitmap;
+        HGDIOBJ old = SelectObject(dc, bitmap);
+        if (!old || old == HGDI_ERROR) return false;
+        releaseDib.old = old;
+        std::memset(bits, 255, size_t(w) * h * 4);
+        RECT bounds{ 0, 0, int(w), int(h) };
+        if (region) {
+            if (!std::isfinite(region->left) || !std::isfinite(region->top) || !std::isfinite(region->width) ||
+                !std::isfinite(region->height) || region->width < 1 || region->height < 1) return false;
+            double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+            switch (region->rotation & 3) {
+            case 1: a = 0; b = -1; c = 1; d = 0; f = width; break;
+            case 2: a = -1; d = -1; e = width; f = height; break;
+            case 3: a = 0; b = 1; c = -1; d = 0; e = height; break;
+            default: break;
+            }
+            double sx = w / region->width, sy = h / region->height;
+            XFORM transform{ float(sx * a), float(sy * b), float(sx * c), float(sy * d), float(sx * (e - region->left)), float(sy * (f - region->top)) };
+            if (!SetGraphicsMode(dc, GM_ADVANCED) || !SetWorldTransform(dc, &transform)) return false;
+            bounds = { 0, 0, int(intrinsicWidth), int(intrinsicHeight) };
+            if (IntersectClipRect(dc, 0, 0, int(intrinsicWidth), int(intrinsicHeight)) == ERROR) return false;
         }
-        double sx = w / region->width, sy = h / region->height;
-        XFORM transform{ float(sx * a), float(sy * b), float(sx * c), float(sy * d), float(sx * (e - region->left)), float(sy * (f - region->top)) };
-        if (!SetGraphicsMode(dc, GM_ADVANCED) || !SetWorldTransform(dc, &transform)) return false;
-        bounds = { 0, 0, int(intrinsicWidth), int(intrinsicHeight) };
-        if (IntersectClipRect(dc, 0, 0, int(intrinsicWidth), int(intrinsicHeight)) == ERROR) return false;
+        bool ok = PlayEnhMetaFile(dc, metafile, &bounds) != FALSE;
+        if (ok) {
+            out.width = w; out.height = h;
+            out.intrinsicWidth = intrinsicWidth; out.intrinsicHeight = intrinsicHeight;
+            auto pixels = static_cast<uint8_t*>(bits); out.bgra.assign(pixels, pixels + size_t(w) * h * 4);
+            for (size_t i = 3; i < out.bgra.size(); i += 4) out.bgra[i] = 255; // GDI 绘图不维护 alpha。
+        }
+        return ok;
     }
-    bool ok = PlayEnhMetaFile(dc, metafile, &bounds) != FALSE;
-    if (ok) {
-        out.width = w; out.height = h;
-        out.intrinsicWidth = intrinsicWidth; out.intrinsicHeight = intrinsicHeight;
-        auto pixels = static_cast<uint8_t*>(bits); out.bgra.assign(pixels, pixels + size_t(w) * h * 4);
-        for (size_t i = 3; i < out.bgra.size(); i += 4) out.bgra[i] = 255; // GDI 绘图不维护 alpha。
+    catch (const InvalidImage&) {
+        out = {};
+        return false;
     }
-    return ok;
+    catch (const std::bad_alloc&) {
+        out = {};
+        return false;
+    }
 }
 
 bool decodeMetafile(std::span<const uint8_t> data, Bitmap& out, uint32_t maxEdge) {

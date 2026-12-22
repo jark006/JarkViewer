@@ -1,5 +1,7 @@
 /*
 Original code by Lee Thomason (www.grinninglizard.com)
+Modified for JarkViewer: backported security fixes for Parse(p, len) bounds,
+invalid numeric character references, element depth limit, and iterative teardown.
 
 This software is provided 'as-is', without any express or implied
 warranty. In no event will the authors be held liable for any
@@ -110,6 +112,22 @@ void StrPair::SetStr( const char* str, int flags )
 }
 
 
+void StrPair::TransferTo( StrPair* other )
+{
+    if ( this == other ) {
+        return;
+    }
+    other->Reset();
+    other->_flags = _flags;
+    other->_start = _start;
+    other->_end = _end;
+
+    _flags = 0;
+    _start = 0;
+    _end = 0;
+}
+
+
 char* StrPair::ParseText( char* p, const char* endTag, int strFlags )
 {
     TIXMLASSERT( endTag && *endTag );
@@ -217,12 +235,21 @@ const char* StrPair::GetStr()
 
                     if ( *(p+1) == '#' ) {
                         char buf[10] = { 0 };
-                        int len;
-                        p = const_cast<char*>( XMLUtil::GetCharacterRef( p, buf, &len ) );
-                        for( int i=0; i<len; ++i ) {
-                            *q++ = buf[i];
+                        int len = 0;
+                        char* adjusted = const_cast<char*>( XMLUtil::GetCharacterRef( p, buf, &len ) );
+                        if ( adjusted == 0 ) {
+                            *q = *p;
+                            ++p;
+                            ++q;
                         }
-                        TIXMLASSERT( q <= p );
+                        else {
+                            TIXMLASSERT( 0 <= len && len <= 10 );
+                            TIXMLASSERT( q + len <= adjusted );
+                            p = adjusted;
+                            for( int i=0; i<len; ++i ) {
+                                *q++ = buf[i];
+                            }
+                        }
                     }
                     else {
                         int i=0;
@@ -238,6 +265,7 @@ const char* StrPair::GetStr()
                         }
                         if ( i == NUM_ENTITIES ) {
                             // fixme: treat as error?
+                            *q = *p;
                             ++p;
                             ++q;
                         }
@@ -337,67 +365,58 @@ const char* XMLUtil::GetCharacterRef( const char* p, char* value, int* length )
     if ( *(p+1) == '#' && *(p+2) ) {
         unsigned long ucs = 0;
         ptrdiff_t delta = 0;
-        unsigned mult = 1;
 
         if ( *(p+2) == 'x' ) {
             // Hexadecimal.
-            if ( !*(p+3) ) {
+            const char* q = p + 3;
+            if ( !*q || *q == ';' ) {
                 return 0;
             }
-
-            const char* q = p+3;
-            q = strchr( q, ';' );
-
-            if ( !q || !*q ) {
-                return 0;
-            }
-
-            delta = q-p;
-            --q;
-
-            while ( *q != 'x' ) {
+            while ( *q && *q != ';' ) {
+                unsigned long digit = 0;
                 if ( *q >= '0' && *q <= '9' ) {
-                    ucs += mult * (*q - '0');
+                    digit = static_cast<unsigned long>(*q - '0');
                 }
                 else if ( *q >= 'a' && *q <= 'f' ) {
-                    ucs += mult * (*q - 'a' + 10);
+                    digit = static_cast<unsigned long>(*q - 'a' + 10);
                 }
                 else if ( *q >= 'A' && *q <= 'F' ) {
-                    ucs += mult * (*q - 'A' + 10 );
+                    digit = static_cast<unsigned long>(*q - 'A' + 10);
                 }
                 else {
                     return 0;
                 }
-                mult *= 16;
-                --q;
+                if ( ucs > 0x10FFFFUL ) {
+                    return 0;
+                }
+                ucs = (ucs * 16UL) + digit;
+                ++q;
             }
+            if ( *q != ';' || ucs == 0 || ucs > 0x10FFFFUL ) {
+                return 0;
+            }
+            delta = q - p;
         }
         else {
             // Decimal.
-            if ( !*(p+2) ) {
+            const char* q = p + 2;
+            if ( !*q || *q == ';' ) {
                 return 0;
             }
-
-            const char* q = p+2;
-            q = strchr( q, ';' );
-
-            if ( !q || !*q ) {
-                return 0;
-            }
-
-            delta = q-p;
-            --q;
-
-            while ( *q != '#' ) {
-                if ( *q >= '0' && *q <= '9' ) {
-                    ucs += mult * (*q - '0');
-                }
-                else {
+            while ( *q && *q != ';' ) {
+                if ( *q < '0' || *q > '9' ) {
                     return 0;
                 }
-                mult *= 10;
-                --q;
+                if ( ucs > 0x10FFFFUL ) {
+                    return 0;
+                }
+                ucs = (ucs * 10UL) + static_cast<unsigned long>(*q - '0');
+                ++q;
             }
+            if ( *q != ';' || ucs == 0 || ucs > 0x10FFFFUL ) {
+                return 0;
+            }
+            delta = q - p;
         }
         // convert the UCS to UTF-8
         ConvertUTF32ToUTF8( ucs, value, length );
@@ -613,11 +632,28 @@ void XMLNode::SetValue( const char* str, bool staticMem )
 
 void XMLNode::DeleteChildren()
 {
-    while( _firstChild ) {
-        XMLNode* node = _firstChild;
-        Unlink( node );
-
-        DELETE_NODE( node );
+    // Iterative post-order teardown prevents stack overflow on deeply nested trees.
+    XMLNode* cur = _firstChild;
+    while ( cur ) {
+        if ( cur->_firstChild ) {
+            cur = cur->_firstChild;
+            continue;
+        }
+        XMLNode* parent = cur->_parent;
+        XMLNode* next = cur->_next;
+        if ( parent ) {
+            parent->Unlink( cur );
+        }
+        DELETE_NODE( cur );
+        if ( next ) {
+            cur = next;
+        }
+        else if ( parent && parent != this ) {
+            cur = parent;
+        }
+        else {
+            cur = _firstChild;
+        }
     }
     _firstChild = _lastChild = 0;
 }
@@ -644,6 +680,9 @@ void XMLNode::Unlink( XMLNode* child )
 
 void XMLNode::DeleteChild( XMLNode* node )
 {
+    if ( !node || node->_parent != this ) {
+        return;
+    }
     TIXMLASSERT( node->_parent == this );
     DELETE_NODE( node );
 }
@@ -813,6 +852,11 @@ char* XMLNode::ParseDeep( char* p, StrPair* parentEnd )
     // 'endTag' is the end tag for this node, it is returned by a call to a child.
     // 'parentEnd' is the end tag for the parent, which is filled in and returned.
 
+    XMLDocument::DepthTracker tracker( _document );
+    if ( _document->Error() ) {
+        return 0;
+    }
+
     while( p && *p ) {
         XMLNode* node = 0;
 
@@ -835,7 +879,7 @@ char* XMLNode::ParseDeep( char* p, StrPair* parentEnd )
         // We read the end tag. Return it to the parent.
         if ( node->ToElement() && node->ToElement()->ClosingType() == XMLElement::CLOSING ) {
             if ( parentEnd ) {
-                *parentEnd = static_cast<XMLElement*>(node)->_value;
+                static_cast<XMLElement*>(node)->_value.TransferTo( parentEnd );
             }
 			node->_memPool->SetTracked();	// created and then immediately deleted.
             DELETE_NODE( node );
@@ -1578,7 +1622,8 @@ XMLDocument::XMLDocument( bool processEntities, Whitespace whitespace ) :
     _whitespace( whitespace ),
     _errorStr1( 0 ),
     _errorStr2( 0 ),
-    _charBuffer( 0 )
+    _charBuffer( 0 ),
+    _parsingDepth( 0 )
 {
     _document = this;	// avoid warning about 'this' in initializer list
 }
@@ -1614,9 +1659,26 @@ void XMLDocument::Clear()
     _errorID = XML_NO_ERROR;
     _errorStr1 = 0;
     _errorStr2 = 0;
+    _parsingDepth = 0;
 
     delete [] _charBuffer;
     _charBuffer = 0;
+}
+
+
+void XMLDocument::PushDepth()
+{
+    ++_parsingDepth;
+    if ( _parsingDepth > TINYXML2_MAX_ELEMENT_DEPTH ) {
+        SetError( XML_ELEMENT_DEPTH_EXCEEDED, 0, 0 );
+    }
+}
+
+
+void XMLDocument::PopDepth()
+{
+    TIXMLASSERT( _parsingDepth > 0 );
+    --_parsingDepth;
 }
 
 
@@ -1705,12 +1767,12 @@ XMLError XMLDocument::LoadFile( FILE* fp )
     fseek( fp, 0, SEEK_END );
     const long filelength = ftell( fp );
     fseek( fp, 0, SEEK_SET );
-    if ( filelength == -1L ) {
+    if ( filelength < 0 ) {
         SetError( XML_ERROR_FILE_READ_ERROR, 0, 0 );
         return _errorID;
     }
 
-    const size_t size = filelength;
+    const size_t size = static_cast<size_t>(filelength);
     if ( size == 0 ) {
         SetError( XML_ERROR_EMPTY_DOCUMENT, 0, 0 );
         return _errorID;
@@ -1725,15 +1787,16 @@ XMLError XMLDocument::LoadFile( FILE* fp )
 
     _charBuffer[size] = 0;
 
-    const char* p = _charBuffer;
+    char* p = _charBuffer;
     p = XMLUtil::SkipWhiteSpace( p );
-    p = XMLUtil::ReadBOM( p, &_writeBOM );
+    p = const_cast<char*>( XMLUtil::ReadBOM( p, &_writeBOM ) );
+    p = XMLUtil::SkipWhiteSpace( p );
     if ( !p || !*p ) {
         SetError( XML_ERROR_EMPTY_DOCUMENT, 0, 0 );
         return _errorID;
     }
 
-    ParseDeep( _charBuffer + (p-_charBuffer), 0 );
+    ParseDeep( p, 0 );
     return _errorID;
 }
 
@@ -1761,29 +1824,34 @@ XMLError XMLDocument::SaveFile( FILE* fp, bool compact )
 
 XMLError XMLDocument::Parse( const char* p, size_t len )
 {
-	const char* start = p;
     Clear();
 
-    if ( len == 0 || !p || !*p ) {
+    if ( !p || len == 0 ) {
         SetError( XML_ERROR_EMPTY_DOCUMENT, 0, 0 );
         return _errorID;
     }
     if ( len == (size_t)(-1) ) {
+        if ( !*p ) {
+            SetError( XML_ERROR_EMPTY_DOCUMENT, 0, 0 );
+            return _errorID;
+        }
         len = strlen( p );
     }
     _charBuffer = new char[ len+1 ];
     memcpy( _charBuffer, p, len );
     _charBuffer[len] = 0;
 
-    p = XMLUtil::SkipWhiteSpace( p );
-    p = XMLUtil::ReadBOM( p, &_writeBOM );
-    if ( !p || !*p ) {
+    // Operate strictly on the NUL-terminated _charBuffer copy, never on the caller's slice p.
+    char* parsePtr = _charBuffer;
+    parsePtr = XMLUtil::SkipWhiteSpace( parsePtr );
+    parsePtr = const_cast<char*>( XMLUtil::ReadBOM( parsePtr, &_writeBOM ) );
+    parsePtr = XMLUtil::SkipWhiteSpace( parsePtr );
+    if ( !parsePtr || !*parsePtr ) {
         SetError( XML_ERROR_EMPTY_DOCUMENT, 0, 0 );
         return _errorID;
     }
 
-    ptrdiff_t delta = p - start;	// skip initial whitespace, BOM, etc.
-    ParseDeep( _charBuffer+delta, 0 );
+    ParseDeep( parsePtr, 0 );
     return _errorID;
 }
 
@@ -1878,6 +1946,9 @@ void XMLPrinter::Print( const char* format, ... )
 #endif
         // Close out and re-start the va-args
         va_end( va );
+        if ( len < 0 ) {
+            return;
+        }
         va_start( va, format );
         char* p = _buffer.PushArr( len ) - 1;	// back up over the null terminator.
 #if defined(_MSC_VER) && (_MSC_VER >= 1400 )
@@ -2158,7 +2229,7 @@ bool XMLPrinter::VisitEnter( const XMLDocument& doc )
 
 bool XMLPrinter::VisitEnter( const XMLElement& element, const XMLAttribute* attribute )
 {
-	const XMLElement*	parentElem = element.Parent()->ToElement();
+	const XMLElement*	parentElem = element.Parent() ? element.Parent()->ToElement() : 0;
 	bool		compactMode = parentElem ? CompactMode(*parentElem) : _compactMode;
     OpenElement( element.Name(), compactMode );
     while ( attribute ) {

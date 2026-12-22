@@ -1023,29 +1023,52 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                             const int64_t pts = frame->best_effort_timestamp != AV_NOPTS_VALUE
                                 ? frame->best_effort_timestamp : frame->pts;
 
-                            if (pts != AV_NOPTS_VALUE) {
-                                chunk.ptsMs = av_rescale_q(pts, timeBase, AVRational{ 1, 1000 });
+                            int64_t scaledPtsMs = AV_NOPTS_VALUE;
+                            if (pts != AV_NOPTS_VALUE && timeBase.num > 0 && timeBase.den > 0) {
+                                scaledPtsMs = av_rescale_q(pts, timeBase, AVRational{ 1, 1000 });
+                            }
+                            if (scaledPtsMs != AV_NOPTS_VALUE) {
+                                chunk.ptsMs = scaledPtsMs;
                             }
                             else {
                                 const int64_t durationMs = static_cast<int64_t>(converted) * 1000 / kOutputSampleRate;
-                                chunk.ptsMs = impl.lastAudioPtsMs ? *impl.lastAudioPtsMs + durationMs : 0;
+                                if (impl.lastAudioPtsMs &&
+                                    *impl.lastAudioPtsMs <= (std::numeric_limits<int64_t>::max)() - durationMs) {
+                                    chunk.ptsMs = *impl.lastAudioPtsMs + durationMs;
+                                }
+                                else {
+                                    chunk.ptsMs = 0;
+                                }
                             }
 
                             // 精确落点：早于目标的音频一律不出声（与视频的 skipBeforeMs 同一语义，
                             // 但**先 resample 再裁**——swr 的内部历史要连续喂着走，直接跳过输入帧
                             // 会在接缝处留下一声爆音）。整批都在目标之前就整批丢掉，下一批接着裁。
                             if (impl.skipBeforeMs >= 0 && chunk.ptsMs < impl.skipBeforeMs) {
-                                const int64_t skipFrames = (impl.skipBeforeMs - chunk.ptsMs) *
-                                    kOutputSampleRate / 1000;
                                 const int64_t totalFrames = static_cast<int64_t>(chunk.audio.size()) /
                                     kOutputChannels;
+                                // 使用无符号差值并按整批时长上限预判，防止异常极小负 PTS 导致 64 位有符号溢出
+                                const uint64_t deltaMs = static_cast<uint64_t>(impl.skipBeforeMs) -
+                                    static_cast<uint64_t>(chunk.ptsMs);
+                                const uint64_t maxDeltaMsForChunk =
+                                    (static_cast<uint64_t>(totalFrames) * 1000ULL) /
+                                    static_cast<uint64_t>(kOutputSampleRate) + 1ULL;
+                                if (deltaMs >= maxDeltaMsForChunk) {
+                                    av_frame_unref(impl.decodeFrame.get());
+                                    continue;
+                                }
+                                const int64_t skipFrames = std::clamp<int64_t>(
+                                    static_cast<int64_t>((deltaMs * static_cast<uint64_t>(kOutputSampleRate)) / 1000ULL),
+                                    0, totalFrames);
                                 if (skipFrames >= totalFrames) {
                                     av_frame_unref(impl.decodeFrame.get());
                                     continue;
                                 }
-                                chunk.audio.erase(chunk.audio.begin(),
-                                    chunk.audio.begin() + static_cast<size_t>(skipFrames) * kOutputChannels);
-                                chunk.ptsMs += skipFrames * 1000 / kOutputSampleRate;
+                                if (skipFrames > 0) {
+                                    chunk.audio.erase(chunk.audio.begin(),
+                                        chunk.audio.begin() + static_cast<size_t>(skipFrames) * kOutputChannels);
+                                    chunk.ptsMs += (skipFrames * 1000LL) / kOutputSampleRate;
+                                }
                             }
 
                             impl.lastAudioPtsMs = chunk.ptsMs;

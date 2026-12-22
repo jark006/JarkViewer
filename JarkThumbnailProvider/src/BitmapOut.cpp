@@ -7,13 +7,25 @@
 namespace JarkThumbnail {
 namespace {
 bool checkedPixelBytes(uint32_t width, uint32_t height, size_t* bytes) noexcept {
-    const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-    const uint64_t byteCount = pixelCount * 4ULL;
-    if (byteCount > std::numeric_limits<size_t>::max()) {
+    if (width == 0 || height == 0) {
         return false;
     }
 
-    *bytes = static_cast<size_t>(byteCount);
+    if (width > static_cast<uint32_t>((std::numeric_limits<LONG>::max)()) ||
+        height > static_cast<uint32_t>((std::numeric_limits<LONG>::max)())) {
+        return false;
+    }
+
+    constexpr size_t kMaxBytes = (std::numeric_limits<size_t>::max)();
+    if (static_cast<size_t>(width) > kMaxBytes / 4u) {
+        return false;
+    }
+    const size_t rowBytes = static_cast<size_t>(width) * 4u;
+    if (static_cast<size_t>(height) > kMaxBytes / rowBytes) {
+        return false;
+    }
+
+    *bytes = rowBytes * static_cast<size_t>(height);
     return true;
 }
 
@@ -82,7 +94,21 @@ HRESULT createThumbnailBitmap(const ThumbBitmap& source, UINT maxEdge, HBITMAP* 
     uint32_t targetHeight = 0;
     calculateTargetSize(source.width, source.height, maxEdge, targetWidth, targetHeight);
 
-    std::vector<uint8_t> pixels = resizeNearest(source, targetWidth, targetHeight);
+    size_t targetBytes = 0;
+    if (!checkedPixelBytes(targetWidth, targetHeight, &targetBytes)) {
+        return E_INVALIDARG;
+    }
+
+    std::vector<uint8_t> pixels;
+    try {
+        pixels = resizeNearest(source, targetWidth, targetHeight);
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+    catch (...) {
+        return E_FAIL;
+    }
     normalizeAlpha(pixels, source.hasAlpha);
 
     BITMAPINFO bitmapInfo{};
@@ -96,10 +122,11 @@ HRESULT createThumbnailBitmap(const ThumbBitmap& source, UINT maxEdge, HBITMAP* 
     void* dibBits = nullptr;
     HBITMAP dib = CreateDIBSection(nullptr, &bitmapInfo, DIB_RGB_COLORS, &dibBits, nullptr, 0);
     if (!dib || !dibBits) {
+        const DWORD lastError = GetLastError();
         if (dib) {
             DeleteObject(dib);
         }
-        return HRESULT_FROM_WIN32(GetLastError());
+        return lastError != 0 ? HRESULT_FROM_WIN32(lastError) : E_FAIL;
     }
 
     std::copy(pixels.begin(), pixels.end(), static_cast<uint8_t*>(dibBits));

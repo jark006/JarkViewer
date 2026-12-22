@@ -111,6 +111,8 @@ namespace jark::ui {
         bool init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* context, IDXGISwapChain* swapChain);
         void shutdown();
         bool ready() const { return hwnd_ != nullptr && device_ != nullptr; }
+        // 每次重建/关闭 ImGui 与 D3D11 纹理上下文递增，调用方据此令跨窗口缓存的 ImTextureID 失效。
+        uint64_t contextGeneration() const { return contextGeneration_; }
 
         float scale() const { return scale_; }
         HWND window() const { return hwnd_; }
@@ -199,6 +201,7 @@ namespace jark::ui {
         float scale_ = 1.0f;
         bool dark_ = true;
         bool initialized_ = false;
+        uint64_t contextGeneration_ = 0;
         int language_ = -1;
         bool uiVisible_ = false;
         int pendingUiFrames_ = 0;

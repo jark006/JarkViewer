@@ -6,7 +6,9 @@
 #include "jarkUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace jark {
@@ -193,26 +195,88 @@ void drawAnnotation(cv::Mat& canvas, const Annotation& anno, TextRenderer& textD
 // —— AnnotatorDocument ——
 
 cv::Mat toAnnoCanvas(const cv::Mat& image) {
-    if (image.empty())
+    if (image.empty() || image.channels() <= 0)
         return {};
 
+    // 超过 4 通道的图像先按通道裁剪为前 4 通道，避免 convertTo 因通道数不匹配抛出 cv::Exception
+    cv::Mat src = image;
+    if (src.channels() > 4) {
+        std::vector<cv::Mat> planes;
+        cv::split(src, planes);
+        planes.resize(4);
+        cv::merge(planes, src);
+    }
+
+    // 线性转换位深至 CV_8U（不再递归调用自身，杜绝 2 通道图像无限递归栈溢出）
+    const int channels = src.channels();
+    const int u8Type = CV_MAKETYPE(CV_8U, channels);
+    cv::Mat u8;
+    switch (src.depth()) {
+    case CV_8U:
+        u8 = src;
+        break;
+    case CV_16U:
+        // 16 位图（如部分 RAW/PNG 解码结果）直接 convertTo 会整体截断成白色，需要按位深缩放
+        src.convertTo(u8, u8Type, 255.0 / 65535.0);
+        break;
+    case CV_8S:
+        src.convertTo(u8, u8Type, 1.0, 128.0);
+        break;
+    case CV_16S:
+        src.convertTo(u8, u8Type, 255.0 / 65535.0, 128.0);
+        break;
+    default: {
+        // 浮点（CV_32F / CV_64F）或 32 位整型：先清洗非有限值再按 [0, 1] 或实际动态范围归一化到 8 位
+        cv::Mat f32;
+        src.convertTo(f32, CV_MAKETYPE(CV_32F, channels));
+        float minVal = (std::numeric_limits<float>::infinity)();
+        float maxVal = -(std::numeric_limits<float>::infinity)();
+        const int rowElems = f32.cols * channels;
+        for (int y = 0; y < f32.rows; ++y) {
+            float* row = f32.ptr<float>(y);
+            for (int i = 0; i < rowElems; ++i) {
+                if (!std::isfinite(row[i])) {
+                    row[i] = 0.0f;
+                }
+                else {
+                    if (row[i] < minVal) minVal = row[i];
+                    if (row[i] > maxVal) maxVal = row[i];
+                }
+            }
+        }
+        if (!std::isfinite(minVal) || !std::isfinite(maxVal)) {
+            u8 = cv::Mat::zeros(src.size(), u8Type);
+        }
+        else if (minVal >= 0.0f && maxVal <= 1.0f) {
+            f32.convertTo(u8, u8Type, 255.0);
+        }
+        else if (maxVal == minVal) {
+            f32.convertTo(u8, u8Type, 0.0, 127.5);
+        }
+        else {
+            const double span = static_cast<double>(maxVal) - static_cast<double>(minVal);
+            f32.convertTo(u8, u8Type, 255.0 / span, -static_cast<double>(minVal) * 255.0 / span);
+        }
+        break;
+    }
+    }
+
     cv::Mat canvas;
-    if (image.type() == CV_8UC4) {
-        canvas = image.clone();
+    if (channels == 4) {
+        canvas = (u8.data == image.data) ? u8.clone() : u8;
     }
-    else if (image.type() == CV_8UC3) {
-        cv::cvtColor(image, canvas, cv::COLOR_BGR2BGRA);
+    else if (channels == 3) {
+        cv::cvtColor(u8, canvas, cv::COLOR_BGR2BGRA);
     }
-    else if (image.type() == CV_8UC1) {
-        cv::cvtColor(image, canvas, cv::COLOR_GRAY2BGRA);
+    else if (channels == 2) {
+        // 灰度 + Alpha（如 CV_8UC2 / CV_16UC2 PNG/TIFF/EXR）展开为 BGRA
+        std::vector<cv::Mat> ga;
+        cv::split(u8, ga);
+        const std::array<cv::Mat, 4> bgraPlanes{ ga[0], ga[0], ga[0], ga[1] };
+        cv::merge(bgraPlanes.data(), 4, canvas);
     }
-    else {
-        // 16 位图（如部分 RAW 解码结果）直接 convertTo 会整体截断成白色，需要按位深缩放
-        const int channels = std::min(image.channels(), 4);
-        const double scale = image.depth() == CV_16U ? 1.0 / 257.0 : 1.0;
-        cv::Mat converted;
-        image.convertTo(converted, CV_MAKETYPE(CV_8U, channels), scale);
-        canvas = toAnnoCanvas(converted);
+    else if (channels == 1) {
+        cv::cvtColor(u8, canvas, cv::COLOR_GRAY2BGRA);
     }
     return canvas;
 }

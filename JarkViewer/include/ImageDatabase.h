@@ -364,8 +364,16 @@ public:
     template <typename T, typename DataHolder>
     void* ExpandChannelToCanvas(psd::Allocator* allocator, const DataHolder* layer, const void* data, unsigned int canvasWidth, unsigned int canvasHeight)
     {
-        T* canvasData = static_cast<T*>(allocator->Allocate(sizeof(T) * canvasWidth * canvasHeight, 16u));
-        memset(canvasData, 0u, sizeof(T) * canvasWidth * canvasHeight);
+        if (!allocator || !layer || !data || canvasWidth == 0 || canvasHeight == 0)
+            return nullptr;
+        const uint64_t pixelCount = static_cast<uint64_t>(canvasWidth) * static_cast<uint64_t>(canvasHeight);
+        if (pixelCount > (std::numeric_limits<size_t>::max)() / sizeof(T))
+            return nullptr;
+        const size_t bytes = static_cast<size_t>(pixelCount) * sizeof(T);
+        T* canvasData = static_cast<T*>(allocator->Allocate(bytes, 16u));
+        if (!canvasData)
+            return nullptr;
+        memset(canvasData, 0u, bytes);
 
         psd::imageUtil::CopyLayerData(static_cast<const T*>(data), canvasData, layer->left, layer->top, layer->right, layer->bottom, canvasWidth, canvasHeight);
 
@@ -437,7 +445,14 @@ public:
     template <typename T>
     T* CreateInterleavedImage(psd::Allocator* allocator, const void* srcR, const void* srcG, const void* srcB, unsigned int width, unsigned int height)
     {
-        T* image = static_cast<T*>(allocator->Allocate(4ULL * width * height * sizeof(T), 16u));
+        if (!allocator || !srcR || !srcG || !srcB || width == 0 || height == 0)
+            return nullptr;
+        const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+        if (pixelCount > (std::numeric_limits<size_t>::max)() / (4ULL * sizeof(T)))
+            return nullptr;
+        T* image = static_cast<T*>(allocator->Allocate(static_cast<size_t>(pixelCount) * 4u * sizeof(T), 16u));
+        if (!image)
+            return nullptr;
 
         const T* r = static_cast<const T*>(srcR);
         const T* g = static_cast<const T*>(srcG);
@@ -451,7 +466,14 @@ public:
     template <typename T>
     T* CreateInterleavedImage(psd::Allocator* allocator, const void* srcR, const void* srcG, const void* srcB, const void* srcA, unsigned int width, unsigned int height)
     {
-        T* image = static_cast<T*>(allocator->Allocate(4ULL * width * height * sizeof(T), 16u));
+        if (!allocator || !srcR || !srcG || !srcB || !srcA || width == 0 || height == 0)
+            return nullptr;
+        const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+        if (pixelCount > (std::numeric_limits<size_t>::max)() / (4ULL * sizeof(T)))
+            return nullptr;
+        T* image = static_cast<T*>(allocator->Allocate(static_cast<size_t>(pixelCount) * 4u * sizeof(T), 16u));
+        if (!image)
+            return nullptr;
 
         const T* r = static_cast<const T*>(srcR);
         const T* g = static_cast<const T*>(srcG);

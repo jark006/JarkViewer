@@ -3,9 +3,14 @@
 #include "exifParse.h"
 #include "lcms2.h"
 
+#include <atomic>
 #include <fstream>
+#include <mutex>
+#include <unordered_map>
 
 namespace {
+
+std::atomic<uint64_t> g_monitorIccCacheEpoch{ 1 };
 
 class CmsProfile {
 public:
@@ -86,8 +91,12 @@ std::vector<uint8_t> readFileBytes(const std::wstring& path) {
 
 }
 
-void ColorManager::setWindow(HWND hwnd) {
-    this->hwnd = hwnd;
+void ColorManager::setWindow(HWND window) {
+    hwnd.store(window, std::memory_order_release);
+}
+
+void ColorManager::invalidateMonitorIccCache() {
+    g_monitorIccCacheEpoch.fetch_add(1, std::memory_order_acq_rel);
 }
 
 std::vector<uint8_t> ColorManager::readEmbeddedIccProfile(std::wstring_view path, std::span<const uint8_t> buf) {
@@ -119,20 +128,11 @@ std::vector<uint8_t> ColorManager::readEmbeddedIccProfile(std::wstring_view path
     return {};
 }
 
-std::vector<uint8_t> ColorManager::readMonitorIccProfile() const {
-    if (!hwnd)
+std::vector<uint8_t> ColorManager::readMonitorIccProfileForDevice(const std::wstring& deviceName) {
+    if (deviceName.empty())
         return {};
 
-    HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    if (!monitor)
-        return {};
-
-    MONITORINFOEXW monitorInfo{};
-    monitorInfo.cbSize = sizeof(MONITORINFOEXW);
-    if (!GetMonitorInfoW(monitor, &monitorInfo))
-        return {};
-
-    HDC hdc = CreateDCW(L"DISPLAY", monitorInfo.szDevice, nullptr, nullptr);
+    HDC hdc = CreateDCW(L"DISPLAY", deviceName.c_str(), nullptr, nullptr);
     if (!hdc)
         return {};
 
@@ -171,15 +171,56 @@ std::string ColorManager::profileDescription(const std::vector<uint8_t>& icc) {
     return name;
 }
 
-std::vector<uint8_t>& ColorManager::readMonitorIccProfileCached() {
-    static std::mutex mutex;
-    static std::vector<uint8_t> cachedProfile;
+std::shared_ptr<const std::vector<uint8_t>> ColorManager::readMonitorIccProfileCached() const {
+    static const auto kEmptyProfile = std::make_shared<const std::vector<uint8_t>>();
 
-    std::lock_guard<std::mutex> lock(mutex);
-    if (cachedProfile.empty()) {
-        cachedProfile = readMonitorIccProfile();
+    const HWND target = hwnd.load(std::memory_order_acquire);
+    if (!target)
+        return kEmptyProfile;
+
+    HMONITOR monitor = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+    if (!monitor)
+        return kEmptyProfile;
+
+    MONITORINFOEXW monitorInfo{};
+    monitorInfo.cbSize = sizeof(MONITORINFOEXW);
+    if (!GetMonitorInfoW(monitor, &monitorInfo))
+        return kEmptyProfile;
+
+    const std::wstring deviceName(monitorInfo.szDevice);
+    if (deviceName.empty())
+        return kEmptyProfile;
+
+    static std::mutex mutex;
+    static uint64_t cachedEpoch = 0;
+    static std::unordered_map<std::wstring, std::shared_ptr<const std::vector<uint8_t>>> byDevice;
+
+    const uint64_t currentEpoch = g_monitorIccCacheEpoch.load(std::memory_order_acquire);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cachedEpoch != currentEpoch) {
+            byDevice.clear();
+            cachedEpoch = currentEpoch;
+        }
+        if (const auto it = byDevice.find(deviceName); it != byDevice.end()) {
+            return it->second;
+        }
     }
-    return cachedProfile;
+
+    // 在锁外执行 GDI 与磁盘读取，避免跨线程阻塞；按值返回只读 shared_ptr 消除解锁后的悬空引用与数据竞争。
+    auto bytes = readMonitorIccProfileForDevice(deviceName);
+    auto profile = bytes.empty()
+        ? kEmptyProfile
+        : std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (g_monitorIccCacheEpoch.load(std::memory_order_acquire) == currentEpoch &&
+            cachedEpoch == currentEpoch) {
+            byDevice[deviceName] = profile;
+        }
+    }
+    return profile;
 }
 
 bool ColorManager::applyToMat(cv::Mat& mat, const std::vector<uint8_t>& sourceIcc, const std::vector<uint8_t>& monitorIcc) {
@@ -271,6 +312,6 @@ void ColorManager::applyToImageAsset(ImageAsset& imageAsset) {
         imageAsset.primaryFrame = imageAsset.primaryFrame.clone();
     }
 
-    std::vector<uint8_t>& monitorIcc = readMonitorIccProfileCached();
-    applyToMat(imageAsset.primaryFrame, imageAsset.iccProfile, monitorIcc);
+    const auto monitorIcc = readMonitorIccProfileCached();
+    applyToMat(imageAsset.primaryFrame, imageAsset.iccProfile, *monitorIcc);
 }
