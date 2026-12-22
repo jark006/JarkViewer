@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
@@ -24,6 +25,7 @@ public:
         std::string format;
         bool external = false;
         std::vector<Cue> cues;
+        std::vector<int64_t> prefixMaxEndMs; // 与 cues 对齐，用于 O(logN+K) 检索重叠字幕
     };
 
     ~SubtitleTrack();
@@ -49,4 +51,3 @@ private:
 };
 
 } // namespace jark
-#include <atomic>

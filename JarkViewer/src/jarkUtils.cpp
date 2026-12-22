@@ -724,6 +724,15 @@ void jarkUtils::ToggleFullScreen(HWND hwnd) {
     SetFullScreen(hwnd, !isFullScreen);
 }
 
+void jarkUtils::ResetFullScreenState() {
+    fullScreenPreRect = {};
+    fullScreenPreStyle = 0;
+    fullScreenPreExStyle = 0;
+    isFullScreen = false;
+    fullScreenPrePlacement = {};
+    hasFullScreenPrePlacement = false;
+}
+
 namespace {
     struct StartupTraceState {
         bool initialized = false;
@@ -1097,13 +1106,15 @@ void jarkUtils::openFileLocation(wstring_view filePath) {
 }
 
 void jarkUtils::openFileProperties(wstring_view filePath) {
-    if (!std::filesystem::exists(filePath)) {
+    const std::wstring pathCopy(filePath);
+    std::error_code ec;
+    if (pathCopy.empty() || !std::filesystem::exists(std::filesystem::path(pathCopy), ec) || ec) {
         return;
     }
 
     SHELLEXECUTEINFOW sei = { sizeof(SHELLEXECUTEINFOW) };
     sei.lpVerb = L"properties";
-    sei.lpFile = filePath.data();
+    sei.lpFile = pathCopy.c_str();
     sei.nShow = SW_SHOW;
     sei.fMask = SEE_MASK_INVOKEIDLIST;
 

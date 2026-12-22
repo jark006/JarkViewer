@@ -243,6 +243,18 @@ Test-Break "原生模态窗口静止态恢复无条件 GDI 背景擦除" @{
 Test-Break "看图静止模态窗口退回持续 0ms 空刷" @{
     "JarkViewer/src/main.cpp" = @('return needsUiFrame() ? 0 : 50;', 'return anyWindowVisible() ? 0 : 50;')
 }
+Test-Break "工程重新关闭栈保护 /GS" @{
+    "JarkViewer/JarkViewer.vcxproj" = @('<BufferSecurityCheck>true</BufferSecurityCheck>', '<BufferSecurityCheck>false</BufferSecurityCheck>')
+}
+Test-Break "MediaDecoder 重新启用 FFmpeg 网络层" @{
+    "JarkViewer/src/MediaDecoder.cpp" = @('rawContext->io_open = denyExternalIoOpen;', 'avformat_network_init();')
+}
+Test-Break "ThumbnailService 后台解码错误启用预读线程" @{
+    "JarkViewer/src/ThumbnailService.cpp" = @('ImageDatabase database(false);', 'ImageDatabase database;')
+}
+Test-Break "main.cpp 重新引入 detached 线程" @{
+    "JarkViewer/src/main.cpp" = @('frameExportThread_.join();', 'frameExportThread_.detach();')
+}
 
 & pwsh -NoProfile -File $checkScript *> $null
 $restored = ($LASTEXITCODE -eq 0)

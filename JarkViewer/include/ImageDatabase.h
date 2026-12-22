@@ -10,6 +10,9 @@
 
 
 // stb_image v2.30  https://github.com/nothings/stb
+#ifndef STBI_MAX_DIMENSIONS
+#define STBI_MAX_DIMENSIONS 65536
+#endif
 #include "stb_image.h"
 
 // QOI v2025.4.29  https://github.com/phoboslab/qoi

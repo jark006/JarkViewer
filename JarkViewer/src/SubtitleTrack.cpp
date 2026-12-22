@@ -1,12 +1,16 @@
 #include "SubtitleTrack.h"
 
+#include "MappedFileReader.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cctype>
-#include <cstdio>
+#include <cstring>
 #include <cwctype>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <string_view>
 #include <unordered_map>
@@ -14,10 +18,116 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/mem.h>
 }
 
 namespace jark {
 namespace {
+
+constexpr int kSubtitleIoBufferSize = 4096;
+
+struct SubtitleBufferContext {
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    size_t offset = 0;
+};
+
+int subtitleIoRead(void* opaque, uint8_t* buffer, int bufferSize) {
+    auto* ctx = static_cast<SubtitleBufferContext*>(opaque);
+    if (!ctx || !buffer || bufferSize <= 0 || ctx->offset > ctx->size)
+        return AVERROR(EINVAL);
+    const size_t remaining = ctx->size - ctx->offset;
+    const size_t toCopy = (std::min)(static_cast<size_t>(bufferSize), remaining);
+    if (toCopy == 0)
+        return AVERROR_EOF;
+    std::memcpy(buffer, ctx->data + ctx->offset, toCopy);
+    ctx->offset += toCopy;
+    return static_cast<int>(toCopy);
+}
+
+int64_t subtitleIoSeek(void* opaque, int64_t offset, int whence) {
+    auto* ctx = static_cast<SubtitleBufferContext*>(opaque);
+    if (!ctx)
+        return AVERROR(EINVAL);
+    const int64_t size = static_cast<int64_t>(ctx->size);
+    if (whence == AVSEEK_SIZE)
+        return size;
+    const int64_t current = static_cast<int64_t>(ctx->offset);
+    int64_t target = 0;
+    if (whence == SEEK_SET) target = offset;
+    else if (whence == SEEK_CUR) target = current + offset;
+    else if (whence == SEEK_END) target = size + offset;
+    else return AVERROR(EINVAL);
+    if (target < 0 || target > size)
+        return AVERROR(EINVAL);
+    ctx->offset = static_cast<size_t>(target);
+    return target;
+}
+
+int denyExternalSubtitleIoOpen(AVFormatContext*, AVIOContext**, const char*, int, AVDictionary**) {
+    return AVERROR(EPERM);
+}
+
+void finalizeTrack(SubtitleTrack::Track& track) {
+    std::stable_sort(track.cues.begin(), track.cues.end(),
+        [](const auto& a, const auto& b) { return a.startMs < b.startMs; });
+    track.prefixMaxEndMs.resize(track.cues.size());
+    int64_t runningMax = (std::numeric_limits<int64_t>::min)();
+    for (size_t i = 0; i < track.cues.size(); ++i) {
+        if (track.cues[i].endMs > runningMax)
+            runningMax = track.cues[i].endMs;
+        track.prefixMaxEndMs[i] = runningMax;
+    }
+}
+
+bool parseUnsignedInt64(std::string_view text, int64_t& value) {
+    if (text.empty()) return false;
+    for (const char ch : text) {
+        if (ch < '0' || ch > '9') return false;
+    }
+    uint64_t parsed = 0;
+    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    if (ec != std::errc{} || end != text.data() + text.size() ||
+        parsed > static_cast<uint64_t>((std::numeric_limits<int64_t>::max)()))
+        return false;
+    value = static_cast<int64_t>(parsed);
+    return true;
+}
+
+bool parseHmsFraction(std::string_view value, bool allowComma, int64_t& result) {
+    const size_t colon1 = value.find(':');
+    if (colon1 == std::string_view::npos) return false;
+    const size_t colon2 = value.find(':', colon1 + 1);
+    if (colon2 == std::string_view::npos) return false;
+    const size_t sep = allowComma ? value.find_first_of(",.", colon2 + 1) : value.find('.', colon2 + 1);
+    if (sep == std::string_view::npos) return false;
+
+    int64_t h = 0, m = 0, s = 0;
+    if (!parseUnsignedInt64(value.substr(0, colon1), h) ||
+        !parseUnsignedInt64(value.substr(colon1 + 1, colon2 - colon1 - 1), m) ||
+        !parseUnsignedInt64(value.substr(colon2 + 1, sep - colon2 - 1), s))
+        return false;
+    if (h > 100000 || m > 59 || s > 59)
+        return false;
+
+    const std::string_view frac = value.substr(sep + 1);
+    if (frac.empty()) return false;
+    for (const char ch : frac) {
+        if (ch < '0' || ch > '9') return false;
+    }
+    int64_t ms = 0;
+    if (frac.size() == 1) {
+        ms = (frac[0] - '0') * 100;
+    }
+    else if (frac.size() == 2) {
+        ms = ((frac[0] - '0') * 10 + (frac[1] - '0')) * 10;
+    }
+    else {
+        ms = (frac[0] - '0') * 100 + (frac[1] - '0') * 10 + (frac[2] - '0');
+    }
+    result = ((h * 60 + m) * 60 + s) * 1000 + ms;
+    return true;
+}
 
 std::string trim(std::string_view value) {
     const size_t first = value.find_first_not_of(" \t\r\n");
@@ -28,23 +138,9 @@ std::string trim(std::string_view value) {
 }
 
 bool parseTimestamp(std::string_view value, int64_t& result) {
-    int h = 0, m = 0, s = 0, ms = 0;
     if (value.size() < 8)
         return false;
-    const size_t decimal = value.find_first_of(",.");
-    if (decimal == std::string_view::npos)
-        return false;
-    std::string normalized(value);
-    normalized[decimal] = ',';
-    if (std::sscanf(normalized.c_str(), "%d:%d:%d,%d", &h, &m, &s, &ms) != 4)
-        return false;
-    if (decimal < 6 || h < 0 || m < 0 || m > 59 || s < 0 || s > 59)
-        return false;
-    const size_t fractionalDigits = value.size() - decimal - 1;
-    if (fractionalDigits == 1) ms *= 100;
-    else if (fractionalDigits == 2) ms *= 10;
-    result = ((int64_t(h) * 60 + m) * 60 + s) * 1000 + std::clamp(ms, 0, 999);
-    return true;
+    return parseHmsFraction(value, true, result);
 }
 
 std::string cleanAssText(std::string_view input) {
@@ -167,6 +263,8 @@ bool parseAss(std::string_view data, SubtitleTrack::Track& track) {
     size_t startField = 1;
     size_t endField = 2;
     size_t textField = fields.size() - 1;
+    bool sawSectionHeader = false;
+    bool inEventsSection = false;
     size_t pos = 0;
     while (pos < data.size()) {
         size_t end = data.find('\n', pos);
@@ -175,7 +273,18 @@ bool parseAss(std::string_view data, SubtitleTrack::Track& track) {
         pos = end < data.size() ? end + 1 : end;
         const std::string cleanedLine = trim(line);
         line = cleanedLine;
+        if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
+            sawSectionHeader = true;
+            std::string section = trim(line.substr(1, line.size() - 2));
+            std::transform(section.begin(), section.end(), section.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            inEventsSection = (section == "events");
+            continue;
+        }
+        // 只解析 [Events] 节内的 Format，防止 [V4+ Styles] 的 Format 覆盖事件列索引。
         if (line.starts_with("Format:")) {
+            if (sawSectionHeader && !inEventsSection)
+                continue;
             fields.clear();
             std::string_view format = line.substr(7);
             size_t fieldPos = 0;
@@ -197,6 +306,7 @@ bool parseAss(std::string_view data, SubtitleTrack::Track& track) {
             }
             continue;
         }
+        if (sawSectionHeader && !inEventsSection) continue;
         if (!line.starts_with("Dialogue:")) continue;
         line.remove_prefix(9);
         if (startField >= fields.size() || endField >= fields.size() || textField >= fields.size() ||
@@ -215,13 +325,9 @@ bool parseAss(std::string_view data, SubtitleTrack::Track& track) {
             continue;
         values.push_back(line.substr(from));
         int64_t start = 0, finish = 0;
-        auto assTime = [](std::string_view value, int64_t& ms) {
-            int h = 0, m = 0, s = 0, cs = 0;
-            if (std::sscanf(std::string(value).c_str(), "%d:%d:%d.%d", &h, &m, &s, &cs) != 4) return false;
-            ms = ((int64_t(h) * 60 + m) * 60 + s) * 1000 + cs * 10;
-            return true;
-        };
-        if (!assTime(trim(values[startField]), start) || !assTime(trim(values[endField]), finish) || finish <= start)
+        if (!parseHmsFraction(trim(values[startField]), false, start) ||
+            !parseHmsFraction(trim(values[endField]), false, finish) ||
+            finish <= start)
             continue;
         std::string text = cleanAssText(values[textField]);
         if (!text.empty()) track.cues.push_back({ start, finish, std::move(text) });
@@ -243,12 +349,39 @@ int interruptRead(void* opaque) {
 
 void loadEmbedded(const std::filesystem::path& path, std::vector<SubtitleTrack::Track>& tracks,
     std::stop_token stopToken) {
-    AVFormatContext* format = nullptr;
-    const std::string pathBytes = utf8Path(path);
-    format = avformat_alloc_context();
+    // 改用只读内存映射 + 自定义 AVIO 并禁用子协议 io_open，避免恶意播放列表/MOV dref 触发网络请求或任意本地文件读取。
+    MappedFileReader reader(path.wstring());
+    const auto data = reader.view();
+    if (!reader.isOpen() || data.empty() ||
+        data.size() > static_cast<size_t>((std::numeric_limits<int64_t>::max)()))
+        return;
+
+    struct AvioDeleter {
+        void operator()(AVIOContext* ctx) const {
+            if (ctx) {
+                av_freep(&ctx->buffer);
+                avio_context_free(&ctx);
+            }
+        }
+    };
+    SubtitleBufferContext bufferCtx{ data.data(), data.size(), 0 };
+    auto* avioBuffer = static_cast<uint8_t*>(av_malloc(kSubtitleIoBufferSize));
+    if (!avioBuffer) return;
+    AVIOContext* rawAvio = avio_alloc_context(
+        avioBuffer, kSubtitleIoBufferSize, 0, &bufferCtx, subtitleIoRead, nullptr, subtitleIoSeek);
+    if (!rawAvio) {
+        av_free(avioBuffer);
+        return;
+    }
+    std::unique_ptr<AVIOContext, AvioDeleter> avioGuard(rawAvio);
+
+    AVFormatContext* format = avformat_alloc_context();
     if (!format) return;
+    format->pb = avioGuard.get();
+    format->flags |= AVFMT_FLAG_CUSTOM_IO;
+    format->io_open = denyExternalSubtitleIoOpen;
     format->interrupt_callback = { interruptRead, &stopToken };
-    if (avformat_open_input(&format, pathBytes.c_str(), nullptr, nullptr) < 0) {
+    if (avformat_open_input(&format, "", nullptr, nullptr) < 0) {
         if (format) avformat_close_input(&format);
         return;
     }
@@ -267,12 +400,15 @@ void loadEmbedded(const std::filesystem::path& path, std::vector<SubtitleTrack::
     std::unordered_map<int, size_t> trackByStream;
     for (unsigned streamIndex = 0; streamIndex < format->nb_streams; ++streamIndex) {
         AVStream* stream = format->streams[streamIndex];
-        if (stream->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE) continue;
+        if (!stream || !stream->codecpar || stream->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE) continue;
         const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
         if (!codec) continue;
         std::unique_ptr<AVCodecContext, CodecContextDeleter> context(avcodec_alloc_context3(codec));
-        if (!context || avcodec_parameters_to_context(context.get(), stream->codecpar) < 0 ||
-            avcodec_open2(context.get(), codec, nullptr) < 0)
+        if (!context || avcodec_parameters_to_context(context.get(), stream->codecpar) < 0)
+            continue;
+        // 必须告知解码器包时间基，否则 MKV/MP4 的毫秒包时长会被按 AV_TIME_BASE(微秒) 误缩放而一闪而过。
+        context->pkt_timebase = stream->time_base;
+        if (avcodec_open2(context.get(), codec, nullptr) < 0)
             continue;
         EmbeddedTrack entry;
         entry.streamIndex = static_cast<int>(streamIndex);
@@ -294,18 +430,31 @@ void loadEmbedded(const std::filesystem::path& path, std::vector<SubtitleTrack::
             AVSubtitle subtitle{};
             int got = 0;
             if (avcodec_decode_subtitle2(entry.codec.get(), &subtitle, &got, packet) >= 0 && got) {
-                const int64_t base = packet->pts == AV_NOPTS_VALUE ? 0
-                    : av_rescale_q(packet->pts, stream->time_base, AVRational{ 1, 1000 });
-                for (unsigned i = 0; i < subtitle.num_rects; ++i) {
-                    const AVSubtitleRect* rect = subtitle.rects[i];
-                    const char* raw = rect->ass ? rect->ass : rect->text;
-                    if (!raw) continue;
-                    std::string text = rect->ass ? assRectText(raw) : trim(raw);
-                    if (text.empty()) continue;
-                    const int64_t start = base + subtitle.start_display_time;
-                    const int64_t finish = base + (subtitle.end_display_time > subtitle.start_display_time
-                        ? subtitle.end_display_time : subtitle.start_display_time + 4000);
-                    entry.track.cues.push_back({ start, finish, std::move(text) });
+                int64_t base = 0;
+                bool validBase = true;
+                if (packet->pts != AV_NOPTS_VALUE && stream->time_base.num > 0 && stream->time_base.den > 0) {
+                    base = av_rescale_q(packet->pts, stream->time_base, AVRational{ 1, 1000 });
+                    validBase = (base != AV_NOPTS_VALUE);
+                }
+                if (validBase && subtitle.rects) {
+                    const int64_t startDisp = static_cast<int64_t>(subtitle.start_display_time);
+                    const int64_t endDisp = subtitle.end_display_time > subtitle.start_display_time
+                        ? static_cast<int64_t>(subtitle.end_display_time)
+                        : startDisp + 4000LL;
+                    constexpr int64_t kMaxI64 = (std::numeric_limits<int64_t>::max)();
+                    if (base <= kMaxI64 - endDisp) {
+                        const int64_t start = base + startDisp;
+                        const int64_t finish = base + endDisp;
+                        for (unsigned i = 0; i < subtitle.num_rects; ++i) {
+                            const AVSubtitleRect* rect = subtitle.rects[i];
+                            if (!rect) continue;
+                            const char* raw = rect->ass ? rect->ass : rect->text;
+                            if (!raw) continue;
+                            std::string text = rect->ass ? assRectText(raw) : trim(raw);
+                            if (text.empty()) continue;
+                            entry.track.cues.push_back({ start, finish, std::move(text) });
+                        }
+                    }
                 }
                 avsubtitle_free(&subtitle);
             }
@@ -315,8 +464,7 @@ void loadEmbedded(const std::filesystem::path& path, std::vector<SubtitleTrack::
     av_packet_free(&packet);
     for (auto& entry : embedded) {
         if (entry.track.cues.empty()) continue;
-        std::stable_sort(entry.track.cues.begin(), entry.track.cues.end(),
-            [](const auto& a, const auto& b) { return a.startMs < b.startMs; });
+        finalizeTrack(entry.track);
         tracks.push_back(std::move(entry.track));
     }
 }
@@ -395,7 +543,7 @@ bool SubtitleTrack::parseFile(const std::filesystem::path& path, Track& track) {
     const bool parsed = extension == L".srt" ? parseSrt(data, track)
         : (extension == L".ass" || extension == L".ssa") && parseAss(data, track);
     if (parsed)
-        std::stable_sort(track.cues.begin(), track.cues.end(), [](const auto& a, const auto& b) { return a.startMs < b.startMs; });
+        finalizeTrack(track);
     return parsed;
 }
 
@@ -417,12 +565,35 @@ void SubtitleTrack::select(int index) {
 std::optional<SubtitleTrack::Cue> SubtitleTrack::cueAt(int64_t positionMs) const {
     std::lock_guard lock(mutex_);
     if (selected_ < 0 || selected_ >= static_cast<int>(tracks_.size())) return std::nullopt;
-    const auto& cues = tracks_[selected_].cues;
+    const auto& track = tracks_[selected_];
+    const auto& cues = track.cues;
     const auto it = std::upper_bound(cues.begin(), cues.end(), positionMs,
         [](int64_t value, const Cue& cue) { return value < cue.startMs; });
     if (it == cues.begin()) return std::nullopt;
-    const Cue& cue = *std::prev(it);
-    return positionMs < cue.endMs ? std::optional<Cue>(cue) : std::nullopt;
+
+    const bool hasPrefix = track.prefixMaxEndMs.size() == cues.size();
+    std::vector<const Cue*> active;
+    size_t idx = static_cast<size_t>(it - cues.begin());
+    while (idx > 0) {
+        --idx;
+        if (hasPrefix && track.prefixMaxEndMs[idx] <= positionMs)
+            break;
+        if (positionMs < cues[idx].endMs)
+            active.push_back(&cues[idx]);
+    }
+    if (active.empty()) return std::nullopt;
+    if (active.size() == 1) return *active[0];
+
+    std::reverse(active.begin(), active.end());
+    Cue merged;
+    merged.startMs = active.back()->startMs;
+    merged.endMs = active.front()->endMs;
+    for (const Cue* cue : active) {
+        if (cue->endMs < merged.endMs) merged.endMs = cue->endMs;
+        if (!merged.text.empty()) merged.text.push_back('\n');
+        merged.text += cue->text;
+    }
+    return merged;
 }
 
 } // namespace jark

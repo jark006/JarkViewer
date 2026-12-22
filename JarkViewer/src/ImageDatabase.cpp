@@ -2,6 +2,9 @@
 #include "ImageDatabase.h"
 #include "libheif/heif_properties.h"
 
+#ifndef STBI_MAX_DIMENSIONS
+#define STBI_MAX_DIMENSIONS 65536
+#endif
 #ifndef STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -25,12 +28,19 @@
 
 #include <intrin.h>
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstring>
 #include <cwctype>
 #include <limits>
 #include <memory>
 #include <string_view>
 #pragma intrinsic(_BitScanForward)
+
+namespace {
+    // 超过该体积的视频不做内存实时播放，退回预解码帧序列或跳过侧车全量拷贝（避免占用过多内存）
+    constexpr size_t MAX_PLAYABLE_VIDEO_BYTES = 256ull << 20;
+}
 
 size_t ImageDatabase::defaultCacheBudgetBytes() noexcept {
     MEMORYSTATUSEX status{};
@@ -220,11 +230,16 @@ static std::string jxlStatusCode2String(JxlDecoderStatus status) {
 
 ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> buf) {
     ImageAsset imageAsset;
+    if (buf.empty())
+        return imageAsset;
 
     // Multi-threaded parallel runner.
     auto runner = JxlResizableParallelRunnerMake(nullptr);
-
     auto decoder = JxlDecoderMake(nullptr);
+    if (!runner || !decoder) {
+        JARK_LOG("Failed to create JXL runner or decoder: {}", jarkUtils::wstringToUtf8(path));
+        return imageAsset;
+    }
     const int events = JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING | JXL_DEC_FRAME | JXL_DEC_FULL_IMAGE;
 
     JxlDecoderStatus status = JxlDecoderSubscribeEvents(decoder.get(), events);
@@ -249,9 +264,17 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
     JxlDecoderSetInput(decoder.get(), buf.data(), buf.size());
     JxlDecoderCloseInput(decoder.get());
 
+    constexpr uint32_t kMaxStillJxlEdge = 131072;
+    constexpr uint64_t kMaxStillJxlPixels = 2ULL << 30;      // 兼容超大扫描件（如 43890x38875 = 1.7G 像素）
+    constexpr uint32_t kMaxAnimJxlEdge = 16384;
+    constexpr size_t kMaxAnimJxlFrames = 4096;
+    constexpr uint64_t kMaxAnimJxlBytes = 1024ULL << 20;     // 动图累计帧内存上限 1 GiB
+    constexpr size_t kMaxJxlIccBytes = 16ULL << 20;          // 防止 brotli 压缩 ICC 炸弹
+
     cv::Mat image;
     int duration_ms = 0;
     bool got_basic_info = false;
+    uint64_t totalAnimBytes = 0;
     std::optional<std::array<float, 9>> pqMatrix;
 
     while(true) {
@@ -276,6 +299,16 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                     jxlStatusCode2String(status));
                 break;
             }
+            const uint32_t maxEdge = basic_info.have_animation ? kMaxAnimJxlEdge : kMaxStillJxlEdge;
+            const uint64_t pixels = static_cast<uint64_t>(basic_info.xsize) * static_cast<uint64_t>(basic_info.ysize);
+            if (basic_info.xsize == 0 || basic_info.ysize == 0 ||
+                basic_info.xsize > maxEdge || basic_info.ysize > maxEdge ||
+                pixels == 0 || pixels > kMaxStillJxlPixels) {
+                JARK_LOG("Rejected JXL dimensions: {}x{} (anim={})\n{}",
+                    basic_info.xsize, basic_info.ysize, basic_info.have_animation,
+                    jarkUtils::wstringToUtf8(path));
+                break;
+            }
             got_basic_info = true;
 
             // 不透明图不输出恒定为 255 的 alpha：17 亿像素的扫描件可少分配约 1.6 GiB。
@@ -295,7 +328,7 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
             size_t iccSize = 0;
             if (useIcc &&
                 JxlDecoderGetICCProfileSize(decoder.get(), JXL_COLOR_PROFILE_TARGET_DATA, &iccSize) == JXL_DEC_SUCCESS &&
-                iccSize > 0) {
+                iccSize > 0 && iccSize <= kMaxJxlIccBytes) {
                 imageAsset.iccProfile.resize(iccSize);
                 if (JxlDecoderGetColorAsICCProfile(
                     decoder.get(),
@@ -318,11 +351,19 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
             JxlFrameHeader frame_header{};
             if (JxlDecoderGetFrameHeader(decoder.get(), &frame_header) == JXL_DEC_SUCCESS) {
                 if (basic_info.have_animation && got_basic_info) {
-                    uint32_t& duration_ticks = frame_header.duration;
-                    uint32_t& tps_num = basic_info.animation.tps_numerator;
-                    uint32_t& tps_den = basic_info.animation.tps_denominator;
-
-                    duration_ms = tps_num > 0 ? ((duration_ticks * 1000 * tps_den) / tps_num) : 33;
+                    const uint64_t duration_ticks = frame_header.duration;
+                    const uint64_t tps_num = basic_info.animation.tps_numerator;
+                    const uint64_t tps_den = basic_info.animation.tps_denominator;
+                    if (tps_num > 0) {
+                        const double msD = (static_cast<double>(duration_ticks) * 1000.0 * static_cast<double>(tps_den)) /
+                            static_cast<double>(tps_num);
+                        duration_ms = std::isfinite(msD)
+                            ? static_cast<int>(std::clamp(msD, 0.0, 3600000.0))
+                            : 33;
+                    }
+                    else {
+                        duration_ms = 33;
+                    }
                 }
             }
             else {
@@ -330,7 +371,9 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
             }
         }
         else if (status == JXL_DEC_NEED_IMAGE_OUT_BUFFER) {
-            size_t buffer_size;
+            if (!got_basic_info)
+                break;
+            size_t buffer_size = 0;
 
             status = JxlDecoderImageOutBufferSize(decoder.get(), &format, &buffer_size);
             if (JXL_DEC_SUCCESS != status) {
@@ -341,14 +384,23 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
             }
             const int depth = pqMatrix ? CV_16U : CV_8U;
             const auto byteSizeRequire = uint64_t(format.num_channels) * basic_info.xsize * basic_info.ysize * CV_ELEM_SIZE1(depth);
-            if (buffer_size != byteSizeRequire) {
+            if (buffer_size != byteSizeRequire || byteSizeRequire == 0) {
                 JARK_LOG("Invalid out buffer size {} {}\n{}\n{}",
                     buffer_size, byteSizeRequire,
                     jarkUtils::wstringToUtf8(path),
                     jxlStatusCode2String(status));
                 break;
             }
-            image = cv::Mat(basic_info.ysize, basic_info.xsize, CV_MAKETYPE(depth, format.num_channels));
+            if (basic_info.have_animation &&
+                (imageAsset.frames.size() >= kMaxAnimJxlFrames ||
+                 byteSizeRequire > kMaxAnimJxlBytes ||
+                 totalAnimBytes > kMaxAnimJxlBytes - byteSizeRequire)) {
+                JARK_LOG("JXL animation frame/memory budget exceeded: frames={}, bytes={}\n{}",
+                    imageAsset.frames.size(), totalAnimBytes, jarkUtils::wstringToUtf8(path));
+                break;
+            }
+            image = cv::Mat(static_cast<int>(basic_info.ysize), static_cast<int>(basic_info.xsize),
+                CV_MAKETYPE(depth, format.num_channels));
             status = JxlDecoderSetImageOutBuffer(decoder.get(), &format, image.ptr(), byteSizeRequire);
             if (JXL_DEC_SUCCESS != status) {
                 JARK_LOG("JxlDecoderSetImageOutBuffer failed\n{}\n{}",
@@ -377,7 +429,8 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                 }
             });
 
-            imageAsset.frames.emplace_back(image);
+            totalAnimBytes += static_cast<uint64_t>(image.total()) * image.elemSize();
+            imageAsset.frames.emplace_back(std::move(image));
             imageAsset.frameDurations.emplace_back(duration_ms);
         }
         else if (status == JXL_DEC_SUCCESS) {
@@ -459,79 +512,169 @@ static std::string statusExplain(WP2Status status) {
 // 网络找的不少wp2图像无法解码，使用 libwebp2 的 cwp2.exe 工具编码的 .wp2 图片可以正常解码
 ImageAsset ImageDatabase::loadWP2(wstring_view path, std::span<const uint8_t> buf) {
     ImageAsset imageAsset;
+    if (buf.empty())
+        return imageAsset;
+
+    constexpr uint32_t kMaxWp2Edge = 65536;
+    constexpr uint64_t kMaxWp2Pixels = 256ULL * 1024ULL * 1024ULL;
+    constexpr size_t kMaxWp2Frames = 4096;
+    constexpr uint64_t kMaxWp2AnimBytes = 512ULL << 20;
+
+    WP2::BitstreamFeatures features;
+    if (features.Read(buf.data(), buf.size()) != WP2_STATUS_OK ||
+        features.width == 0 || features.height == 0 ||
+        features.width > kMaxWp2Edge || features.height > kMaxWp2Edge ||
+        static_cast<uint64_t>(features.width) * static_cast<uint64_t>(features.height) > kMaxWp2Pixels) {
+        return imageAsset;
+    }
+
+    auto unpremultiply8 = [](uint8_t c, uint8_t a) -> uint8_t {
+        if (a == 0) return 0;
+        if (a == 255) return c;
+        const uint32_t v = (static_cast<uint32_t>(c) * 255u + static_cast<uint32_t>(a) / 2u) / static_cast<uint32_t>(a);
+        return static_cast<uint8_t>((std::min<uint32_t>)(255u, v));
+    };
 
     WP2::ArrayDecoder decoder(buf.data(), buf.size());
     uint32_t duration_ms = 0;
+    uint64_t totalBytes = 0;
 
     while (decoder.ReadFrame(&duration_ms)) {
-        auto& output_buffer = decoder.GetPixels();
-        cv::Mat img; // Need BGRA or BGR
+        const auto& output_buffer = decoder.GetPixels();
+        const uint32_t w = output_buffer.width();
+        const uint32_t h = output_buffer.height();
+        if (w == 0 || h == 0 || w > kMaxWp2Edge || h > kMaxWp2Edge ||
+            static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxWp2Pixels) {
+            break;
+        }
+        const uint64_t frameBytes = static_cast<uint64_t>(w) * static_cast<uint64_t>(h) * 4ULL;
+        if (imageAsset.frames.size() >= kMaxWp2Frames ||
+            (!imageAsset.frames.empty() &&
+             (frameBytes > kMaxWp2AnimBytes || totalBytes > kMaxWp2AnimBytes - frameBytes))) {
+            break;
+        }
 
-        switch (output_buffer.format())
-        {
+        const auto fmt = output_buffer.format();
+        const size_t minRowBytes = static_cast<size_t>(w) * WP2FormatBpp(fmt);
+        if (output_buffer.stride() < minRowBytes)
+            break;
+
+        // 严禁原地篡改 output_buffer（后续增量动画帧依赖它，且行尾可能存在 stride 填充）。
+        cv::Mat img;
+        switch (fmt) {
         case WP2_Argb_32:
         case WP2_ARGB_32:
-        case WP2_XRGB_32: {// A-RGB -> BGR-A 大小端互转
-            img = cv::Mat(output_buffer.height(), output_buffer.width(), CV_8UC4, (void*)output_buffer.GetRow(0), output_buffer.stride());
-            auto srcPtr = (uint32_t*)img.ptr();
-            auto pixelCount = (size_t)img.cols * img.rows;
-            for (size_t i = 0; i < pixelCount; ++i) {
-                srcPtr[i] = swap_endian(srcPtr[i]);
+        case WP2_XRGB_32: {
+            const bool premul = (fmt == WP2_Argb_32);
+            const bool opaqueX = (fmt == WP2_XRGB_32);
+            img.create(static_cast<int>(h), static_cast<int>(w), CV_8UC4);
+            for (uint32_t y = 0; y < h; ++y) {
+                const auto* src = static_cast<const uint8_t*>(output_buffer.GetRow(y));
+                auto* dst = img.ptr<cv::Vec4b>(static_cast<int>(y));
+                for (uint32_t x = 0; x < w; ++x) {
+                    const uint8_t a = opaqueX ? 255u : src[x * 4 + 0];
+                    const uint8_t r = premul ? unpremultiply8(src[x * 4 + 1], a) : src[x * 4 + 1];
+                    const uint8_t g = premul ? unpremultiply8(src[x * 4 + 2], a) : src[x * 4 + 2];
+                    const uint8_t b = premul ? unpremultiply8(src[x * 4 + 3], a) : src[x * 4 + 3];
+                    dst[x] = cv::Vec4b(b, g, r, a);
+                }
             }
-        }break;
+        } break;
 
         case WP2_rgbA_32:
         case WP2_RGBA_32:
         case WP2_RGBX_32: {
-            img = cv::Mat(output_buffer.height(), output_buffer.width(), CV_8UC4, (void*)output_buffer.GetRow(0), output_buffer.stride());
-            cv::cvtColor(img, img, cv::COLOR_RGBA2BGRA);
-        }break;
+            const bool premul = (fmt == WP2_rgbA_32);
+            const bool opaqueX = (fmt == WP2_RGBX_32);
+            img.create(static_cast<int>(h), static_cast<int>(w), CV_8UC4);
+            for (uint32_t y = 0; y < h; ++y) {
+                const auto* src = static_cast<const uint8_t*>(output_buffer.GetRow(y));
+                auto* dst = img.ptr<cv::Vec4b>(static_cast<int>(y));
+                for (uint32_t x = 0; x < w; ++x) {
+                    const uint8_t a = opaqueX ? 255u : src[x * 4 + 3];
+                    const uint8_t r = premul ? unpremultiply8(src[x * 4 + 0], a) : src[x * 4 + 0];
+                    const uint8_t g = premul ? unpremultiply8(src[x * 4 + 1], a) : src[x * 4 + 1];
+                    const uint8_t b = premul ? unpremultiply8(src[x * 4 + 2], a) : src[x * 4 + 2];
+                    dst[x] = cv::Vec4b(b, g, r, a);
+                }
+            }
+        } break;
 
         case WP2_bgrA_32:
         case WP2_BGRA_32:
         case WP2_BGRX_32: {
-            img = cv::Mat(output_buffer.height(), output_buffer.width(), CV_8UC4, (void*)output_buffer.GetRow(0), output_buffer.stride());
-        }break;
-
-        case WP2_RGB_24: {
-            img = cv::Mat(output_buffer.height(), output_buffer.width(), CV_8UC3, (void*)output_buffer.GetRow(0), output_buffer.stride());
-            cv::cvtColor(img, img, cv::COLOR_RGB2BGR);
-        }break;
-
-        case WP2_BGR_24: {
-            img = cv::Mat(output_buffer.height(), output_buffer.width(), CV_8UC3, (void*)output_buffer.GetRow(0), output_buffer.stride());
-        }break;
-
-        case WP2_Argb_38: { // HDR format: 8 bits for A, 10 bits per RGB.
-            img = cv::Mat(output_buffer.height(), output_buffer.width(), CV_8UC4); // 8-bit BGRA
-
-            for (uint32_t y = 0; y < output_buffer.height(); ++y) {
-                const uint8_t* src_row = (const uint8_t*)output_buffer.GetRow(y);
-                cv::Vec4b* dst_row = img.ptr<cv::Vec4b>(y);
-
-                for (uint32_t x = 0; x < output_buffer.width(); ++x) {
-                    // src_row contains 5 bytes per pixel: A (8 bits), R (10 bits), G (10 bits), B (10 bits)
-                    const uint8_t A = src_row[0];           // 8 bits for alpha
-                    const uint16_t R = ((src_row[1] << 2) | (src_row[2] >> 6)); // 10 bits for red
-                    const uint16_t G = ((src_row[2] & 0x3F) << 4) | (src_row[3] >> 4); // 10 bits for green
-                    const uint16_t B = ((src_row[3] & 0x0F) << 6) | (src_row[4] >> 2); // 10 bits for blue
-
-                    // Map 10-bit values (0-1023) to 8-bit values (0-255)
-                    dst_row[x] = cv::Vec4b(
-                        B >> 2,  // Blue (10 -> 8 bits)
-                        G >> 2,  // Green (10 -> 8 bits)
-                        R >> 2,  // Red (10 -> 8 bits)
-                        A        // Alpha (already 8 bits)
-                    );
-
-                    src_row += 5; // Move to next pixel (5 bytes per pixel in WP2_Argb_38)
+            const bool premul = (fmt == WP2_bgrA_32);
+            const bool opaqueX = (fmt == WP2_BGRX_32);
+            img.create(static_cast<int>(h), static_cast<int>(w), CV_8UC4);
+            for (uint32_t y = 0; y < h; ++y) {
+                const auto* src = static_cast<const uint8_t*>(output_buffer.GetRow(y));
+                auto* dst = img.ptr<cv::Vec4b>(static_cast<int>(y));
+                if (!premul && !opaqueX) {
+                    std::memcpy(dst, src, static_cast<size_t>(w) * 4u);
+                }
+                else {
+                    for (uint32_t x = 0; x < w; ++x) {
+                        const uint8_t a = opaqueX ? 255u : src[x * 4 + 3];
+                        const uint8_t b = premul ? unpremultiply8(src[x * 4 + 0], a) : src[x * 4 + 0];
+                        const uint8_t g = premul ? unpremultiply8(src[x * 4 + 1], a) : src[x * 4 + 1];
+                        const uint8_t r = premul ? unpremultiply8(src[x * 4 + 2], a) : src[x * 4 + 2];
+                        dst[x] = cv::Vec4b(b, g, r, a);
+                    }
                 }
             }
         } break;
+
+        case WP2_RGB_24: {
+            img.create(static_cast<int>(h), static_cast<int>(w), CV_8UC3);
+            for (uint32_t y = 0; y < h; ++y) {
+                const auto* src = static_cast<const uint8_t*>(output_buffer.GetRow(y));
+                auto* dst = img.ptr<cv::Vec3b>(static_cast<int>(y));
+                for (uint32_t x = 0; x < w; ++x) {
+                    dst[x] = cv::Vec3b(src[x * 3 + 2], src[x * 3 + 1], src[x * 3 + 0]);
+                }
+            }
+        } break;
+
+        case WP2_BGR_24: {
+            img.create(static_cast<int>(h), static_cast<int>(w), CV_8UC3);
+            for (uint32_t y = 0; y < h; ++y) {
+                std::memcpy(img.ptr(static_cast<int>(y)), output_buffer.GetRow(y), static_cast<size_t>(w) * 3u);
+            }
+        } break;
+
+        case WP2_Argb_38: { // libwebp2 规范：每像素 4 个 uint16_t（8 字节），A(8-bit) + 预乘 r,g,b(10-bit)
+            if (output_buffer.stride() < static_cast<size_t>(w) * 8u)
+                break;
+            img.create(static_cast<int>(h), static_cast<int>(w), CV_8UC4);
+            auto unpremul10To8 = [](uint16_t c10, uint8_t a) -> uint8_t {
+                if (a == 0) return 0;
+                const uint32_t clamped = (std::min<uint32_t>)(c10, 1023u);
+                if (a == 255) return static_cast<uint8_t>(clamped >> 2);
+                const uint32_t denom = static_cast<uint32_t>(a) * 4u;
+                const uint32_t v = (clamped * 255u + denom / 2u) / denom;
+                return static_cast<uint8_t>((std::min<uint32_t>)(255u, v));
+            };
+            for (uint32_t y = 0; y < h; ++y) {
+                const auto* src_row = static_cast<const uint16_t*>(output_buffer.GetRow(y));
+                auto* dst_row = img.ptr<cv::Vec4b>(static_cast<int>(y));
+                for (uint32_t x = 0; x < w; ++x) {
+                    const uint8_t A = static_cast<uint8_t>((std::min<uint16_t>)(src_row[0], 255u));
+                    const uint8_t R = unpremul10To8(src_row[1], A);
+                    const uint8_t G = unpremul10To8(src_row[2], A);
+                    const uint8_t B = unpremul10To8(src_row[3], A);
+                    dst_row[x] = cv::Vec4b(B, G, R, A);
+                    src_row += 4;
+                }
+            }
+        } break;
+
+        default:
+            break;
         }
 
         if (!img.empty()) {
-            imageAsset.frames.emplace_back(img.clone());
+            totalBytes += static_cast<uint64_t>(img.total()) * img.elemSize();
+            imageAsset.frames.emplace_back(std::move(img));
             imageAsset.frameDurations.emplace_back(duration_ms);
         }
     }
@@ -711,16 +854,31 @@ ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> f
         return imageAsset;
     }
 
-    imageAsset.frames.reserve(decoder->imageCount);
-    imageAsset.frameDurations.reserve(decoder->imageCount);
+    constexpr uint32_t kMaxAvifEdge = 65536;
+    constexpr uint64_t kMaxAvifPixels = 256ULL * 1024ULL * 1024ULL;
+    constexpr size_t kMaxAvifFrames = 4096;
+    constexpr uint64_t kMaxAvifAnimBytes = 512ULL << 20;
+    constexpr size_t kMaxAvifIccBytes = 16ULL << 20;
 
-    avifRGBImage rgb;
-    avifRGBImageSetDefaults(&rgb, decoder->image);
+    if (decoder->imageCount > 0) {
+        const size_t initialReserve = (std::min<size_t>)(static_cast<size_t>(decoder->imageCount), 256u);
+        imageAsset.frames.reserve(initialReserve);
+        imageAsset.frameDurations.reserve(initialReserve);
+    }
+
     std::optional<std::array<float, 9>> pqMatrix;
+    uint64_t totalDecodedBytes = 0;
 
     while (avifDecoderNextImage(decoder) == AVIF_RESULT_OK) {
         const auto* img = decoder->image;
-        const auto icc = img->icc.data ? std::span<const uint8_t>(img->icc.data, img->icc.size)
+        if (!img || img->width == 0 || img->height == 0 ||
+            img->width > kMaxAvifEdge || img->height > kMaxAvifEdge ||
+            static_cast<uint64_t>(img->width) * static_cast<uint64_t>(img->height) > kMaxAvifPixels) {
+            break;
+        }
+
+        const auto icc = (img->icc.data && img->icc.size <= kMaxAvifIccBytes)
+            ? std::span<const uint8_t>(img->icc.data, img->icc.size)
             : std::span<const uint8_t>{};
         if (decoder->imageCount == 1)
             pqMatrix = jark::pqColorMatrix(img->colorPrimaries, img->transferCharacteristics, icc);
@@ -729,16 +887,30 @@ ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> f
             imageAsset.iccProfile.assign(icc.begin(), icc.end());
         }
 
-        bool hasAlpha = decoder->image->alphaPlane != nullptr &&
-            decoder->image->alphaRowBytes > 0;
+        bool hasAlpha = img->alphaPlane != nullptr && img->alphaRowBytes > 0;
+        const int channels = hasAlpha ? 4 : 3;
+        const int depth = pqMatrix ? CV_16U : CV_8U;
+        const uint64_t frameBytes = static_cast<uint64_t>(img->width) * static_cast<uint64_t>(img->height) *
+            static_cast<uint64_t>(channels) * CV_ELEM_SIZE1(depth);
+        if (imageAsset.frames.size() >= kMaxAvifFrames ||
+            (!imageAsset.frames.empty() &&
+             (frameBytes > kMaxAvifAnimBytes || totalDecodedBytes > kMaxAvifAnimBytes - frameBytes))) {
+            JARK_LOG("AVIF animation frame/memory budget exceeded: frames={}, bytes={}",
+                imageAsset.frames.size(), totalDecodedBytes);
+            break;
+        }
 
-        // 配置RGB输出格式
+        // 每帧单独按当前 img 尺寸初始化 avifRGBImage，避免动图帧尺寸变化导致 avifImageYUVToRGB 堆溢出。
+        avifRGBImage rgb;
+        avifRGBImageSetDefaults(&rgb, img);
         rgb.depth = pqMatrix ? 16 : 8;
         rgb.format = hasAlpha ? AVIF_RGB_FORMAT_BGRA : AVIF_RGB_FORMAT_BGR;
         rgb.chromaUpsampling = AVIF_CHROMA_UPSAMPLING_BEST_QUALITY;
         rgb.avoidLibYUV = AVIF_FALSE;  // 使用libyuv加速（如果可用）
 
-        cv::Mat frame(img->height, img->width, CV_MAKETYPE(pqMatrix ? CV_16U : CV_8U, hasAlpha ? 4 : 3));
+        cv::Mat frame(static_cast<int>(img->height), static_cast<int>(img->width), CV_MAKETYPE(depth, channels));
+        if (frame.step > (std::numeric_limits<uint32_t>::max)())
+            break;
         rgb.pixels = frame.data;
         rgb.rowBytes = static_cast<uint32_t>(frame.step);
 
@@ -748,12 +920,16 @@ ImageAsset ImageDatabase::loadAvif(wstring_view path, std::span<const uint8_t> f
             break;
         }
 
+        totalDecodedBytes += frameBytes;
         imageAsset.frames.emplace_back(std::move(frame));
 
         // 计算帧时长
         if (decoder->imageCount > 1) {
-            const int durationMs = (int)(decoder->imageTiming.duration * 1000 + 0.5);
-            imageAsset.frameDurations.emplace_back(std::max(16, durationMs));  // 至少16ms
+            const double msD = decoder->imageTiming.duration * 1000.0 + 0.5;
+            const int durationMs = std::isfinite(msD)
+                ? static_cast<int>(std::clamp(msD, 16.0, 3600000.0))
+                : 33;
+            imageAsset.frameDurations.emplace_back(durationMs);  // 至少16ms
         }
         else {
             imageAsset.frameDurations.emplace_back(33);  // 静态图像
@@ -805,19 +981,56 @@ cv::Mat ImageDatabase::loadRaw(wstring_view path, std::span<const uint8_t> buf) 
         return {};
     }
 
-    libraw_processed_image_t* image = rawProcessor->dcraw_make_mem_image(&ret);
-    if (image == nullptr) {
+    std::unique_ptr<libraw_processed_image_t, decltype(&LibRaw::dcraw_clear_mem)> image(
+        rawProcessor->dcraw_make_mem_image(&ret), LibRaw::dcraw_clear_mem);
+    if (!image) {
         JARK_LOG("Cannot make image from RAW data: {} {}", jarkUtils::wstringToUtf8(path), libraw_strerror(ret));
         return {};
     }
 
+    constexpr uint64_t kMaxRawBytes = 512ULL << 20;
+    if (image->type != LIBRAW_IMAGE_BITMAP ||
+        image->width == 0 || image->height == 0 ||
+        image->width > 65536 || image->height > 65536 ||
+        (image->bits != 8 && image->bits != 16) ||
+        (image->colors != 1 && image->colors != 3 && image->colors != 4)) {
+        JARK_LOG("Unsupported RAW bitmap layout: {} type={} bits={} colors={} {}x{}",
+            jarkUtils::wstringToUtf8(path), static_cast<int>(image->type),
+            image->bits, image->colors, image->width, image->height);
+        return {};
+    }
+
+    const uint64_t bytesPerChannel = static_cast<uint64_t>(image->bits) / 8ULL;
+    const uint64_t requiredBytes = static_cast<uint64_t>(image->width) * static_cast<uint64_t>(image->height) *
+        static_cast<uint64_t>(image->colors) * bytesPerChannel;
+    if (requiredBytes == 0 || requiredBytes > kMaxRawBytes || image->data_size < requiredBytes) {
+        JARK_LOG("RAW bitmap data_size mismatch: {} have={} need={}",
+            jarkUtils::wstringToUtf8(path), image->data_size, requiredBytes);
+        return {};
+    }
+
+    cv::Mat src(image->height, image->width,
+        CV_MAKETYPE(image->bits == 16 ? CV_16U : CV_8U, image->colors), image->data);
+    cv::Mat src8;
+    if (image->bits == 16) {
+        src.convertTo(src8, CV_8U, 1.0 / 257.0);
+    }
+    else {
+        src8 = src;
+    }
+
     cv::Mat retImg;
-    cv::cvtColor(cv::Mat(image->height, image->width, CV_8UC3, image->data), retImg, cv::COLOR_RGB2BGRA);
+    if (image->colors == 1) {
+        cv::cvtColor(src8, retImg, cv::COLOR_GRAY2BGRA);
+    }
+    else if (image->colors == 3) {
+        cv::cvtColor(src8, retImg, cv::COLOR_RGB2BGRA);
+    }
+    else {
+        cv::cvtColor(src8, retImg, cv::COLOR_RGBA2BGRA);
+    }
 
-    // Clean up
-    LibRaw::dcraw_clear_mem(image);
     rawProcessor->recycle();
-
     return retImg;
 }
 
@@ -827,19 +1040,23 @@ ImageAsset ImageDatabase::loadLEP(wstring_view path, std::span<const uint8_t> bu
     int jpeg_size = 0;
 
     bool ok = decode_lepton(buf.data(), buf.size(), &jpeg_data, &jpeg_size);
-    if (!ok) {
-        JARK_LOG("Failed to decode LEP file, decode_lepton failed: {}", jarkUtils::wstringToUtf8(path));
-        return {};
-    }
-    if (!jpeg_data) {
-        JARK_LOG("Failed to decode LEP file, jpeg_data is null: {}", jarkUtils::wstringToUtf8(path));
+    struct LeptonBufferGuard {
+        uint8_t* ptr = nullptr;
+        int size = 0;
+        ~LeptonBufferGuard() {
+            if (ptr)
+                free_lepton_buffer(ptr, size);
+        }
+    } guard{ jpeg_data, jpeg_size };
+
+    if (!ok || !jpeg_data || jpeg_size <= 0) {
+        JARK_LOG("Failed to decode LEP file: {}", jarkUtils::wstringToUtf8(path));
         return {};
     }
 
     auto image = cv::imdecode(cv::Mat(1, jpeg_size, CV_8UC1, jpeg_data), cv::IMREAD_UNCHANGED);
 
     if (image.empty()) {
-        free_lepton_buffer(jpeg_data, jpeg_size);
         JARK_LOG("Failed to decode JPEG data from LEP file: {}", jarkUtils::wstringToUtf8(path));
         return {};
     }
@@ -847,7 +1064,7 @@ ImageAsset ImageDatabase::loadLEP(wstring_view path, std::span<const uint8_t> bu
     ImageAsset imageAsset;
     imageAsset.format = ImageFormat::Still;
     imageAsset.primaryFrame = std::move(image);
-    const auto exifDetail = ExifParse::getExifDetail(path, jpeg_data, jpeg_size);
+    const auto exifDetail = ExifParse::getExifDetail(path, jpeg_data, static_cast<size_t>(jpeg_size));
     imageAsset.exifInfo = ExifParse::getSimpleInfo(
         path,
         imageAsset.primaryFrame.cols,
@@ -865,27 +1082,33 @@ ImageAsset ImageDatabase::loadLEP(wstring_view path, std::span<const uint8_t> bu
 
     handleExifOrientation(imageAsset.orientation, imageAsset.primaryFrame);
 
-    free_lepton_buffer(jpeg_data, jpeg_size);
     return imageAsset;
 }
 
 
 // DDS (DirectXTex)
 static cv::Mat directXTexImageToMat(const DirectX::Image& img) {
-    if (!img.pixels || img.width == 0 || img.height == 0) return {};
+    constexpr size_t kMaxDdsEdge = 65536;
+    constexpr uint64_t kMaxDdsPixels = 256ULL * 1024ULL * 1024ULL;
+    if (!img.pixels || img.width == 0 || img.height == 0 ||
+        img.width > kMaxDdsEdge || img.height > kMaxDdsEdge ||
+        static_cast<uint64_t>(img.width) * static_cast<uint64_t>(img.height) > kMaxDdsPixels)
+        return {};
+
+    const size_t rowBytes = img.width * 4ULL;
+    if (img.rowPitch < rowBytes)
+        return {};
 
     const int w = static_cast<int>(img.width);
     const int h = static_cast<int>(img.height);
-    const size_t rowBytes = w * 4;
-
     cv::Mat mat(h, w, CV_8UC4);
 
-    if (img.rowPitch == rowBytes) {
-        std::memcpy(mat.data, img.pixels, rowBytes * h);
+    if (img.rowPitch == rowBytes && mat.isContinuous()) {
+        std::memcpy(mat.data, img.pixels, rowBytes * img.height);
     }
     else {
-        for (int y = 0; y < h; ++y) {
-            std::memcpy(mat.ptr(y), img.pixels + y * img.rowPitch, rowBytes);
+        for (size_t y = 0; y < img.height; ++y) {
+            std::memcpy(mat.ptr(static_cast<int>(y)), img.pixels + y * img.rowPitch, rowBytes);
         }
     }
 
@@ -894,16 +1117,22 @@ static cv::Mat directXTexImageToMat(const DirectX::Image& img) {
 
 // 横向拼接：返回宽 = sum(cols)，高 = max(rows)，多余区域透明。
 static cv::Mat ddsStitchHorizontal(const std::vector<cv::Mat>& imgs) {
-    int totalWidth = 0;
-    int maxHeight = 0;
+    constexpr int64_t kMaxStitchedEdge = 65536;
+    constexpr uint64_t kMaxStitchedPixels = 256ULL * 1024ULL * 1024ULL;
+    int64_t totalWidth = 0;
+    int64_t maxHeight = 0;
     for (const auto& m : imgs) {
         if (m.empty()) continue;
+        if (m.cols <= 0 || m.rows <= 0) return {};
+        if (totalWidth > kMaxStitchedEdge - m.cols) return {};
         totalWidth += m.cols;
-        maxHeight = std::max(maxHeight, m.rows);
+        maxHeight = (std::max<int64_t>)(maxHeight, m.rows);
     }
-    if (totalWidth == 0 || maxHeight == 0) return {};
+    if (totalWidth <= 0 || maxHeight <= 0 || totalWidth > kMaxStitchedEdge || maxHeight > kMaxStitchedEdge ||
+        static_cast<uint64_t>(totalWidth) * static_cast<uint64_t>(maxHeight) > kMaxStitchedPixels)
+        return {};
 
-    cv::Mat canvas(maxHeight, totalWidth, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+    cv::Mat canvas(static_cast<int>(maxHeight), static_cast<int>(totalWidth), CV_8UC4, cv::Scalar(0, 0, 0, 0));
     int x = 0;
     for (const auto& m : imgs) {
         if (m.empty()) continue;
@@ -919,9 +1148,16 @@ static cv::Mat ddsStitchHorizontal(const std::vector<cv::Mat>& imgs) {
 //   .   -Y  .   .
 // faces 数组按 DirectXTex face 顺序 +X, -X, +Y, -Y, +Z, -Z
 static cv::Mat ddsBuildCubemapCross(const std::array<cv::Mat, 6>& faces, int faceW, int faceH) {
+    constexpr int64_t kMaxCrossEdge = 65536;
+    constexpr uint64_t kMaxCrossPixels = 256ULL * 1024ULL * 1024ULL;
     if (faceW <= 0 || faceH <= 0) return {};
+    const int64_t canvasW = static_cast<int64_t>(faceW) * 4;
+    const int64_t canvasH = static_cast<int64_t>(faceH) * 3;
+    if (canvasW > kMaxCrossEdge || canvasH > kMaxCrossEdge ||
+        static_cast<uint64_t>(canvasW) * static_cast<uint64_t>(canvasH) > kMaxCrossPixels)
+        return {};
 
-    cv::Mat canvas(faceH * 3, faceW * 4, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+    cv::Mat canvas(static_cast<int>(canvasH), static_cast<int>(canvasW), CV_8UC4, cv::Scalar(0, 0, 0, 0));
     // {col, row} for +X, -X, +Y, -Y, +Z, -Z
     constexpr int kPlacements[6][2] = {
         {2, 1}, // +X
@@ -961,6 +1197,36 @@ ImageAsset ImageDatabase::loadDDS(wstring_view path, std::span<const uint8_t> bu
     if (FAILED(hr)) {
         JARK_LOG("LoadFromDDSMemory failed: {:08X} for {}", static_cast<unsigned>(hr), jarkUtils::wstringToUtf8(path));
         return makeError();
+    }
+
+    // 解压/转换前先核算全部子资源的总像素与字节预算，防止压缩 3D/Array 纹理放大导致 OOM。
+    constexpr size_t kMaxDdsSubresources = 4096;
+    constexpr size_t kMaxDdsEdge = 65536;
+    constexpr uint64_t kMaxDdsTotalBgraBytes = 512ULL << 20;
+    const size_t imageCount = scratchImage.GetImageCount();
+    const Image* images = scratchImage.GetImages();
+    if (!images || imageCount == 0 || imageCount > kMaxDdsSubresources ||
+        metadata.width == 0 || metadata.height == 0 ||
+        metadata.width > kMaxDdsEdge || metadata.height > kMaxDdsEdge ||
+        metadata.depth > kMaxDdsSubresources || metadata.arraySize > kMaxDdsSubresources) {
+        JARK_LOG("Rejected DDS dimensions/subresources: {} ({}x{}x{}, array={}, imgs={})",
+            jarkUtils::wstringToUtf8(path), metadata.width, metadata.height,
+            metadata.depth, metadata.arraySize, imageCount);
+        return makeError();
+    }
+    uint64_t totalBgraBytes = 0;
+    for (size_t i = 0; i < imageCount; ++i) {
+        const size_t iw = images[i].width;
+        const size_t ih = images[i].height;
+        if (iw == 0 || ih == 0 || iw > kMaxDdsEdge || ih > kMaxDdsEdge)
+            return makeError();
+        const uint64_t subBytes = static_cast<uint64_t>(iw) * static_cast<uint64_t>(ih) * 4ULL;
+        if (subBytes > kMaxDdsTotalBgraBytes || totalBgraBytes > kMaxDdsTotalBgraBytes - subBytes) {
+            JARK_LOG("DDS total decompressed budget exceeded: {} (> {} bytes)",
+                jarkUtils::wstringToUtf8(path), kMaxDdsTotalBgraBytes);
+            return makeError();
+        }
+        totalBgraBytes += subBytes;
     }
 
     // 一次性把所有 mip/array/slice 转成 BGRA8。
@@ -1286,26 +1552,30 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
         return cv::Mat();
     }
 
-    // 调色板
-    int numColors = 0;
+    // 调色板：保持无符号 size_t，防止恶意大 clrUsed 转为负 int 绕过夹取并回绕 paletteOffset + paletteSize
+    size_t numColors = 0;
     if (bitCount <= 8) {
-        numColors = (clrUsed == 0) ? (1 << bitCount) : static_cast<int>(clrUsed);
+        numColors = (clrUsed == 0) ? (size_t(1) << bitCount) : static_cast<size_t>(clrUsed);
     }
-    size_t paletteOffset = headerSize + bitfieldMaskBytes;
+    const size_t paletteOffset = static_cast<size_t>(headerSize) + bitfieldMaskBytes;
+    const size_t paletteEntrySize = (headerSize == 12) ? 3u : 4u;
+    if (paletteOffset > dibSize) {
+        JARK_LOG("ICO DIB palette offset out of range");
+        return cv::Mat();
+    }
     const uint8_t* paletteData = dibData + paletteOffset;
-    size_t paletteEntrySize = (headerSize == 12) ? 3 : 4;
     if (numColors > 0) {
         // clrUsed 来自文件、不信任：声明的调色板超出实际数据时按可读部分夹取
-        const size_t maxColors = (paletteOffset < dibSize) ? (dibSize - paletteOffset) / paletteEntrySize : 0;
-        if (static_cast<size_t>(numColors) > maxColors)
-            numColors = static_cast<int>(maxColors);
+        const size_t maxColors = (dibSize - paletteOffset) / paletteEntrySize;
+        if (numColors > maxColors)
+            numColors = maxColors;
     }
-    size_t paletteSize = numColors * paletteEntrySize;
+    const size_t paletteSize = numColors * paletteEntrySize;
 
     // 像素数据位置：像素行按行布局必须有完整数据（不信任 imageSize 字段）
     const size_t pixelRowBytes = ((static_cast<size_t>(realWidth) * bitCount + 31u) / 32u) * 4u;
     const size_t requiredPixelBytes = static_cast<size_t>(pixelRows) * pixelRowBytes;
-    if (paletteOffset > dibSize || paletteSize > dibSize - paletteOffset ||
+    if (paletteSize > dibSize - paletteOffset ||
         requiredPixelBytes > dibSize - paletteOffset - paletteSize) {
         JARK_LOG("ICO DIB pixel data out of range");
         return cv::Mat();
@@ -1315,11 +1585,11 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
 
     // 解码调色板：解码下标由位深决定（可达 1<<bitCount），分配要盖住整个下标范围，
     // 文件声明的项数不足时缺项保持默认值，不能按 numColors 缩小分配
-    std::vector<cv::Vec4b> palette(bitCount <= 8 ? (std::max)(numColors, 1 << bitCount) : numColors);
+    std::vector<cv::Vec4b> palette(bitCount <= 8 ? (std::max)(numColors, size_t(1) << bitCount) : numColors);
     if (numColors > 0) {
         if (headerSize == 12) {
             // 3字节 RGB，转换为 BGRA
-            for (int i = 0; i < numColors; ++i) {
+            for (size_t i = 0; i < numColors; ++i) {
                 uint8_t r = paletteData[i * 3 + 0];
                 uint8_t g = paletteData[i * 3 + 1];
                 uint8_t b = paletteData[i * 3 + 2];
@@ -1328,7 +1598,7 @@ cv::Mat ImageDatabase::readDibFromMemory(const uint8_t* dibData, size_t dibSize,
         }
         else {
             // 4字节 BGRA 或 BGRX
-            for (int i = 0; i < numColors; ++i) {
+            for (size_t i = 0; i < numColors; ++i) {
                 palette[i] = cv::Vec4b(paletteData[i * 4 + 0], paletteData[i * 4 + 1], paletteData[i * 4 + 2], 255);
             }
         }
@@ -1731,12 +2001,23 @@ cv::Mat ImageDatabase::loadSTB(wstring_view path, std::span<const uint8_t> buf) 
         return {};
     }
 
+    constexpr int kMaxStbEdge = 65536;
+    constexpr uint64_t kMaxStbPixels = 256ULL * 1024ULL * 1024ULL;
+    int infoWidth = 0, infoHeight = 0, infoChannels = 0;
+    if (!stbi_info_from_memory(buf.data(), static_cast<int>(buf.size()), &infoWidth, &infoHeight, &infoChannels) ||
+        infoWidth <= 0 || infoHeight <= 0 || infoWidth > kMaxStbEdge || infoHeight > kMaxStbEdge ||
+        static_cast<uint64_t>(infoWidth) * static_cast<uint64_t>(infoHeight) > kMaxStbPixels) {
+        JARK_LOG("Rejected STB image dimensions: {}, {}x{}", jarkUtils::wstringToUtf8(path), infoWidth, infoHeight);
+        return {};
+    }
+
     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pxData{
         stbi_load_from_memory(buf.data(), (int)buf.size(), &width, &height, &originalChannels, STBI_rgb_alpha),
         stbi_image_free
     };
 
-    if (!pxData) {
+    if (!pxData || width <= 0 || height <= 0 || width > kMaxStbEdge || height > kMaxStbEdge ||
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > kMaxStbPixels) {
         JARK_LOG("Failed to load image: {}, reason: {}", jarkUtils::wstringToUtf8(path), stbi_failure_reason());
         return {};
     }
@@ -1785,10 +2066,10 @@ ImageAsset ImageDatabase::loadSVG(wstring_view path, std::span<const uint8_t> bu
     // 保留矢量文档：位图按当前缩放需要的光栅尺寸按需生成（见 VectorImage.h）
     auto vectorImage = std::make_shared<jark::VectorImage>();
     vectorImage->document = std::move(document);
-    vectorImage->intrinsicWidth = std::clamp(static_cast<int>(std::llround(documentWidth)),
-        1, jark::VECTOR_RASTER_MAX_EDGE * 4);
-    vectorImage->intrinsicHeight = std::clamp(static_cast<int>(std::llround(documentHeight)),
-        1, jark::VECTOR_RASTER_MAX_EDGE * 4);
+    // 先在 double 域夹取再转 int，避免超大 SVG 宽高（如 1e12）转 32 位 int 溢出成负数后被夹成 1px。
+    const double maxIntrinsicEdge = static_cast<double>(jark::VECTOR_RASTER_MAX_EDGE * 4);
+    vectorImage->intrinsicWidth = static_cast<int>(std::llround(std::clamp(documentWidth, 1.0, maxIntrinsicEdge)));
+    vectorImage->intrinsicHeight = static_cast<int>(std::llround(std::clamp(documentHeight, 1.0, maxIntrinsicEdge)));
 
     // 首帧先渲染较小的位图，空闲后会按实际缩放升级到需要的分辨率
     auto raster = jark::renderVectorImageAtEdge(*vectorImage, jark::initialVectorRasterEdge(*vectorImage));
@@ -2347,86 +2628,132 @@ cv::Mat ImageDatabase::loadPFM(wstring_view path, std::span<const uint8_t> buf) 
         return {};
     }
 
+    // 校验比例因子：必须为有限非零值，避免除零与 NaN 污染
+    if (!std::isfinite(scaleFactor) || scaleFactor == 0.0f) {
+        JARK_LOG("Invalid PFM scale factor!");
+        return {};
+    }
+
     // 校验尺寸上限（防止过大分配）
     constexpr int MAX_DIMENSION = 65536;  // 64K 像素
-    if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
-        JARK_LOG("PFM dimensions too large: %dx%d (max %d)", width, height, MAX_DIMENSION);
+    constexpr uint64_t kMaxPfmPixels = 256ULL * 1024ULL * 1024ULL;
+    if (width > MAX_DIMENSION || height > MAX_DIMENSION ||
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > kMaxPfmPixels) {
+        JARK_LOG("PFM dimensions too large: {}x{} (max {})", width, height, MAX_DIMENSION);
         return {};
     }
 
     // 校验 dataOffset 在 buf 范围内
     if (dataOffset > buf.size()) {
-        JARK_LOG("PFM dataOffset %zu exceeds buffer size %zu", dataOffset, buf.size());
+        JARK_LOG("PFM dataOffset {} exceeds buffer size {}", dataOffset, buf.size());
         return {};
     }
 
     // 计算所需像素数据大小，使用溢出安全检查
     const int channels = isColor ? 3 : 1;
     const size_t bytesPerPixel = sizeof(float) * channels;
-
-    // 检查 width * height 是否溢出
-    if (static_cast<size_t>(width) > SIZE_MAX / static_cast<size_t>(height)) {
-        JARK_LOG("PFM pixel count overflow: %dx%d", width, height);
-        return {};
-    }
     const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
-
-    // 检查 pixelCount * bytesPerPixel 是否溢出
     if (pixelCount > SIZE_MAX / bytesPerPixel) {
-        JARK_LOG("PFM data size overflow: %zu pixels * %zu bytes", pixelCount, bytesPerPixel);
+        JARK_LOG("PFM data size overflow");
         return {};
     }
     const size_t requiredDataSize = pixelCount * bytesPerPixel;
 
     // 检查 dataOffset + requiredDataSize 是否溢出或超出 buf
     if (requiredDataSize > buf.size() - dataOffset) {
-        JARK_LOG("PFM data size %zu exceeds available buffer %zu", requiredDataSize, buf.size() - dataOffset);
+        JARK_LOG("PFM data size {} exceeds available buffer {}", requiredDataSize, buf.size() - dataOffset);
         return {};
     }
 
-    // 创建 OpenCV Mat，格式为 CV_32FC3（或 CV_32FC1 对于灰度图）
-    cv::Mat image = cv::Mat(height, width, isColor ? CV_32FC3 : CV_32FC1, (void*)(buf.data() + dataOffset)).clone();
+    // PFM 规范：扫描线恒为自底向上存储；scaleFactor > 0 表示大端浮点，< 0 表示小端浮点。
+    const bool bigEndian = scaleFactor > 0.0f;
+    const float invScale = 255.0f / std::fabs(scaleFactor);
+    const uint8_t* srcBytes = buf.data() + dataOffset;
+    const size_t rowFloats = static_cast<size_t>(width) * static_cast<size_t>(channels);
+    const size_t rowBytes = rowFloats * sizeof(float);
 
-    // 如果比例因子为负数，图像需要垂直翻转
-    if (scaleFactor < 0) {
-        cv::flip(image, image, 0);
-        scaleFactor = -scaleFactor;
+    cv::Mat out(height, width, CV_8UC3);
+    auto readFloat = [bigEndian](const uint8_t* p) noexcept -> float {
+        uint32_t raw = 0;
+        std::memcpy(&raw, p, sizeof(raw));
+        if (bigEndian) {
+            raw = (raw >> 24) | ((raw >> 8) & 0x0000FF00u) | ((raw << 8) & 0x00FF0000u) | (raw << 24);
+        }
+        float v = 0.0f;
+        std::memcpy(&v, &raw, sizeof(v));
+        return v;
+    };
+    auto toByte = [invScale](float v) noexcept -> uint8_t {
+        if (!std::isfinite(v)) return 0;
+        const float scaled = v * invScale;
+        if (!std::isfinite(scaled)) return scaled > 0.0f ? 255 : 0;
+        return static_cast<uint8_t>(std::clamp(scaled, 0.0f, 255.0f));
+    };
+
+    for (int y = 0; y < height; ++y) {
+        const uint8_t* srcRow = srcBytes + static_cast<size_t>(height - 1 - y) * rowBytes;
+        auto* dstRow = out.ptr<cv::Vec3b>(y);
+        if (isColor) {
+            for (int x = 0; x < width; ++x) {
+                const uint8_t* px = srcRow + static_cast<size_t>(x) * 3u * sizeof(float);
+                const uint8_t r = toByte(readFloat(px + 0));
+                const uint8_t g = toByte(readFloat(px + 4));
+                const uint8_t b = toByte(readFloat(px + 8));
+                dstRow[x] = cv::Vec3b(b, g, r);
+            }
+        }
+        else {
+            for (int x = 0; x < width; ++x) {
+                const uint8_t g = toByte(readFloat(srcRow + static_cast<size_t>(x) * sizeof(float)));
+                dstRow[x] = cv::Vec3b(g, g, g);
+            }
+        }
     }
 
-    // 将图像从浮点数格式缩放到范围 [0, 255]
-    image *= 255.0f / scaleFactor;
-
-    // 将图像转换为 8 位格式
-    image.convertTo(image, CV_8UC3);
-
-    // 转换到 BGR 格式（如果是彩色图像）
-    cv::cvtColor(image, image, isColor ? cv::COLOR_RGB2BGR : cv::COLOR_GRAY2BGR);
-
-    return image;
+    return out;
 }
 
 
 cv::Mat ImageDatabase::loadQOI(wstring_view path, std::span<const uint8_t> buf) {
-    cv::Mat mat;
-    qoi_desc desc;
-    auto pixels = qoi_decode(buf.data(), (int)buf.size(), &desc, 0);
-    if (!pixels)
-        return mat;
+    if (buf.size() < 14 || buf.size() > static_cast<size_t>((std::numeric_limits<int>::max)()))
+        return {};
+    if (buf[0] != 'q' || buf[1] != 'o' || buf[2] != 'i' || buf[3] != 'f')
+        return {};
 
+    // 解码前先校验 QOI 14 字节头尺寸，避免大尺寸头部触发数百 MB~1.6 GiB 分配。
+    const uint32_t headerW = (uint32_t(buf[4]) << 24) | (uint32_t(buf[5]) << 16) |
+        (uint32_t(buf[6]) << 8) | uint32_t(buf[7]);
+    const uint32_t headerH = (uint32_t(buf[8]) << 24) | (uint32_t(buf[9]) << 16) |
+        (uint32_t(buf[10]) << 8) | uint32_t(buf[11]);
+    constexpr uint32_t kMaxQoiEdge = 65536;
+    constexpr uint64_t kMaxQoiPixels = 256ULL * 1024ULL * 1024ULL;
+    if (headerW == 0 || headerH == 0 || headerW > kMaxQoiEdge || headerH > kMaxQoiEdge ||
+        static_cast<uint64_t>(headerW) * static_cast<uint64_t>(headerH) > kMaxQoiPixels)
+        return {};
+
+    qoi_desc desc{};
+    std::unique_ptr<void, decltype(&free)> pixels(
+        qoi_decode(buf.data(), static_cast<int>(buf.size()), &desc, 0), free);
+    if (!pixels || desc.width == 0 || desc.height == 0 ||
+        desc.width > kMaxQoiEdge || desc.height > kMaxQoiEdge)
+        return {};
+
+    cv::Mat dst;
     switch (desc.channels) {
-    case 3:  // RGB
-        mat = cv::Mat(desc.height, desc.width, CV_8UC3, pixels);
-        cvtColor(mat, mat, cv::COLOR_RGB2BGR);  // QOI使用RGB格式，OpenCV默认使用BGR
-        break;
-    case 4:  // RGBA
-        mat = cv::Mat(desc.height, desc.width, CV_8UC4, pixels);
-        cvtColor(mat, mat, cv::COLOR_RGBA2BGRA);  // 转换RGBA到BGRA
+    case 3: { // RGB
+        cv::Mat src(static_cast<int>(desc.height), static_cast<int>(desc.width), CV_8UC3, pixels.get());
+        cv::cvtColor(src, dst, cv::COLOR_RGB2BGR);
         break;
     }
-
-    auto ret = mat.clone();
-    free(pixels);// 释放QOI解码分配的内存
-    return ret;
+    case 4: { // RGBA
+        cv::Mat src(static_cast<int>(desc.height), static_cast<int>(desc.width), CV_8UC4, pixels.get());
+        cv::cvtColor(src, dst, cv::COLOR_RGBA2BGRA);
+        break;
+    }
+    default:
+        break;
+    }
+    return dst;
 }
 
 // PCX文件头结构
@@ -2647,82 +2974,137 @@ cv::Mat ImageDatabase::loadBLP(std::wstring_view path, std::span<const uint8_t> 
 }
 
 static std::tuple<std::vector<uint8_t>, std::vector<uint8_t>, std::string, std::string> unzipLivp(std::span<const uint8_t> livpFileBuff) {
-    zlib_filefunc_def memory_filefunc;
-    memset(&memory_filefunc, 0, sizeof(zlib_filefunc_def));
+    zlib_filefunc64_def memory_filefunc{};
 
     struct membuf {
         std::span<const uint8_t> buffer;
-        size_t position;
+        size_t position = 0;
     } mem = { livpFileBuff, 0 };
 
-    memory_filefunc.opaque = (voidpf)&mem;
+    memory_filefunc.opaque = static_cast<voidpf>(&mem);
 
-    memory_filefunc.zopen_file = [](voidpf opaque, const char* filename, int mode) -> voidpf {
+    memory_filefunc.zopen64_file = [](voidpf opaque, const void*, int) -> voidpf {
         return opaque;
-        };
+    };
 
-    memory_filefunc.zread_file = [](voidpf opaque, voidpf stream, void* buf, uLong size) -> uLong {
-        membuf* mem = (membuf*)opaque;
-        size_t remaining = mem->buffer.size() - mem->position;
-        size_t to_read = (size < remaining) ? size : remaining;
+    memory_filefunc.zread_file = [](voidpf opaque, voidpf, void* buf, uLong size) -> uLong {
+        auto* m = static_cast<membuf*>(opaque);
+        if (!m || m->position > m->buffer.size()) return 0;
+        const size_t remaining = m->buffer.size() - m->position;
+        const size_t to_read = (std::min)(static_cast<size_t>(size), remaining);
         if (to_read > 0) {
-            memcpy(buf, mem->buffer.data() + mem->position, to_read);
-            mem->position += to_read;
+            std::memcpy(buf, m->buffer.data() + m->position, to_read);
+            m->position += to_read;
         }
-        return (uLong)to_read;
-        };
+        return static_cast<uLong>(to_read);
+    };
 
     memory_filefunc.zwrite_file = [](voidpf, voidpf, const void*, uLong) -> uLong {
         return 0;
-        };
+    };
 
-    memory_filefunc.ztell_file = [](voidpf opaque, voidpf stream) -> long {
-        return (long)((membuf*)opaque)->position;
-        };
+    memory_filefunc.ztell64_file = [](voidpf opaque, voidpf) -> ZPOS64_T {
+        auto* m = static_cast<membuf*>(opaque);
+        return m ? static_cast<ZPOS64_T>(m->position) : 0;
+    };
 
-    memory_filefunc.zseek_file = [](voidpf opaque, voidpf stream, uLong offset, int origin) -> long {
-        membuf* mem = (membuf*)opaque;
-        size_t new_position = 0;
-
+    memory_filefunc.zseek64_file = [](voidpf opaque, voidpf, ZPOS64_T offset, int origin) -> long {
+        auto* m = static_cast<membuf*>(opaque);
+        if (!m) return -1;
+        const uint64_t size64 = static_cast<uint64_t>(m->buffer.size());
+        const uint64_t cur64 = static_cast<uint64_t>(m->position);
+        uint64_t target64 = 0;
         switch (origin) {
         case ZLIB_FILEFUNC_SEEK_CUR:
-            new_position = mem->position + offset;
+            if (static_cast<int64_t>(offset) < 0) {
+                const uint64_t delta = static_cast<uint64_t>(-static_cast<int64_t>(offset));
+                if (delta > cur64) return -1;
+                target64 = cur64 - delta;
+            }
+            else {
+                if (offset > size64 - cur64) return -1;
+                target64 = cur64 + offset;
+            }
             break;
         case ZLIB_FILEFUNC_SEEK_END:
-            new_position = mem->buffer.size() + offset;
+            if (static_cast<int64_t>(offset) < 0) {
+                const uint64_t delta = static_cast<uint64_t>(-static_cast<int64_t>(offset));
+                if (delta > size64) return -1;
+                target64 = size64 - delta;
+            }
+            else {
+                if (offset != 0) return -1;
+                target64 = size64;
+            }
             break;
         case ZLIB_FILEFUNC_SEEK_SET:
-            new_position = offset;
+            target64 = offset;
             break;
         default:
             return -1;
         }
-
-        if (new_position > mem->buffer.size()) {
-            return -1;
-        }
-
-        mem->position = new_position;
+        if (target64 > size64) return -1;
+        m->position = static_cast<size_t>(target64);
         return 0;
-        };
+    };
 
-    memory_filefunc.zclose_file = [](voidpf, voidpf) -> int {
-        return 0;
-        };
+    memory_filefunc.zclose_file = [](voidpf, voidpf) -> int { return 0; };
+    memory_filefunc.zerror_file = [](voidpf, voidpf) -> int { return 0; };
 
-    memory_filefunc.zerror_file = [](voidpf, voidpf) -> int {
-        return 0;
-        };
-
-    unzFile zipfile = unzOpen2("__memory__", &memory_filefunc);
+    unzFile zipfile = unzOpen2_64("__memory__", &memory_filefunc);
     if (!zipfile) {
         return {};
     }
+    struct UnzGuard {
+        unzFile handle = nullptr;
+        ~UnzGuard() {
+            if (handle) unzClose(handle);
+        }
+    } zipGuard{ zipfile };
 
     if (unzGoToFirstFile(zipfile) != UNZ_OK) {
-        unzClose(zipfile);
         return {};
     }
+
+    constexpr uint64_t kMaxLivpImageBytes = 256ULL << 20;
+    constexpr uint64_t kMaxLivpVideoBytes = MAX_PLAYABLE_VIDEO_BYTES;
+
+    auto readCurrentEntry = [zipfile](uint64_t expectedSize, uint64_t maxBytes, std::vector<uint8_t>& out) -> bool {
+        out.clear();
+        if (expectedSize == 0 || expectedSize > maxBytes ||
+            expectedSize > static_cast<uint64_t>((std::numeric_limits<int>::max)())) {
+            return false;
+        }
+        if (unzOpenCurrentFile(zipfile) != UNZ_OK) {
+            return false;
+        }
+        struct EntryGuard {
+            unzFile handle;
+            ~EntryGuard() { unzCloseCurrentFile(handle); }
+        } entryGuard{ zipfile };
+
+        out.reserve(static_cast<size_t>((std::min<uint64_t>)(expectedSize, 1ULL << 20)));
+        std::array<uint8_t, 65536> chunk{};
+        while (true) {
+            const int n = unzReadCurrentFile(zipfile, chunk.data(), static_cast<unsigned>(chunk.size()));
+            if (n < 0) {
+                out.clear();
+                return false;
+            }
+            if (n == 0)
+                break;
+            if (out.size() + static_cast<size_t>(n) > static_cast<size_t>(maxBytes)) {
+                out.clear();
+                return false;
+            }
+            out.insert(out.end(), chunk.data(), chunk.data() + n);
+        }
+        if (out.size() != static_cast<size_t>(expectedSize)) {
+            out.clear();
+            return false;
+        }
+        return true;
+    };
 
     std::vector<uint8_t> image_data;
     std::vector<uint8_t> video_data;
@@ -2730,94 +3112,49 @@ static std::tuple<std::vector<uint8_t>, std::vector<uint8_t>, std::string, std::
     std::string videoExt;
 
     do {
-        unz_file_info file_info;
+        unz_file_info64 file_info{};
         char filename[256] = { 0 };
 
-        if (unzGetCurrentFileInfo(zipfile, &file_info, filename, sizeof(filename), nullptr, 0, nullptr, 0) != UNZ_OK) {
+        if (unzGetCurrentFileInfo64(zipfile, &file_info, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0) != UNZ_OK) {
             continue;
+        }
+        filename[sizeof(filename) - 1] = '\0';
+        if (file_info.size_filename >= sizeof(filename)) {
+            continue; // 条目名被截断，避免用截断后的后缀误判格式
         }
 
         std::string file_name(filename);
-        if (file_name.empty() || file_name.length() < 4)
+        if (file_name.length() < 4)
             continue;
 
-        for (int i = (int)file_name.length() - 4; i < file_name.length(); i++)
-            file_name[i] = std::tolower(file_name[i]);
+        const size_t tailStart = file_name.length() > 5 ? file_name.length() - 5 : 0;
+        for (size_t i = tailStart; i < file_name.length(); ++i)
+            file_name[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(file_name[i])));
 
-        if (file_name.ends_with("jpg") || file_name.ends_with("jpeg") ||
-            file_name.ends_with("heic") || file_name.ends_with("heif")) {
-
-            if (unzOpenCurrentFile(zipfile) != UNZ_OK) {
-                continue;
-            }
-
-            image_data.resize(file_info.uncompressed_size);
-            int bytes_read = unzReadCurrentFile(zipfile, image_data.data(), file_info.uncompressed_size);
-
-            unzCloseCurrentFile(zipfile);
-
-            if (bytes_read > 0 && static_cast<uLong>(bytes_read) == file_info.uncompressed_size) {
-                imgExt = (file_name.ends_with("heic") || file_name.ends_with("heif")) ? "heic" : "jpg";
-            }
-            else {
-                image_data.clear();
+        if (file_name.ends_with(".jpg") || file_name.ends_with(".jpeg") ||
+            file_name.ends_with(".heic") || file_name.ends_with(".heif")) {
+            std::vector<uint8_t> candidate;
+            if (readCurrentEntry(file_info.uncompressed_size, kMaxLivpImageBytes, candidate)) {
+                image_data = std::move(candidate);
+                imgExt = (file_name.ends_with(".heic") || file_name.ends_with(".heif")) ? "heic" : "jpg";
             }
         }
-
-        if (file_name.ends_with("mov") || file_name.ends_with("mp4")) {
-            if (unzOpenCurrentFile(zipfile) != UNZ_OK) {
-                continue;
-            }
-
-            video_data.resize(file_info.uncompressed_size);
-            int bytes_read = unzReadCurrentFile(zipfile, video_data.data(), file_info.uncompressed_size);
-
-            unzCloseCurrentFile(zipfile);
-
-            if (bytes_read <= 0 || static_cast<uLong>(bytes_read) != file_info.uncompressed_size) {
-                video_data.clear();
-            }
-            else {
-                videoExt = file_name.ends_with("mov") ? "mov" : "mp4";
+        else if (file_name.ends_with(".mov") || file_name.ends_with(".mp4")) {
+            std::vector<uint8_t> candidate;
+            if (readCurrentEntry(file_info.uncompressed_size, kMaxLivpVideoBytes, candidate)) {
+                video_data = std::move(candidate);
+                videoExt = file_name.ends_with(".mov") ? "mov" : "mp4";
             }
         }
     } while (unzGoToNextFile(zipfile) == UNZ_OK);
 
-    unzClose(zipfile);
-
-    return { image_data, video_data, imgExt, videoExt };
+    return { std::move(image_data), std::move(video_data), std::move(imgExt), std::move(videoExt) };
 }
 
 
 void ImageDatabase::handleExifOrientation(int orientation, cv::Mat& img) {
-    if (img.empty())
-        return;
-
-    switch (orientation) {
-    case 2: // 水平翻转
-        cv::flip(img, img, 1);
-        break;
-    case 3: // 旋转180度
-        cv::rotate(img, img, cv::ROTATE_180);
-        break;
-    case 4: // 垂直翻转
-        cv::flip(img, img, 0);
-        break;
-    case 5: // 顺时针旋转90度后垂直翻转
-        cv::rotate(img, img, cv::ROTATE_90_CLOCKWISE);
-        cv::flip(img, img, 0);
-        break;
-    case 6: // 顺时针旋转90度
-        cv::rotate(img, img, cv::ROTATE_90_CLOCKWISE);
-        break;
-    case 7: // 顺时针旋转90度后水平翻转
-        cv::rotate(img, img, cv::ROTATE_90_CLOCKWISE);
-        cv::flip(img, img, 1);
-        break;
-    case 8: // 逆时针旋转90度
-        cv::rotate(img, img, cv::ROTATE_90_COUNTERCLOCKWISE);
-        break;
-    }
+    // 与 Ultra HDR GainMap 共用同一标准 EXIF 方向变换（修复旧版将方向 5/7 翻转对调的问题）。
+    jark::applyExifOrientation(orientation, img);
 }
 
 // 苹果实况照片
@@ -2885,22 +3222,19 @@ static size_t getVideoSize(string_view exifStr) {
     }
 
     size_t valueEnd = valueStart;
-    while ('0' <= exifStr[valueEnd] && exifStr[valueEnd] <= '9') valueEnd++;
+    while (valueEnd < exifStr.length() && '0' <= exifStr[valueEnd] && exifStr[valueEnd] <= '9')
+        valueEnd++;
 
-    if (valueEnd <= valueStart || valueEnd > exifStr.length()) {
+    if (valueEnd <= valueStart) {
         return 0;
     }
 
-    std::string_view valueStr(exifStr.data() + valueStart, valueEnd - valueStart);
-
-    int value = 0;
-    try {
-        value = std::stoi(std::string(valueStr));
-    }
-    catch ([[maybe_unused]] const std::exception& e) {
+    uint64_t value = 0;
+    const auto [endPtr, ec] = std::from_chars(exifStr.data() + valueStart, exifStr.data() + valueEnd, value);
+    if (ec != std::errc{} || endPtr != exifStr.data() + valueEnd) {
         return 0;
     }
-    return value;
+    return static_cast<size_t>(value);
 }
 
 static std::vector<std::wstring> getVideoCandidatePaths(std::wstring_view imagePath) {
@@ -2929,7 +3263,7 @@ static SidecarVideo readMotionPhotoSidecarVideo(wstring_view path) {
             continue;
 
         const auto videoBuf = fileReader.view();
-        if (videoBuf.size() >= MIN_VIDEO_BUFF_SIZE) {
+        if (videoBuf.size() >= MIN_VIDEO_BUFF_SIZE && videoBuf.size() <= MAX_PLAYABLE_VIDEO_BYTES) {
             SidecarVideo sidecar;
             sidecar.data.assign(videoBuf.begin(), videoBuf.end());
             sidecar.extension = videoPath.substr(videoPath.find_last_of(L'.') + 1);
@@ -3103,6 +3437,8 @@ ImageAsset ImageDatabase::loadMotionPhoto(wstring_view path, std::span<const uin
         // JPEG stores display orientation in EXIF. For eligible HEIF, there are no irot/imir/clap
         // properties, so EXIF Orientation is the only geometric transform to apply.
         handleExifOrientation(exifDetail.orientation, img);
+        if (imageAsset.hdrImage && !imageAsset.hdrImage->baseImage.empty())
+            handleExifOrientation(exifDetail.orientation, imageAsset.hdrImage->baseImage);
     }
 
     // 视频源：Android 动态照片的尾部视频，或同目录下的同名视频文件
@@ -3148,9 +3484,6 @@ ImageAsset ImageDatabase::loadMotionPhoto(wstring_view path, std::span<const uin
 }
 
 namespace {
-    // 超过该体积的视频不做内存实时播放，退回预解码帧序列（避免占用过多内存）
-    constexpr size_t MAX_PLAYABLE_VIDEO_BYTES = 256ull << 20;
-
     // 取小写扩展名（不含点）。只看文件名部分，避免目录名中的点造成误判。
     wstring lowerExtension(const wstring& path) {
         const auto slashPos = path.find_last_of(L"\\/");
@@ -4074,7 +4407,7 @@ std::vector<uint8_t> ImageDatabase::readIccProfile(const std::wstring& path) {
     return ColorManager::readEmbeddedIccProfile(path, fileReader.view());
 }
 
-ImageAsset ImageDatabase::loader(const wstring& path) {
+ImageAsset ImageDatabase::loader(const wstring& path) try {
     auto imageAsset = myLoader(path);
 
     if (imageAsset.format == ImageFormat::Still && !imageAsset.primaryFrame.empty() &&
@@ -4159,4 +4492,21 @@ ImageAsset ImageDatabase::loader(const wstring& path) {
     JARK_LOG("{}", parseImageAssetInfo(path, imageAsset));
 
     return imageAsset;
+}
+catch (const std::exception& error) {
+    // 兜底保护：HDR/ICC/金字塔/信息格式化阶段抛出 bad_alloc 或 cv::Exception 时不能逃逸出预读线程终止进程。
+    JARK_LOG("loader post-process exception: {} [{}]", jarkUtils::wstringToUtf8(path), error.what());
+    ImageAsset fallback;
+    fallback.format = ImageFormat::Still;
+    fallback.placeholder = PlaceholderKind::DecodeFailed;
+    fallback.placeholderDetail = path;
+    return fallback;
+}
+catch (...) {
+    JARK_LOG("loader unknown exception: {}", jarkUtils::wstringToUtf8(path));
+    ImageAsset fallback;
+    fallback.format = ImageFormat::Still;
+    fallback.placeholder = PlaceholderKind::DecodeFailed;
+    fallback.placeholderDetail = path;
+    return fallback;
 }

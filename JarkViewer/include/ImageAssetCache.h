@@ -70,11 +70,31 @@ private:
     std::thread preload_thread;
     std::queue<PreloadTask> preload_queue;
     std::unordered_map<Key, std::uint64_t> preload_pending;
-    mutable std::shared_mutex cache_mutex;  // 使用读写锁提高性能
+    mutable std::shared_mutex cache_mutex;  // 使用读写锁提高性能（锁顺序：始终先 preload_mutex 再 cache_mutex）
     std::mutex preload_mutex;
     std::condition_variable preload_cv;
+    std::condition_variable ready_cv;       // 唤醒等待 getDataPtr 的线程（入库/clear/rename/stop）
     std::atomic<bool> stop_preload{ false };
+    bool worker_started = false;
     std::uint64_t preload_generation = 0; // 每次请求独立编号，取消后同路径重请求不会接收旧结果。
+    std::uint64_t ready_epoch = 0;
+
+    ValuePtr safeLoad(const Key& key) {
+        try {
+            return std::make_shared<ImageAsset>(loader(key));
+        }
+        catch (const std::exception& error) {
+            JARK_LOG("ImageAssetCache loader exception: {}", error.what());
+        }
+        catch (...) {
+            JARK_LOG("ImageAssetCache loader unknown exception");
+        }
+        ImageAsset fallback;
+        fallback.format = ImageFormat::Still;
+        fallback.placeholder = PlaceholderKind::DecodeFailed;
+        fallback.placeholderDetail = key;
+        return std::make_shared<ImageAsset>(std::move(fallback));
+    }
 
     bool isPendingLocked(const PreloadTask& task) const {
         const auto it = preload_pending.find(task.key);
@@ -103,14 +123,15 @@ private:
                 std::shared_lock<std::shared_mutex> cache_lock(cache_mutex);
                 if (cache_map.contains(task.key)) {
                     erasePendingLocked(task);
+                    ++ready_epoch;
+                    lock.unlock();
+                    ready_cv.notify_all();
                     continue;
                 }
             }
             lock.unlock();
 
-
-            ImageAsset value = loader(task.key);
-            auto value_ptr = std::make_shared<ImageAsset>(std::move(value));
+            auto value_ptr = safeLoad(task.key);
             ++decodes_;
 
             lock.lock();
@@ -119,7 +140,9 @@ private:
                 putInternal(task.key, value_ptr);
             }
             erasePendingLocked(task);
+            ++ready_epoch;
             lock.unlock();
+            ready_cv.notify_all();
         }
     }
 
@@ -188,8 +211,10 @@ private:
 
 public:
     explicit ImageAssetCache(bool startPreloadWorker = true) {
-        if (startPreloadWorker)
+        if (startPreloadWorker) {
+            worker_started = true;
             preload_thread = std::thread(&ImageAssetCache::preloadWorker, this);
+        }
     }
 
     virtual ~ImageAssetCache() {
@@ -204,8 +229,10 @@ public:
             // 与 wait 共用互斥锁：否则 notify 可能落在 predicate 检查与真正入睡之间，join 永久等不到。
             std::lock_guard lock(preload_mutex);
             stop_preload = true;
+            ++ready_epoch;
         }
         preload_cv.notify_all();
+        ready_cv.notify_all();
         if (preload_thread.joinable()) {
             preload_thread.join();
         }
@@ -219,8 +246,7 @@ public:
     virtual ImageAsset loader(const Key&) = 0;
 
     std::shared_ptr<ImageAsset> getDataPtr(const Key& key) {
-        int cnt_16ms = 0;
-        while (true) {
+        {
             std::unique_lock<std::shared_mutex> lock(cache_mutex);
             auto it = cache_map.find(key);
             if (it != cache_map.end()) {
@@ -228,13 +254,47 @@ public:
                 ++hits_;
                 return it->second->value;
             }
-            lock.unlock();
-
-            std::this_thread::sleep_for(std::chrono::milliseconds(10)); // 因windows系统限制 实际最小 15.625ms
-            if (++cnt_16ms > 3750) // 最多等60秒
-                break;
         }
-        return nullptr;
+
+        std::unique_lock<std::mutex> preload_lock(preload_mutex);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (true) {
+            {
+                std::unique_lock<std::shared_mutex> cache_lock(cache_mutex);
+                auto it = cache_map.find(key);
+                if (it != cache_map.end()) {
+                    cache_list.splice(cache_list.begin(), cache_list, it->second);
+                    ++hits_;
+                    return it->second->value;
+                }
+            }
+
+            // 未启动预读线程时直接同步解码，避免无后台线程可唤醒导致 60 秒假死。
+            if (!worker_started) {
+                preload_pending.erase(key);
+                preload_lock.unlock();
+                auto value_ptr = safeLoad(key);
+                ++decodes_;
+                {
+                    std::lock_guard lock(preload_mutex);
+                    std::unique_lock<std::shared_mutex> cache_lock(cache_mutex);
+                    putInternal(key, value_ptr);
+                    ++ready_epoch;
+                }
+                ready_cv.notify_all();
+                return value_ptr;
+            }
+
+            if (stop_preload.load() || !preload_pending.contains(key))
+                return nullptr;
+
+            const std::uint64_t observedEpoch = ready_epoch;
+            if (!ready_cv.wait_until(preload_lock, deadline, [&] {
+                return stop_preload.load() || ready_epoch != observedEpoch || !preload_pending.contains(key);
+            })) {
+                return nullptr;
+            }
+        }
     }
 
     std::shared_ptr<ImageAsset> getSafePtr(const Key& key) {
@@ -313,59 +373,78 @@ public:
 
     void put(const Key& key, ImageAsset&& value) {
         auto value_ptr = std::make_shared<ImageAsset>(std::move(value));
-        std::unique_lock<std::shared_mutex> lock(cache_mutex);
-        putInternal(key, value_ptr);
+        {
+            std::lock_guard<std::mutex> preload_lock(preload_mutex);
+            std::unique_lock<std::shared_mutex> lock(cache_mutex);
+            putInternal(key, value_ptr);
+            ++ready_epoch;
+        }
+        ready_cv.notify_all();
     }
 
     // 磁盘改名成功后只迁移索引，保留像素、LRU 位置与邻图任务。源条目若已淘汰，
     // 可用界面仍持有的真图补入；加载中不能传上一张图或渐进预览作替代。
     bool renameKey(const Key& oldKey, const Key& newKey, ValuePtr loaded = {}) {
-        std::lock_guard preload_lock(preload_mutex);
-        std::unique_lock cache_lock(cache_mutex);
-        if (oldKey == newKey)
-            return cache_map.contains(oldKey);
+        bool result = false;
+        {
+            std::lock_guard preload_lock(preload_mutex);
+            std::unique_lock cache_lock(cache_mutex);
+            if (oldKey == newKey)
+                return cache_map.contains(oldKey);
 
-        // 同时撤销两条路径的排队/在途结果，防止旧文件或旧目标的迟到解码覆盖新索引。
-        preload_pending.erase(oldKey);
-        preload_pending.erase(newKey);
-        if (const auto target = cache_map.find(newKey); target != cache_map.end())
-            eraseLocked(target->second);
+            // 同时撤销两条路径的排队/在途结果，防止旧文件或旧目标的迟到解码覆盖新索引。
+            preload_pending.erase(oldKey);
+            preload_pending.erase(newKey);
+            ++ready_epoch;
+            if (const auto target = cache_map.find(newKey); target != cache_map.end())
+                eraseLocked(target->second);
 
-        auto node = cache_map.extract(oldKey);
-        const auto& asset = node.empty() ? loaded : node.mapped()->value;
-        if (asset && asset->placeholder != PlaceholderKind::None && asset->placeholderDetail == oldKey) {
-            asset->placeholderDetail = newKey;
-            asset->placeholderStamp = 0; // 失败占位仍复用资源，但下一帧需显示新路径。
+            auto node = cache_map.extract(oldKey);
+            const auto& asset = node.empty() ? loaded : node.mapped()->value;
+            if (asset && asset->placeholder != PlaceholderKind::None && asset->placeholderDetail == oldKey) {
+                asset->placeholderDetail = newKey;
+                asset->placeholderStamp = 0; // 失败占位仍复用资源，但下一帧需显示新路径。
+            }
+            if (node.empty()) {
+                if (!loaded) {
+                    result = false;
+                }
+                else {
+                    putInternal(newKey, std::move(loaded));
+                    result = true;
+                }
+            }
+            else {
+                node.key() = newKey;
+                node.mapped()->key = newKey;
+                bytesTotal -= node.mapped()->bytes;
+                node.mapped()->bytes = asset->memoryBytes();
+                bytesTotal += node.mapped()->bytes;
+                cache_map.insert(std::move(node));
+                result = true;
+            }
         }
-        if (node.empty()) {
-            if (!loaded)
-                return false;
-            putInternal(newKey, std::move(loaded));
-        }
-        else {
-            node.key() = newKey;
-            node.mapped()->key = newKey;
-            bytesTotal -= node.mapped()->bytes;
-            node.mapped()->bytes = asset->memoryBytes();
-            bytesTotal += node.mapped()->bytes;
-            cache_map.insert(std::move(node));
-        }
-        return true;
+        ready_cv.notify_all();
+        return result;
     }
 
     void clear() {
-        std::lock_guard<std::mutex> preload_lock(preload_mutex);
-        std::unique_lock<std::shared_mutex> cache_lock(cache_mutex);
+        {
+            std::lock_guard<std::mutex> preload_lock(preload_mutex);
+            std::unique_lock<std::shared_mutex> cache_lock(cache_mutex);
 
-        ++preload_generation;
+            ++preload_generation;
+            ++ready_epoch;
 
-        cache_map.clear();
-        cache_list.clear();
-        bytesTotal = 0;
+            cache_map.clear();
+            cache_list.clear();
+            bytesTotal = 0;
 
-        std::queue<PreloadTask> empty_queue;
-        preload_queue.swap(empty_queue);
-        preload_pending.clear();
+            std::queue<PreloadTask> empty_queue;
+            preload_queue.swap(empty_queue);
+            preload_pending.clear();
+        }
+        ready_cv.notify_all();
     }
 
     size_t size() const {

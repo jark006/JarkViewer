@@ -318,7 +318,8 @@ bool compositeRasterLayers(std::span<const uint8_t> info, bool large, uint64_t d
         return false;
     const int count = std::bit_cast<int16_t>(static_cast<uint16_t>(rawCount));
     std::vector<RasterLayer> layers(static_cast<size_t>(count < 0 ? -count : count));
-    if (layers.empty() || layers.size() > reader.rest().size() / 34)
+    constexpr size_t kMaxPsdLayers = 4096;
+    if (layers.empty() || layers.size() > kMaxPsdLayers || layers.size() > reader.rest().size() / 34)
         return false;
     for (auto& layer : layers) {
         if (!readRasterLayer(reader, large, layer))
@@ -331,6 +332,10 @@ bool compositeRasterLayers(std::span<const uint8_t> info, bool large, uint64_t d
         }
     }
     bitmap.bgra.assign(size_t(bitmap.width) * bitmap.height * 4, 0);
+    // 累计图层解码工作预算：防止数千个大尺寸图层反复解压与合成造成 CPU/内存放大。
+    const uint64_t maxCumulativeLayerPixels = (std::min<uint64_t>)(256ULL * 1024ULL * 1024ULL,
+        uint64_t(maxPixels) <= (std::numeric_limits<uint64_t>::max)() / 4ULL ? uint64_t(maxPixels) * 4ULL : (256ULL * 1024ULL * 1024ULL));
+    uint64_t cumulativeLayerPixels = 0;
     // PSD 图层记录按从底到顶排列。保留透明画布，普通图层像素本身为直通 alpha，
     // 不能套用合成图的白底消光还原，否则黑色笔画边缘会被误改。
     for (const auto& layer : layers) {
@@ -341,10 +346,15 @@ bool compositeRasterLayers(std::span<const uint8_t> info, bool large, uint64_t d
         const int64_t height = int64_t(layer.rect[2]) - layer.rect[0];
         const int64_t width = int64_t(layer.rect[3]) - layer.rect[1];
         if (width < 0 || height < 0 || width > 300000 || height > 300000 ||
-            uint64_t(width) * height > maxPixels)
+            uint64_t(width) * uint64_t(height) > maxPixels)
             return false;
         if (!width || !height)
             continue;
+        const uint64_t layerPixels = uint64_t(width) * uint64_t(height);
+        if (layerPixels > maxCumulativeLayerPixels ||
+            cumulativeLayerPixels > maxCumulativeLayerPixels - layerPixels)
+            return false;
+        cumulativeLayerPixels += layerPixels;
         std::array<std::vector<uint16_t>, 4> planes;
         for (const auto& channel : layer.channels) {
             const int index = channel.id == -1 ? 3 : (channel.id >= 0 && channel.id < 3 ? channel.id : -1);
@@ -435,8 +445,12 @@ bool convertPlanarColor(PsdBitmap& bitmap, const std::vector<std::vector<uint16_
 
 }
 
-bool decodePsdComposite(std::span<const uint8_t> data, PsdBitmap& out, size_t maxPixels) {
+bool decodePsdComposite(std::span<const uint8_t> data, PsdBitmap& out, size_t maxPixels) try {
     out = {};
+    constexpr size_t kHardMaxPixels = 128ULL * 1024ULL * 1024ULL;
+    constexpr uint64_t kMaxWorkingBytes = 1024ULL << 20; // planes + 输出 BGRA 合计上限 1 GiB
+    const size_t effectiveMaxPixels = (std::min)(maxPixels, kHardMaxPixels);
+
     Reader reader(data);
     std::span<const uint8_t> signature, reserved, color, resources, layers;
     uint64_t version = 0, channels = 0, height = 0, width = 0, depth = 0, mode = 0, compression = 0;
@@ -449,7 +463,7 @@ bool decodePsdComposite(std::span<const uint8_t> data, PsdBitmap& out, size_t ma
     const uint64_t maxDimension = version == 1 ? 30000 : 300000;
     if (!baseChannels || channels < baseChannels || channels > 56 || (depth != 8 && depth != 16) ||
         !width || !height || width > maxDimension || height > maxDimension ||
-        width * height > maxPixels || width * height > (std::numeric_limits<size_t>::max)() / 8 ||
+        width > effectiveMaxPixels / height ||
         !reader.section(4, color) || !reader.section(4, resources) ||
         !reader.section(version == 2 ? 8 : 4, layers))
         return false;
@@ -463,7 +477,7 @@ bool decodePsdComposite(std::span<const uint8_t> data, PsdBitmap& out, size_t ma
     if (!readResources(resources, bitmap.iccProfile, hasRealMergedData))
         return false;
     if (!hasRealMergedData) {
-        if (mode != 3 || !compositeRasterLayers(info, version == 2, depth, maxPixels, bitmap))
+        if (mode != 3 || !compositeRasterLayers(info, version == 2, depth, effectiveMaxPixels, bitmap))
             return false;
         out = std::move(bitmap);
         return true;
@@ -473,6 +487,10 @@ bool decodePsdComposite(std::span<const uint8_t> data, PsdBitmap& out, size_t ma
     const size_t pixelCount = static_cast<size_t>(width * height);
     const size_t rowBytes = static_cast<size_t>(width * (depth / 8));
     const size_t needed = baseChannels + (bitmap.hasAlpha ? 1 : 0);
+    // 校验所有通道平面（uint16_t）加上最终 BGRA 输出的总内存预算，避免 CMYK+Alpha 5 通道放大 OOM。
+    const uint64_t bytesPerPixelTotal = static_cast<uint64_t>(needed) * 2ULL + 4ULL;
+    if (pixelCount > kMaxWorkingBytes / bytesPerPixelTotal)
+        return false;
     std::span<const uint8_t> lengths;
     if (compression == 0 && uint64_t(rowBytes) * height * channels > reader.rest().size())
         return false;
@@ -512,6 +530,10 @@ bool decodePsdComposite(std::span<const uint8_t> data, PsdBitmap& out, size_t ma
     }
     out = std::move(bitmap);
     return true;
+}
+catch (const std::bad_alloc&) {
+    out = {};
+    return false;
 }
 
 }

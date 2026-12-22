@@ -188,6 +188,30 @@ struct Xcf {
         require(std::isfinite(result)); return std::clamp(result, 0.0, 1.0);
     }
 
+    void chargeWork(size_t cost) {
+        require(cost <= (1ull << 30) && work <= (1ull << 30) - cost);
+        work += cost;
+    }
+
+    size_t overlapWorkBytes(uint32_t targetW, uint32_t targetH, uint32_t srcW, uint32_t srcH, int32_t ox, int32_t oy) const {
+        const int64_t left = (std::max<int64_t>)(0, ox);
+        const int64_t top = (std::max<int64_t>)(0, oy);
+        const int64_t right = (std::min<int64_t>)(targetW, int64_t(ox) + srcW);
+        const int64_t bottom = (std::min<int64_t>)(targetH, int64_t(oy) + srcH);
+        if (right <= left || bottom <= top) return 0;
+        return static_cast<size_t>(right - left) * static_cast<size_t>(bottom - top) * 4u;
+    }
+
+    bool isEmptyTransparentHierarchy(uint64_t offset, uint32_t w, uint32_t h, uint32_t channels) const {
+        if (channels != 2 && channels != 4) return false;
+        Reader r(data, true); require(offset); r.seek(offset);
+        require(r.u32() == w && r.u32() == h && r.u32() == channels * bytes);
+        uint64_t level = pointer(r); require(level);
+        for (size_t n = 0; pointer(r) != 0; ++n) require(n < 32);
+        r.seek(level); require(r.u32() == w && r.u32() == h);
+        return pointer(r) == 0;
+    }
+
     Bitmap raster(uint64_t offset, uint32_t w, uint32_t h, uint32_t channels, bool mask = false) {
         Reader r(data, true); require(offset); r.seek(offset);
         require(r.u32() == w && r.u32() == h && r.u32() == channels * bytes);
@@ -198,7 +222,8 @@ struct Xcf {
         std::vector<uint64_t> offsets;
         uint64_t first = pointer(r);
         if (!first) {
-            // GIMP 对全空图层只写一个空指针，不写 tile 数量个空指针。
+            // GIMP 对全空图层只写一个空指针；空层与空蒙版同样必须计入工作预算，防止大量空层放大分配。
+            chargeWork(pixelBytes(w, h, 4));
             auto empty = canvas(w, h);
             if (mask || channels == 1 || channels == 3) for (size_t i = 0; i < empty.bgra.size(); i += 4) {
                 empty.bgra[i + 3] = 255;
@@ -209,7 +234,8 @@ struct Xcf {
         require(first < data.size()); offsets.push_back(first);
         for (size_t i = 1; i < count; ++i) { auto p = pointer(r); require(p && p < data.size()); offsets.push_back(p); }
         require(pointer(r) == 0);
-        size_t cost = pixelBytes(w, h, channels * bytes); require(work <= (1ull << 30) - cost); work += cost;
+        chargeWork(pixelBytes(w, h, channels * bytes));
+        chargeWork(pixelBytes(w, h, 4));
         Bitmap result = canvas(w, h);
         for (size_t index = 0; index < count; ++index) {
             uint32_t left = uint32_t(index % cols) * 64, top = uint32_t(index / cols) * 64;
@@ -263,17 +289,28 @@ struct Xcf {
                     render(target, layer.children, depth + 1);
                 }
                 else {
+                    if (layer.children.empty() && (mode == 1 || mode == 2))
+                        continue; // 透明空组在 Union/Clip-to-backdrop 下不改变目标像素
+                    const size_t groupBytes = pixelBytes(width, height, 4);
+                    chargeWork(groupBytes);
                     Bitmap group = canvas(width, height); render(group, layer.children, depth + 1);
                     maskLayer(group, layer, 0, 0);
+                    chargeWork(groupBytes);
                     composite(target, group, 0, 0, layer.opacity, blendMode, blendSpace == 1, compositeSpace == 1, mode, &transfer);
                 }
             }
             else {
                 require(layer.type <= 5 && layer.type / 2 == base);
                 uint32_t channels = base == 0 ? 3 + (layer.type & 1) : 1 + (layer.type & 1);
+                if ((mode == 1 || mode == 2) && isEmptyTransparentHierarchy(layer.hierarchy, layer.width, layer.height, channels))
+                    continue; // 透明空层在模式 1/2 下不产生任何贡献，避免空画布分配与全图遍历
                 auto image = raster(layer.hierarchy, layer.width, layer.height, channels);
                 maskLayer(image, layer, layer.x, layer.y);
-                composite(target, image, layer.x, layer.y, layer.opacity, blendMode, blendSpace == 1, compositeSpace == 1, mode, &transfer);
+                const size_t compBytes = overlapWorkBytes(target.width, target.height, image.width, image.height, layer.x, layer.y);
+                if (compBytes > 0 || mode == 3 || mode == 4) {
+                    chargeWork(mode == 3 || mode == 4 ? pixelBytes(target.width, target.height, 4) : compBytes);
+                    composite(target, image, layer.x, layer.y, layer.opacity, blendMode, blendSpace == 1, compositeSpace == 1, mode, &transfer);
+                }
             }
         }
     }

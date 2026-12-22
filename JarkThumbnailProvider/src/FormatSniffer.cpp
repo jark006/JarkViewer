@@ -42,6 +42,7 @@ bool brandMatches(std::span<const uint8_t> data, size_t offset, std::array<char,
 
 bool bmffHasBrand(std::span<const uint8_t> data, std::initializer_list<std::array<char, 4>> brands) noexcept {
     constexpr size_t scanLimit = 96;
+    constexpr size_t maxBrandScan = 512;
     const size_t limit = std::min(data.size(), scanLimit);
 
     for (size_t boxOffset = 0; boxOffset + 12 <= limit; ++boxOffset) {
@@ -50,12 +51,18 @@ bool bmffHasBrand(std::span<const uint8_t> data, std::initializer_list<std::arra
         }
 
         uint32_t boxSize = readBe32(data, boxOffset);
-        if (boxSize < 16 || boxOffset + boxSize > data.size()) {
-            boxSize = static_cast<uint32_t>(std::min<size_t>(data.size() - boxOffset, scanLimit));
+        size_t clampedSize = boxSize;
+        if (clampedSize < 16 || clampedSize > data.size() - boxOffset) {
+            clampedSize = std::min<size_t>(data.size() - boxOffset, scanLimit);
         }
+        clampedSize = std::min<size_t>(clampedSize, maxBrandScan);
 
-        const size_t brandEnd = boxOffset + boxSize;
+        const size_t brandEnd = boxOffset + clampedSize;
+        // 偏移 +8 为 major_brand，+12 为 32 位 minor_version（非 4CC），+16 起为 compatible_brands。
         for (size_t brandOffset = boxOffset + 8; brandOffset + 4 <= brandEnd; brandOffset += 4) {
+            if (brandOffset == boxOffset + 12) {
+                continue;
+            }
             for (const auto& brand : brands) {
                 if (brandMatches(data, brandOffset, brand)) {
                     return true;
@@ -68,8 +75,12 @@ bool bmffHasBrand(std::span<const uint8_t> data, std::initializer_list<std::arra
 }
 
 bool looksLikeSvg(std::span<const uint8_t> data) noexcept {
-    const size_t limit = std::min<size_t>(data.size(), 256);
+    const size_t limit = std::min<size_t>(data.size(), 512);
     size_t offset = 0;
+    // 跳过可选的 UTF-8 BOM
+    if (limit >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
+        offset = 3;
+    }
     while (offset < limit && isAsciiWhitespace(data[offset])) {
         ++offset;
     }
@@ -166,7 +177,7 @@ Format sniffFormat(std::span<const uint8_t> data) noexcept {
     }
 
     if (bmffHasBrand(data, {
-        { 'h', 'e', 'i', 'c' }, { 'h', 'e', 'i', 'x' }, { 'h', 'e', 'v', 'c' },
+        { 'h', 'e', 'i', 'c' }, { 'h', 'e', 'i', 'f' }, { 'h', 'e', 'i', 'x' }, { 'h', 'e', 'v', 'c' },
         { 'h', 'e', 'v', 'x' }, { 'h', 'e', 'i', 'm' }, { 'h', 'e', 'i', 's' },
         { 'h', 'e', 'v', 'm' }, { 'h', 'e', 'v', 's' }, { 'm', 'i', 'f', '1' },
         { 'm', 's', 'f', '1' }
@@ -194,11 +205,15 @@ Format sniffFormat(std::span<const uint8_t> data) noexcept {
         return Format::Pfm;
     }
 
+    if (startsWith(data, { 0x59, 0xA6, 0x6A, 0x95 })) {
+        return Format::Ras;
+    }
+
     if (startsWith(data, { 0x76, 0x2F, 0x31, 0x01 })) {
         return Format::Exr;
     }
 
-    if (bmffHasBrand(data, { { 'j', 'p', '2', ' ' }, { 'j', 'p', 'x', ' ' } }) ||
+    if (bmffHasBrand(data, { { 'j', 'p', '2', ' ' }, { 'j', 'p', 'x', ' ' }, { 'j', 'p', 'm', ' ' } }) ||
         startsWith(data, { 0x00, 0x00, 0x00, 0x0C, 'j', 'P', ' ', ' ' })) {
         return Format::Jp2;
     }

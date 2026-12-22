@@ -40,6 +40,7 @@ struct Sprite {
     uint32_t width = 0, height = 0, depth = 0, flags = 0, transparent = 0;
     size_t work = 0;
     size_t chunkCount = 0;
+    uint64_t paletteGeneration = 0;
     double gamma = 0;
     std::vector<uint8_t> profile;
     std::vector<SpriteLayer> layers;
@@ -48,6 +49,16 @@ struct Sprite {
     std::vector<std::map<size_t, Cel>> frames;
     std::array<std::array<uint8_t, 4>, 256> palette{};
     std::array<bool, 256> paletteValid{};
+    struct CelCacheKey {
+        const RawCel* raw = nullptr;
+        int32_t x = 0, y = 0;
+        bool background = false;
+        uint32_t tileset = 0;
+        uint64_t paletteGen = 0;
+        auto operator<=>(const CelCacheKey&) const = default;
+    };
+    std::map<CelCacheKey, std::shared_ptr<const Bitmap>> celCache;
+    size_t celCacheBytes = 0;
 
     void charge(size_t bytes) { require(bytes <= (256u << 20) && work <= (512u << 20) - bytes); work += bytes; }
 
@@ -69,6 +80,7 @@ struct Sprite {
     }
 
     void colors(Reader& r, uint16_t type) {
+        ++paletteGeneration;
         if (type == 0x2019) {
             uint32_t count = r.u32(), first = r.u32(), last = r.u32(); r.skip(8);
             require(count && count <= 256 && first <= last && last < count);
@@ -150,31 +162,93 @@ struct Sprite {
         if (gamma) for (int c = 0; c < 3; ++c) out[c] = byte(nonlinear(std::pow(out[c] / 255.0, gamma)));
     }
 
-    Bitmap bitmap(const RawCel& raw, const SpriteLayer& layer) {
-        bool background = (layer.flags & 8) != 0;
-        if (raw.type != 3) {
-            auto result = canvas(raw.width, raw.height);
-            for (size_t i = 0; i < size_t(raw.width) * raw.height; ++i) pixel(result.bgra.data() + i * 4, raw.pixels.data() + i * depth / 8, background);
-            return result;
+    // 按画布 [0..width, 0..height] 交集裁剪栅格化，并计费 + 缓存链接帧位图，防止瓦片图/链接帧/平级组放大 DoS。
+    std::shared_ptr<const Bitmap> renderCelClipped(const Cel& cel, const SpriteLayer& layer, int32_t& outX, int32_t& outY) {
+        const RawCel& raw = *cel.raw;
+        const bool background = (layer.flags & 8) != 0;
+        uint64_t fullW = raw.width, fullH = raw.height;
+        const Tileset* setPtr = nullptr;
+        if (raw.type == 3) {
+            require(layer.tileset < tilesets.size());
+            setPtr = &tilesets[layer.tileset];
+            require(!setPtr->pixels.empty());
+            fullW = uint64_t(raw.width) * setPtr->width;
+            fullH = uint64_t(raw.height) * setPtr->height;
+            require(fullW <= 65536 && fullH <= 65536);
         }
-        require(layer.tileset < tilesets.size()); const auto& set = tilesets[layer.tileset]; require(!set.pixels.empty());
-        uint64_t w = uint64_t(raw.width) * set.width, h = uint64_t(raw.height) * set.height; require(w <= 65536 && h <= 65536);
-        auto result = canvas(uint32_t(w), uint32_t(h)); Reader indices(raw.pixels);
-        for (uint32_t y = 0; y < raw.height; ++y) for (uint32_t x = 0; x < raw.width; ++x) {
-            uint32_t tile = raw.tileBits == 8 ? indices.u8() : raw.tileBits == 16 ? indices.u16() : indices.u32();
-            uint32_t id = tile & raw.idMask;
-            if ((set.flags & 4) ? id == 0 : tile == UINT32_MAX) continue;
-            require(id < set.count); bool diagonal = (tile & raw.dMask) != 0;
-            if (diagonal) require(set.width == set.height);
-            for (uint32_t ty = 0; ty < set.height; ++ty) for (uint32_t tx = 0; tx < set.width; ++tx) {
-                uint32_t sx = tx, sy = ty;
-                if (diagonal) std::swap(sx, sy);
-                if (tile & raw.xMask) sx = set.width - sx - 1;
-                if (tile & raw.yMask) sy = set.height - sy - 1;
-                auto in = set.pixels.data() + ((size_t(id) * set.height + sy) * set.width + sx) * depth / 8;
-                auto out = result.bgra.data() + ((size_t(y) * set.height + ty) * result.width + size_t(x) * set.width + tx) * 4;
-                pixel(out, in, background);
+
+        const int64_t dstLeft = (std::max<int64_t>)(0, cel.x);
+        const int64_t dstTop = (std::max<int64_t>)(0, cel.y);
+        const int64_t dstRight = (std::min<int64_t>)(width, int64_t(cel.x) + static_cast<int64_t>(fullW));
+        const int64_t dstBottom = (std::min<int64_t>)(height, int64_t(cel.y) + static_cast<int64_t>(fullH));
+        if (dstRight <= dstLeft || dstBottom <= dstTop)
+            return nullptr;
+
+        outX = static_cast<int32_t>(dstLeft);
+        outY = static_cast<int32_t>(dstTop);
+        const uint32_t clipW = static_cast<uint32_t>(dstRight - dstLeft);
+        const uint32_t clipH = static_cast<uint32_t>(dstBottom - dstTop);
+        const uint32_t srcOffX = static_cast<uint32_t>(dstLeft - cel.x);
+        const uint32_t srcOffY = static_cast<uint32_t>(dstTop - cel.y);
+
+        const CelCacheKey cacheKey{ &raw, cel.x, cel.y, background, layer.tileset, depth == 8 ? paletteGeneration : 0 };
+        if (auto cached = celCache.find(cacheKey); cached != celCache.end()) {
+            return cached->second;
+        }
+
+        const size_t rasterBytes = pixelBytes(clipW, clipH, 4);
+        charge(rasterBytes);
+        auto result = std::make_shared<Bitmap>(canvas(clipW, clipH));
+        if (raw.type != 3) {
+            for (uint32_t y = 0; y < clipH; ++y) {
+                for (uint32_t x = 0; x < clipW; ++x) {
+                    const size_t srcIdx = size_t(srcOffY + y) * raw.width + size_t(srcOffX + x);
+                    const size_t dstIdx = size_t(y) * clipW + x;
+                    pixel(result->bgra.data() + dstIdx * 4, raw.pixels.data() + srcIdx * depth / 8, background);
+                }
             }
+        }
+        else {
+            const auto& set = *setPtr;
+            const uint32_t tileStartX = srcOffX / set.width;
+            const uint32_t tileEndX = (srcOffX + clipW - 1) / set.width;
+            const uint32_t tileStartY = srcOffY / set.height;
+            const uint32_t tileEndY = (srcOffY + clipH - 1) / set.height;
+            const size_t tileStrideBytes = raw.tileBits / 8;
+            for (uint32_t y = tileStartY; y <= tileEndY; ++y) {
+                for (uint32_t x = tileStartX; x <= tileEndX; ++x) {
+                    const size_t entryOff = (size_t(y) * raw.width + x) * tileStrideBytes;
+                    Reader indices(std::span<const uint8_t>(raw.pixels.data() + entryOff, tileStrideBytes));
+                    uint32_t tile = raw.tileBits == 8 ? indices.u8() : raw.tileBits == 16 ? indices.u16() : indices.u32();
+                    uint32_t id = tile & raw.idMask;
+                    if ((set.flags & 4) ? id == 0 : tile == UINT32_MAX) continue;
+                    require(id < set.count);
+                    bool diagonal = (tile & raw.dMask) != 0;
+                    if (diagonal) require(set.width == set.height);
+                    const uint32_t txStart = (x == tileStartX) ? (srcOffX - x * set.width) : 0;
+                    const uint32_t txEnd = (x == tileEndX) ? (srcOffX + clipW - x * set.width) : set.width;
+                    const uint32_t tyStart = (y == tileStartY) ? (srcOffY - y * set.height) : 0;
+                    const uint32_t tyEnd = (y == tileEndY) ? (srcOffY + clipH - y * set.height) : set.height;
+                    for (uint32_t ty = tyStart; ty < tyEnd; ++ty) {
+                        for (uint32_t tx = txStart; tx < txEnd; ++tx) {
+                            uint32_t sx = tx, sy = ty;
+                            if (diagonal) std::swap(sx, sy);
+                            if (tile & raw.xMask) sx = set.width - sx - 1;
+                            if (tile & raw.yMask) sy = set.height - sy - 1;
+                            auto in = set.pixels.data() + ((size_t(id) * set.height + sy) * set.width + sx) * depth / 8;
+                            const uint32_t dx = x * set.width + tx - srcOffX;
+                            const uint32_t dy = y * set.height + ty - srcOffY;
+                            auto out = result->bgra.data() + (size_t(dy) * clipW + dx) * 4;
+                            pixel(out, in, background);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (rasterBytes <= (64u << 20) && celCacheBytes <= (64u << 20) - rasterBytes) {
+            celCache.emplace(cacheKey, result);
+            celCacheBytes += rasterBytes;
         }
         return result;
     }
@@ -190,13 +264,25 @@ struct Sprite {
             const auto& layer = layers[index]; if (!(layer.flags & 1) || (layer.flags & 64) || layer.opacity == 0) continue;
             Blend mode = Blend(layer.blend);
             if (layer.type == 1) {
+                if (layer.children.empty()) continue;
                 if (!(flags & 2)) render(target, layer.children, cels, level + 1);
-                else { auto group = canvas(width, height); render(group, layer.children, cels, level + 1); composite(target, group, 0, 0, layer.opacity, mode); }
+                else {
+                    const size_t groupBytes = pixelBytes(width, height, 4);
+                    charge(groupBytes);
+                    auto group = canvas(width, height);
+                    render(group, layer.children, cels, level + 1);
+                    charge(groupBytes);
+                    composite(target, group, 0, 0, layer.opacity, mode);
+                }
             }
             else {
                 auto found = cels.find(index); if (found == cels.end()) continue;
                 const auto& cel = found->second;
-                auto image = bitmap(*cel.raw, layer); composite(target, image, cel.x, cel.y, layer.opacity * cel.opacity, mode);
+                int32_t dstX = 0, dstY = 0;
+                auto image = renderCelClipped(cel, layer, dstX, dstY);
+                if (!image) continue;
+                charge(pixelBytes(image->width, image->height, 4));
+                composite(target, *image, dstX, dstY, layer.opacity * cel.opacity, mode);
             }
         }
     }

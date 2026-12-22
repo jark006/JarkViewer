@@ -212,4 +212,5 @@ protected:
     bool m_contextMenuPending = false;
     bool m_contextMenuOpen = false;
     POINT m_contextMenuPosition{};
+    bool m_trackingMouseLeave = false; // 每窗口独立跟踪 WM_MOUSELEAVE，避免跨窗口交接残留旧 HWND
 };

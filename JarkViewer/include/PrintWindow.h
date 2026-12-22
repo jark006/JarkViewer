@@ -429,32 +429,94 @@ private:
     }
 
     void saveToFile() {
+        if (sourceImage_.empty())
+            return;
+
         auto [filePath, isJpg] = jarkUtils::saveImageDialogW(getUIStringW(UIStringWideId::SaveToImageFile).c_str(), jark::ui::UiHost::instance().dialogOwner());
         if (filePath.empty())
             return;
 
-        cv::Mat output = sourceImage_.clone();
-        jark::applyImageAdjustments(output, brightness_, contrast_, colorMode_, invert_);
-
+        const std::wstring extLabel = isJpg ? L"jpg" : L"png";
         std::vector<uchar> buffer;
-        if (!cv::imencode(isJpg ? ".jpg" : ".png", output, buffer))
+        try {
+            cv::Mat output = sourceImage_.clone();
+            jark::applyImageAdjustments(output, brightness_, contrast_, colorMode_, invert_);
+            if (!cv::imencode(isJpg ? ".jpg" : ".png", output, buffer)) {
+                jark::ui::DialogService::instance().error(
+                    jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::Error).str()),
+                    jarkUtils::wstringToUtf8(formatUIStringW(UIStringWideId::BatchEncodingFailed, extLabel)));
+                return;
+            }
+        }
+        catch (const std::exception& e) {
+            JARK_LOG("print save failed: {}", e.what());
+            jark::ui::DialogService::instance().error(
+                jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::Error).str()),
+                jarkUtils::wstringToUtf8(formatUIStringW(UIStringWideId::BatchEncodingException, jarkUtils::utf8ToWstring(e.what()))));
             return;
+        }
 
-        jarkUtils::writeFileAtomically(filePath, buffer);
+        if (!jarkUtils::writeFileAtomically(filePath, buffer)) {
+            const DWORD writeError = GetLastError();
+            JARK_LOG("print save atomic write failed: err={}", writeError);
+            jark::ui::DialogService::instance().error(
+                jarkUtils::wstringToUtf8(getUIStringW(UIStringWideId::Error).str()),
+                jarkUtils::wstringToUtf8(formatUIStringW(UIStringWideId::BatchFileWriteFailed, writeError)));
+        }
     }
 
     void print() {
+        if (sourceImage_.empty())
+            return;
+
         cv::Mat output = sourceImage_.clone();
-        jarkUtils::limitSizeTo16K(output);
+        if (!jarkUtils::limitSizeTo16K(output) || output.empty()) {
+            jark::ui::DialogService::instance().notice(UIStringWideId::ResizeImageFailed, jark::ui::DialogSeverity::Error, UIStringWideId::Error);
+            return;
+        }
 
         PRINTDLGW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = jark::ui::UiHost::instance().dialogOwner();
         dialog.Flags = PD_RETURNDC | PD_NOPAGENUMS | PD_NOSELECTION;
 
+        // PrintDlgW 分配的 hDevMode / hDevNames 与 hDC 由调用方负责释放；用 RAII 确保任一早退路径都不泄漏。
+        struct PrintDialogGuard {
+            PRINTDLGW& dlg;
+            bool docStarted = false;
+            bool pageStarted = false;
+            ~PrintDialogGuard() {
+                if (dlg.hDC) {
+                    if (pageStarted)
+                        EndPage(dlg.hDC);
+                    if (docStarted)
+                        EndDoc(dlg.hDC);
+                    DeleteDC(dlg.hDC);
+                    dlg.hDC = nullptr;
+                }
+                if (dlg.hDevMode) {
+                    GlobalFree(dlg.hDevMode);
+                    dlg.hDevMode = nullptr;
+                }
+                if (dlg.hDevNames) {
+                    GlobalFree(dlg.hDevNames);
+                    dlg.hDevNames = nullptr;
+                }
+            }
+        } dialogGuard{ dialog };
+
         if (!PrintDlgW(&dialog))
             return;
         if (!dialog.hDC) {
+            jark::ui::DialogService::instance().notice(UIStringWideId::PrinterParametersUnavailable, jark::ui::DialogSeverity::Error, UIStringWideId::Error);
+            return;
+        }
+
+        const int pageWidth = GetDeviceCaps(dialog.hDC, HORZRES);
+        const int pageHeight = GetDeviceCaps(dialog.hDC, VERTRES);
+        constexpr uint64_t kMaxPrintPagePixels = 512ULL * 1024ULL * 1024ULL;
+        if (pageWidth <= 0 || pageHeight <= 0 ||
+            static_cast<uint64_t>(pageWidth) * static_cast<uint64_t>(pageHeight) > kMaxPrintPagePixels) {
             jark::ui::DialogService::instance().notice(UIStringWideId::PrinterParametersUnavailable, jark::ui::DialogSeverity::Error, UIStringWideId::Error);
             return;
         }
@@ -464,19 +526,13 @@ private:
         const std::wstring documentName = getUIStringW(UIStringWideId::PrintedImageDocument).str();
         document.lpszDocName = documentName.c_str();
 
-        if (StartDocW(dialog.hDC, &document) <= 0) {
-            DeleteDC(dialog.hDC);
+        if (StartDocW(dialog.hDC, &document) <= 0)
             return;
-        }
+        dialogGuard.docStarted = true;
 
-        if (StartPage(dialog.hDC) <= 0) {
-            EndDoc(dialog.hDC);
-            DeleteDC(dialog.hDC);
+        if (StartPage(dialog.hDC) <= 0)
             return;
-        }
-
-        const int pageWidth = GetDeviceCaps(dialog.hDC, HORZRES);
-        const int pageHeight = GetDeviceCaps(dialog.hDC, VERTRES);
+        dialogGuard.pageStarted = true;
 
         try {
             // 留 5% 边距；短边夹到至少 1 像素（极端长宽比按比例算出 0 会让 resize 抛异常）
@@ -484,10 +540,11 @@ private:
                 static_cast<double>(pageWidth) / output.cols,
                 static_cast<double>(pageHeight) / output.rows);
 
+            const int targetW = std::clamp(static_cast<int>(std::round(output.cols * factor)), 1, pageWidth);
+            const int targetH = std::clamp(static_cast<int>(std::round(output.rows * factor)), 1, pageHeight);
+
             cv::Mat resized;
-            cv::resize(output, resized, cv::Size(
-                (std::max)(1, static_cast<int>(std::round(output.cols * factor))),
-                (std::max)(1, static_cast<int>(std::round(output.rows * factor)))), 0, 0);
+            cv::resize(output, resized, cv::Size(targetW, targetH), 0, 0);
 
             jark::applyImageAdjustments(resized, brightness_, contrast_, colorMode_, invert_);
 
@@ -499,25 +556,25 @@ private:
             HBITMAP bitmap = toBitmap(page);
             if (bitmap) {
                 HDC memoryDc = CreateCompatibleDC(dialog.hDC);
-                SelectObject(memoryDc, bitmap);
-
-                SetStretchBltMode(dialog.hDC, COLORONCOLOR);
-                SetBrushOrgEx(dialog.hDC, 0, 0, nullptr);
-                StretchBlt(dialog.hDC, 0, 0, pageWidth, pageHeight,
-                    memoryDc, 0, 0, pageWidth, pageHeight, SRCCOPY);
-
-                DeleteDC(memoryDc);
+                if (memoryDc) {
+                    HGDIOBJ oldBitmap = SelectObject(memoryDc, bitmap);
+                    if (oldBitmap && oldBitmap != HGDI_ERROR) {
+                        SetStretchBltMode(dialog.hDC, COLORONCOLOR);
+                        SetBrushOrgEx(dialog.hDC, 0, 0, nullptr);
+                        StretchBlt(dialog.hDC, 0, 0, pageWidth, pageHeight,
+                            memoryDc, 0, 0, pageWidth, pageHeight, SRCCOPY);
+                        // 必须先恢复旧位图再销毁 DC 与位图，避免 GDI 对象泄漏。
+                        SelectObject(memoryDc, oldBitmap);
+                    }
+                    DeleteDC(memoryDc);
+                }
                 DeleteObject(bitmap);
             }
         }
-        catch (const cv::Exception& e) {
-            // 未捕获的异常会让整个进程退出，兜住后照常结束打印作业
+        catch (const std::exception& e) {
+            // 捕获包括 cv::Exception 与 std::bad_alloc 在内的全部异常，兜住后由 RAII 正常结束打印作业
             JARK_LOG("print failed: {}", e.what());
         }
-
-        EndPage(dialog.hDC);
-        EndDoc(dialog.hDC);
-        DeleteDC(dialog.hDC);
     }
 
     static HBITMAP toBitmap(const cv::Mat& bgr) {

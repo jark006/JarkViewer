@@ -179,6 +179,32 @@ bool validDate(std::string_view text) {
         number(11, 2) >= 0 && number(11, 2) < 24 && number(14, 2) >= 0 && number(14, 2) < 60 &&
         number(17, 2) >= 0 && number(17, 2) < 60;
 }
+bool isSafeReleaseTag(std::string_view tag) {
+    // 严格限定为单段 URL 路径安全字符，禁止路径穿越（.. / \）、查询/片段、百分号编码与空白/控制字符。
+    if (tag.empty() || tag.size() > 32) return false;
+    if (tag.find("..") != std::string_view::npos) return false;
+    for (const char ch : tag) {
+        const bool allowed = (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= 'a' && ch <= 'z') || ch == '.' || ch == '-' || ch == '_';
+        if (!allowed) return false;
+    }
+    return true;
+}
+
+bool isSafeReleaseUrl(std::wstring_view url) {
+    if (url == kReleasesUrl) return true;
+    constexpr std::wstring_view kTagPrefix = L"https://github.com/jark006/JarkViewer/releases/tag/";
+    if (!url.starts_with(kTagPrefix)) return false;
+    const auto suffix = url.substr(kTagPrefix.size());
+    if (suffix.empty() || suffix.size() > 32) return false;
+    std::string asciiTag;
+    asciiTag.reserve(suffix.size());
+    for (const wchar_t ch : suffix) {
+        if (ch < 0x20 || ch > 0x7E) return false;
+        asciiTag.push_back(static_cast<char>(ch));
+    }
+    return isSafeReleaseTag(asciiTag) && parseUpdateVersionCode(asciiTag).has_value();
+}
 } // namespace
 
 std::filesystem::path updateTestDirectory() {
@@ -205,6 +231,8 @@ void writeUpdateTestFile(std::wstring_view name, std::string_view text) {
 }
 
 bool openUpdateReleasePage(std::wstring_view url) {
+    if (!isSafeReleaseUrl(url))
+        return false;
     if (!updateTestDirectory().empty()) {
         writeUpdateTestFile(L"update-open-url.txt", jarkUtils::wstringToUtf8(url));
         return true;
@@ -242,13 +270,16 @@ UpdateResult parseUpdateRelease(std::string_view json, int currentVersionCode) {
     UpdateResult result;
     result.state = UpdateState::Failed;
     result.error = UpdateError::InvalidResponse;
+    if (json.size() > kMaxResponse) return result;
     try {
         const auto object = winrt::Windows::Data::Json::JsonObject::Parse(decodeUtf8(json));
         if (object.GetNamedBoolean(L"draft") || object.GetNamedBoolean(L"prerelease")) return result;
         const auto tag = object.GetNamedString(L"tag_name");
-        result.version = winrt::to_string(tag);
-        const auto remote = parseUpdateVersionCode(result.version);
+        const std::string tagUtf8 = winrt::to_string(tag);
+        if (!isSafeReleaseTag(tagUtf8)) return result;
+        const auto remote = parseUpdateVersionCode(tagUtf8);
         if (!remote) return result;
+        result.version = tagUtf8;
         const auto date = winrt::to_string(object.GetNamedString(L"published_at"));
         if (!validDate(date)) return result;
         result.publishedDate = date.substr(0, 10);
@@ -373,6 +404,31 @@ std::string runUpdateTests() {
         auto bad = json; bad.replace(bad.find(from), from.size(), to);
         check(parseUpdateRelease(bad, 20000).state == UpdateState::Failed, std::format("拒绝异常元数据 {}", to));
     }
+    // H-06 回归：拒绝路径穿越、反斜杠、编码斜杠、查询/片段、空白与超长 tag_name（即使 html_url 同步伪造）
+    for (const std::string& maliciousTag : {
+        std::string("v9.9/../../../../attacker/repo/releases/download/v1/payload.exe"),
+        std::string("v9.9\\..\\evil"),
+        std::string("v9.9%2f..%2fevil"),
+        std::string("v9.9?redirect=evil"),
+        std::string("v9.9#frag"),
+        std::string("v9.9..1"),
+        std::string("v9.9 rc1"),
+        std::string("v9.9.") + std::string(40, 'a')
+    }) {
+        std::string escaped;
+        for (char ch : maliciousTag) {
+            if (ch == '\\') escaped += "\\\\";
+            else escaped.push_back(ch);
+        }
+        const std::string badJson = std::format(
+            R"({{"draft":false,"prerelease":false,"tag_name":"{}","published_at":"2026-12-09T12:00:00Z","html_url":"https://github.com/jark006/JarkViewer/releases/tag/{}"}})",
+            escaped, escaped);
+        const auto badRes = parseUpdateRelease(badJson, 20000);
+        check(badRes.state == UpdateState::Failed && badRes.version.empty(),
+            std::format("拒绝恶意标签 {}", maliciousTag.substr(0, 20)));
+    }
+    check(!openUpdateReleasePage(L"https://github.com/jark006/JarkViewer/releases/tag/v9.9/../../evil"),
+        "拒绝打开路径穿越发布页");
     auto utf8 = json; utf8.insert(utf8.size() - 1, ",\"body\":\"\xff\"");
     check(parseUpdateRelease(utf8, 20000).state == UpdateState::Failed, "拒绝损坏 UTF-8");
     const auto wait = [](UpdateService& service) {

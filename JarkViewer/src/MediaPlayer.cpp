@@ -19,16 +19,34 @@
 namespace jark {
 namespace {
 
-    // 视频队列上限：解码最多领先播放这么多帧（一帧就是几 MB，这里同时是内存上限）
+    // 视频队列上限：解码最多领先播放这么多帧且受总字节预算约束（至少留 1 帧避免单帧超大时死锁）
     constexpr size_t kMaxQueuedVideoFrames = 6;
+    constexpr size_t kMaxQueuedVideoBytes = 256ULL << 20;
 
     // 显示提前量：让 UI 定时刷新（约 15.6ms）总能拿到到点的帧
     constexpr int64_t kFrameLeadMs = 20;
     constexpr int64_t kAudioFramesPerMs = MediaDecoder::kOutputSampleRate / 1000;
+    constexpr int64_t kMaxSafeAudioMs = (std::numeric_limits<int64_t>::max)() / kAudioFramesPerMs;
+    constexpr int64_t kMaxInitialSilenceMs = 3600'000; // 单次首包静音补齐上限 1 小时，防恶意极大 PTS 死循环
+
+    int64_t safeMsToAudioFrames(int64_t ms) noexcept {
+        if (ms <= 0)
+            return 0;
+        if (ms >= kMaxSafeAudioMs)
+            return kMaxSafeAudioMs * kAudioFramesPerMs;
+        return ms * kAudioFramesPerMs;
+    }
+
+    size_t queuedFrameBytes(const VideoFrame& vf) noexcept {
+        if (!vf.image.empty())
+            return vf.image.total() * vf.image.elemSize();
+        return 0;
+    }
 
     struct QueuedFrame {
         VideoFrame image;
         int64_t ptsMs = 0;
+        size_t bytes = 0;
     };
 
     int64_t elapsedMs(std::chrono::steady_clock::time_point from) {
@@ -65,6 +83,7 @@ struct MediaPlayer::Impl {
     std::condition_variable queueSpaceAvailable;
     std::condition_variable queueNotEmpty;
     std::deque<QueuedFrame> videoQueue;
+    size_t queuedVideoBytes = 0;
     VideoFrame currentFrame;
 
     std::atomic<bool> stopRequested{ false };
@@ -73,6 +92,7 @@ struct MediaPlayer::Impl {
     std::atomic<int64_t> decodedFrames{ 0 };
     std::atomic<int64_t> presentedFrames{ 0 };
     std::atomic<int64_t> lastFramePtsMs{ 0 };
+    std::atomic<int64_t> lastDecodedVideoPtsMs{ 0 };
     std::atomic<bool> paused{ false };
     std::atomic<bool> videoEof{ false };
     // seek 落点：只交出"覆盖目标时刻"的那一帧，见 acquireFrame
@@ -180,6 +200,7 @@ struct MediaPlayer::Impl {
             // 发布命令时就作废旧帧；否则 UI 会在 worker 真正处理 seek 前取出旧位置的帧，
             // 把它误认为落点（暂停态 seek 偶尔向前跳两三帧就是这条竞态）。
             videoQueue.clear();
+            queuedVideoBytes = 0;
             seekTargetMs.store(target);
             seekExact.store(exact);
             seekSerial.fetch_add(1);
@@ -199,13 +220,16 @@ struct MediaPlayer::Impl {
         return true;
     }
 
-    // 音轨排空后要补静音到哪：有时长就补到时长；时长未知时补到最后一帧的时间戳
-    // （不补的话时钟停在最后一帧之前，hasFinished() 永远不成立、播完也不会停下）
+    // 音轨排空后要补静音到哪：有时长就补到时长；时长未知时补到"已解码最后帧 + 一帧"，
+    // 避免视频解到 EOF 但队列里还有未呈现帧时音频线程提前停补静音、主时钟停摆导致死锁。
     int64_t silenceUntilMs() const {
         if (mediaDurationMs > 0)
             return mediaDurationMs;
-        if (videoDecodeFinished.load())
-            return lastFramePtsMs.load();
+        if (videoDecodeFinished.load()) {
+            const int64_t maxPts = (std::max)(lastFramePtsMs.load(), lastDecodedVideoPtsMs.load());
+            constexpr int64_t kMaxI64 = (std::numeric_limits<int64_t>::max)();
+            return maxPts <= kMaxI64 - frameStepMs ? maxPts + frameStepMs : kMaxI64;
+        }
         return (std::numeric_limits<int64_t>::max)();
     }
 
@@ -252,65 +276,80 @@ struct MediaPlayer::Impl {
     }
 
     void videoLoop(std::stop_token stopToken) {
-        MediaDecoder::Chunk chunk;
-        SeekCommand command;
+        try {
+            MediaDecoder::Chunk chunk;
+            SeekCommand command;
 
-        while (!stopToken.stop_requested() && !stopRequested.load()) {
-            if (takeSeek(videoSeenSerial, command)) {
-                applyVideoSeek(command);
-                continue;
-            }
-
-            if (videoEof || previewHold) {
-                // 解到文件末尾也不退出线程：播放器要停在最后一帧等用户拖回中间，
-                // 线程一退出后面的 seek 就没人执行了；拖动预览交出关键帧后同理
-                std::unique_lock<std::mutex> lock(seekMutex);
-                seekSignal.wait_for(lock, std::chrono::milliseconds(100), [&] {
-                    return stopRequested.load() || stopToken.stop_requested() ||
-                        videoSeenSerial != seekSerial.load();
-                });
-                continue;
-            }
-
-            if (!videoDecoder->readNext(chunk)) {
-                videoEof = true;
-                videoDecodeFinished.store(true);
-                continue;
-            }
-
-            if (chunk.type != MediaDecoder::Chunk::Type::Video || (chunk.video.empty() && !chunk.gpuVideo))
-                continue;
-
-            // seek 落点过滤：丢掉"整帧都落在目标之前"的帧，于是队列里的第一帧
-            // 就是覆盖目标时刻的那一帧（时间戳 <= 目标），画面真落在松手的位置上。
-            // 解码器那边已经按同样的界线在缩放/拷贝之前丢过一遍（省时间），这里是定稿
-            if (dropBeforeMs >= 0) {
-                if (chunk.ptsMs + frameStepMs <= dropBeforeMs)
+            while (!stopToken.stop_requested() && !stopRequested.load()) {
+                if (takeSeek(videoSeenSerial, command)) {
+                    applyVideoSeek(command);
                     continue;
-                dropBeforeMs = -1;
-                videoDecoder->setSkipBeforeMs(-1);
+                }
+
+                if (videoEof || previewHold) {
+                    // 解到文件末尾也不退出线程：播放器要停在最后一帧等用户拖回中间，
+                    // 线程一退出后面的 seek 就没人执行了；拖动预览交出关键帧后同理
+                    std::unique_lock<std::mutex> lock(seekMutex);
+                    seekSignal.wait_for(lock, std::chrono::milliseconds(100), [&] {
+                        return stopRequested.load() || stopToken.stop_requested() ||
+                            videoSeenSerial != seekSerial.load();
+                    });
+                    continue;
+                }
+
+                if (!videoDecoder->readNext(chunk)) {
+                    videoEof = true;
+                    videoDecodeFinished.store(true);
+                    continue;
+                }
+
+                if (chunk.type != MediaDecoder::Chunk::Type::Video || (chunk.video.empty() && !chunk.gpuVideo))
+                    continue;
+
+                // seek 落点过滤：丢掉"整帧都落在目标之前"的帧，于是队列里的第一帧
+                // 就是覆盖目标时刻的那一帧（时间戳 <= 目标），画面真落在松手的位置上。
+                // 解码器那边已经按同样的界线在缩放/拷贝之前丢过一遍（省时间），这里是定稿
+                if (dropBeforeMs >= 0) {
+                    if (chunk.ptsMs + frameStepMs <= dropBeforeMs)
+                        continue;
+                    dropBeforeMs = -1;
+                    videoDecoder->setSkipBeforeMs(-1);
+                }
+
+                const size_t frameBytes = queuedFrameBytes(VideoFrame{ chunk.video, chunk.gpuVideo });
+
+                // 队列按帧数与总字节双重背压（队列为空时放行 1 帧，避免大单帧死锁）；来了新 seek 立刻处理
+                std::unique_lock<std::mutex> lock(queueMutex);
+                while (!stopToken.stop_requested() && !stopRequested.load() &&
+                    (videoQueue.size() >= kMaxQueuedVideoFrames ||
+                     (!videoQueue.empty() && queuedVideoBytes + frameBytes > kMaxQueuedVideoBytes)) &&
+                    videoSeenSerial == seekSerial.load()) {
+                    queueSpaceAvailable.wait_for(lock, std::chrono::milliseconds(100));
+                }
+                if (stopToken.stop_requested() || stopRequested.load())
+                    break;
+                if (videoSeenSerial != seekSerial.load())
+                    continue; // 这一帧作废，回外层处理 seek
+
+                videoQueue.push_back(QueuedFrame{
+                    VideoFrame{ std::move(chunk.video), std::move(chunk.gpuVideo) }, chunk.ptsMs, frameBytes });
+                queuedVideoBytes += frameBytes;
+                const int64_t prevDecoded = lastDecodedVideoPtsMs.load();
+                if (chunk.ptsMs > prevDecoded)
+                    lastDecodedVideoPtsMs.store(chunk.ptsMs);
+                decodedFrames.fetch_add(1);
+                queueNotEmpty.notify_all();
+
+                // 预览只交这一帧（拖动中每一下都只要一张关键帧），接下来停下等下一次 seek
+                if (dropBeforeMs < 0 && previewMode)
+                    previewHold = true;
             }
-
-            // 队列满时等播放端取帧腾位置（有通知就醒）；来了新 seek 就立刻出去处理
-            std::unique_lock<std::mutex> lock(queueMutex);
-            while (!stopToken.stop_requested() && !stopRequested.load() &&
-                videoQueue.size() >= kMaxQueuedVideoFrames &&
-                videoSeenSerial == seekSerial.load()) {
-                queueSpaceAvailable.wait_for(lock, std::chrono::milliseconds(100));
-            }
-            if (stopToken.stop_requested() || stopRequested.load())
-                break;
-            if (videoSeenSerial != seekSerial.load())
-                continue; // 这一帧作废，回外层处理 seek
-
-            videoQueue.push_back(QueuedFrame{
-                VideoFrame{ std::move(chunk.video), std::move(chunk.gpuVideo) }, chunk.ptsMs });
-            decodedFrames.fetch_add(1);
-            queueNotEmpty.notify_all();
-
-            // 预览只交这一帧（拖动中每一下都只要一张关键帧），接下来停下等下一次 seek
-            if (dropBeforeMs < 0 && previewMode)
-                previewHold = true;
+        }
+        catch (const std::exception& error) {
+            JARK_LOG("player: videoLoop exception: {}", error.what());
+        }
+        catch (...) {
+            JARK_LOG("player: videoLoop unknown exception");
         }
 
         videoDecodeFinished.store(true);
@@ -323,9 +362,11 @@ struct MediaPlayer::Impl {
         {
             std::lock_guard<std::mutex> lock(queueMutex);
             videoQueue.clear(); // 旧位置的帧全部作废；当前这一帧先留着，画面不黑不跳
+            queuedVideoBytes = 0;
         }
 
         lastFramePtsMs.store(target);
+        lastDecodedVideoPtsMs.store(target);
         videoEof.store(false);
         videoDecodeFinished.store(false);
         previewHold = false;
@@ -347,96 +388,109 @@ struct MediaPlayer::Impl {
     }
 
     void audioLoop(std::stop_token stopToken) {
-        MediaDecoder::Chunk chunk;
-        SeekCommand command;
-        bool firstBatch = true;
+        try {
+            MediaDecoder::Chunk chunk;
+            SeekCommand command;
+            bool firstBatch = true;
 
-        while (!stopToken.stop_requested() && !stopRequested.load()) {
-            if (takeSeek(audioSeenSerial, command)) {
-                applyAudioSeek(command.targetMs);
-                firstBatch = true;
-                continue;
-            }
-
-            if (audioEof) {
-                // 音轨比视频短时补静音。播放时钟由音频队列驱动，音轨一停时钟就停：
-                // 视频最后几帧永远等不到"到点"，播放也永远不结束（画面停在末尾、
-                // 实况照片回不到静态图）。静音补到媒体总时长为止。
-                bool interrupted = false;
-                while (!stopToken.stop_requested() && !stopRequested.load()) {
-                    if (audioSeenSerial != seekSerial.load()) {
-                        interrupted = true;
-                        break;
-                    }
-
-                    const int64_t upper = silenceUntilMs();
-                    const int64_t frames = upper == (std::numeric_limits<int64_t>::max)()
-                        ? 100 * kAudioFramesPerMs
-                        : (std::min)(upper * kAudioFramesPerMs - submittedAudioFrames, 100 * kAudioFramesPerMs);
-                    if (frames <= 0)
-                        break;
-                    const SubmitResult result = submitSilence(frames, stopToken);
-                    if (result == SubmitResult::Stop)
-                        return;
-                    if (result == SubmitResult::Seek) {
-                        interrupted = true;
-                        break;
-                    }
-                }
-
-                if (interrupted || audioSeenSerial != seekSerial.load())
-                    continue; // 来了新的 seek：回外层处理
-
-                if (stopToken.stop_requested() || stopRequested.load())
-                    break;
-
-                std::unique_lock<std::mutex> lock(seekMutex);
-                seekSignal.wait_for(lock, std::chrono::milliseconds(100), [&] {
-                    return stopRequested.load() || stopToken.stop_requested() ||
-                        audioSeenSerial != seekSerial.load();
-                });
-                continue;
-            }
-
-            if (!audioDecoder->readNext(chunk)) {
-                audioEof = true;
-                audioDecodeFinished.store(true);
-                continue;
-            }
-
-            if (chunk.type != MediaDecoder::Chunk::Type::Audio || chunk.audio.empty())
-                continue;
-
-            // 音轨首批样本晚于起播或 seek 目标时补静音，保留该段只有画面的时间。
-            // 后续连续提交，避免把常见的毫秒级 PTS 舍入误差累积进声卡时钟。
-            if (firstBatch) {
-                const int64_t gapMs = chunk.ptsMs - submittedAudioFrames / kAudioFramesPerMs;
-                int64_t remaining = gapMs > 2 ? gapMs * kAudioFramesPerMs : 0;
-                while (remaining > 0) {
-                    const int64_t frames = (std::min)(remaining, 100 * kAudioFramesPerMs);
-                    const SubmitResult result = submitSilence(frames, stopToken);
-                    if (result == SubmitResult::Stop)
-                        return;
-                    if (result == SubmitResult::Seek)
-                        break;
-                    remaining -= frames;
-                }
-                if (remaining > 0)
+            while (!stopToken.stop_requested() && !stopRequested.load()) {
+                if (takeSeek(audioSeenSerial, command)) {
+                    applyAudioSeek(command.targetMs);
+                    firstBatch = true;
                     continue;
-                firstBatch = false;
+                }
+
+                if (audioEof) {
+                    // 音轨比视频短时补静音。播放时钟由音频队列驱动，音轨一停时钟就停：
+                    // 视频最后几帧永远等不到"到点"，播放也永远不结束（画面停在末尾、
+                    // 实况照片回不到静态图）。静音补到媒体总时长或最后解码视频帧为止。
+                    bool interrupted = false;
+                    while (!stopToken.stop_requested() && !stopRequested.load()) {
+                        if (audioSeenSerial != seekSerial.load()) {
+                            interrupted = true;
+                            break;
+                        }
+
+                        const int64_t upper = silenceUntilMs();
+                        const int64_t frames = upper == (std::numeric_limits<int64_t>::max)()
+                            ? 100 * kAudioFramesPerMs
+                            : (std::min)(safeMsToAudioFrames(upper) - submittedAudioFrames, 100 * kAudioFramesPerMs);
+                        if (frames <= 0)
+                            break;
+                        const SubmitResult result = submitSilence(frames, stopToken);
+                        if (result == SubmitResult::Stop)
+                            return;
+                        if (result == SubmitResult::Seek) {
+                            interrupted = true;
+                            break;
+                        }
+                    }
+
+                    if (interrupted || audioSeenSerial != seekSerial.load())
+                        continue; // 来了新的 seek：回外层处理
+
+                    if (stopToken.stop_requested() || stopRequested.load())
+                        break;
+
+                    std::unique_lock<std::mutex> lock(seekMutex);
+                    seekSignal.wait_for(lock, std::chrono::milliseconds(100), [&] {
+                        return stopRequested.load() || stopToken.stop_requested() ||
+                            audioSeenSerial != seekSerial.load();
+                    });
+                    continue;
+                }
+
+                if (!audioDecoder->readNext(chunk)) {
+                    audioEof = true;
+                    audioDecodeFinished.store(true);
+                    continue;
+                }
+
+                if (chunk.type != MediaDecoder::Chunk::Type::Audio || chunk.audio.empty())
+                    continue;
+
+                // 音轨首批样本晚于起播或 seek 目标时补静音，保留该段只有画面的时间。
+                // 限制单次首包补静音上限并用无溢出换算，避免畸形极大 PTS 陷入按年计的静音循环。
+                if (firstBatch) {
+                    const int64_t currentMs = submittedAudioFrames / kAudioFramesPerMs;
+                    int64_t gapMs = (chunk.ptsMs > currentMs) ? (chunk.ptsMs - currentMs) : 0;
+                    const int64_t maxGapMs = mediaDurationMs > 0
+                        ? (std::min)(mediaDurationMs, kMaxInitialSilenceMs)
+                        : kMaxInitialSilenceMs;
+                    gapMs = (std::min)(gapMs, maxGapMs);
+                    int64_t remaining = gapMs > 2 ? safeMsToAudioFrames(gapMs) : 0;
+                    while (remaining > 0) {
+                        const int64_t frames = (std::min)(remaining, 100 * kAudioFramesPerMs);
+                        const SubmitResult result = submitSilence(frames, stopToken);
+                        if (result == SubmitResult::Stop)
+                            return;
+                        if (result == SubmitResult::Seek)
+                            break;
+                        remaining -= frames;
+                    }
+                    if (remaining > 0)
+                        continue;
+                    firstBatch = false;
+                }
+
+                // 音频唯一的节流阀是声卡队列：攒满配额就等它播掉一些。
+                // 播放时钟就是这个队列的播放位置，余量越足越不怕取帧或解码的抖动
+                const SubmitResult result = submitAudio(chunk.audio, stopToken);
+                if (result == SubmitResult::Stop)
+                    break;
+                if (result == SubmitResult::Seek)
+                    continue;
+
+                if (spectrum && spectrumEnabled.load())
+                    spectrum->push(chunk.audio, chunk.ptsMs);
+                submittedAudioFrames += static_cast<int64_t>(chunk.audio.size()) / MediaDecoder::kOutputChannels;
             }
-
-            // 音频唯一的节流阀是声卡队列：攒满配额就等它播掉一些。
-            // 播放时钟就是这个队列的播放位置，余量越足越不怕取帧或解码的抖动
-            const SubmitResult result = submitAudio(chunk.audio, stopToken);
-            if (result == SubmitResult::Stop)
-                break;
-            if (result == SubmitResult::Seek)
-                continue;
-
-            if (spectrum && spectrumEnabled.load())
-                spectrum->push(chunk.audio, chunk.ptsMs);
-            submittedAudioFrames += static_cast<int64_t>(chunk.audio.size()) / MediaDecoder::kOutputChannels;
+        }
+        catch (const std::exception& error) {
+            JARK_LOG("player: audioLoop exception: {}", error.what());
+        }
+        catch (...) {
+            JARK_LOG("player: audioLoop unknown exception");
         }
 
         audioDecodeFinished.store(true);
@@ -452,7 +506,7 @@ struct MediaPlayer::Impl {
         audioDecoder->setSkipBeforeMs(target);
         audioEof = false;
         audioDecodeFinished.store(false);
-        submittedAudioFrames = target * kAudioFramesPerMs;
+        submittedAudioFrames = safeMsToAudioFrames(target);
         // 频谱历史原地作废：里面全是旧位置的帧，取出来的画面与新的播放位置对不上
         if (spectrum)
             spectrum->reset();
@@ -527,13 +581,14 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
     impl_->decodedFrames.store(0);
     impl_->presentedFrames.store(0);
     impl_->lastFramePtsMs.store(impl_->mediaStartMs);
+    impl_->lastDecodedVideoPtsMs.store(impl_->mediaStartMs);
     impl_->paused.store(startPaused);
     impl_->videoEof.store(false);
     impl_->landingPending.store(false);
     impl_->dropBeforeMs = -1;
     impl_->previewHold = false;
     impl_->previewMode = false;
-    impl_->submittedAudioFrames = impl_->mediaStartMs * kAudioFramesPerMs;
+    impl_->submittedAudioFrames = safeMsToAudioFrames(impl_->mediaStartMs);
     impl_->audioEof = false;
     impl_->videoSeenSerial = 0;
     impl_->audioSeenSerial = 0;
@@ -610,6 +665,7 @@ void MediaPlayer::stop() {
     {
         std::lock_guard<std::mutex> lock(impl_->queueMutex);
         impl_->videoQueue.clear();
+        impl_->queuedVideoBytes = 0;
     }
 
     impl_->audio.reset();
@@ -702,17 +758,19 @@ bool MediaPlayer::acquireFrame(VideoFrame& frame) {
         std::lock_guard<std::mutex> lock(impl_->queueMutex);
 
         // seek 落点：只取"覆盖目标时刻"的那一帧。取多帧的话，暂停态下会一路弹到
-        // 队列里最新的一帧（目标之后一两百毫秒），画面就落在松手位置的后面了
+        // 队列里最新的一帧（目标之后一两百毫秒），画面就落在松手位置的后面了。
         const bool landingOnly = impl_->landingPending.load();
 
-        // 暂停定位到只有音频的开头时允许预览视频首帧，否则冻结的时钟永远等不到落位。
-        // 正常起播仍按原 PTS 等待视频。
-        const auto earliestVideo = (std::max)(impl_->mediaStartMs, impl_->videoDecoder->info().videoStartTimeMs);
-        const bool firstPreview = landingOnly && impl_->paused.load() && clock <= earliestVideo;
+        // 暂停态 seek/步进/拖完进度条时时钟已冻结，队列头就是 videoLoop 过滤后的真实落点帧；
+        // VFR 或低帧率视频的落点帧 ptsMs 常晚于 clock + 20ms，必须直接交付，避免永久冻结与 100% UI 自旋。
+        // 正常播放中仍按原 PTS 等待视频（保留纯音频前导空段语义）。
+        const bool pausedLanding = landingOnly && impl_->paused.load();
         while (!impl_->videoQueue.empty() &&
-            (impl_->videoQueue.front().ptsMs <= clock + kFrameLeadMs || firstPreview)) {
-            impl_->currentFrame = std::move(impl_->videoQueue.front().image);
-            impl_->lastFramePtsMs.store(impl_->videoQueue.front().ptsMs);
+            (impl_->videoQueue.front().ptsMs <= clock + kFrameLeadMs || pausedLanding)) {
+            auto& front = impl_->videoQueue.front();
+            impl_->currentFrame = std::move(front.image);
+            impl_->lastFramePtsMs.store(front.ptsMs);
+            impl_->queuedVideoBytes = impl_->queuedVideoBytes >= front.bytes ? impl_->queuedVideoBytes - front.bytes : 0;
             impl_->videoQueue.pop_front();
             impl_->presentedFrames.fetch_add(1);
             updated = true;

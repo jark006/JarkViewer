@@ -201,12 +201,23 @@ std::string ExifParse::handleMathDiv(std::string_view str) {
 // 质量与量化表一一对应（质量 <50 时表按 5000/Q 放大、>50 时按 (200-2Q) 缩小），
 // 反推值是近似（有些编码器会微调表），界面按"约 N"展示。
 int ExifParse::jpegQualityFromBytes(std::span<const uint8_t> buf) {
-    // IJG 标准亮度量化表（对应质量 50）
+    // IJG 标准亮度量化表（自然行序，对应质量 50）
     static constexpr uint8_t standardLuminance[64] = {
         16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
         14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
         18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
         49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99
+    };
+    // JPEG DQT 段以 Zigzag 顺序存放 64 项量化值，需映射到自然行序下标。
+    static constexpr uint8_t kZigzagToNatural[64] = {
+         0,  1,  8, 16,  9,  2,  3, 10,
+        17, 24, 32, 25, 18, 11,  4,  5,
+        12, 19, 26, 33, 40, 48, 41, 34,
+        27, 20, 13,  6,  7, 14, 21, 28,
+        35, 42, 49, 56, 57, 50, 43, 36,
+        29, 22, 15, 23, 30, 37, 44, 51,
+        58, 59, 52, 45, 38, 31, 39, 46,
+        53, 60, 61, 54, 47, 55, 62, 63
     };
 
     if (buf.size() < 4 || buf[0] != 0xFF || buf[1] != 0xD8)
@@ -224,7 +235,8 @@ int ExifParse::jpegQualityFromBytes(std::span<const uint8_t> buf) {
             ++pos;
             continue;
         }
-        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { // 无长度字段的标记
+        if (marker == 0x00 || marker == 0x01 || marker == 0xD8 ||
+            (marker >= 0xD0 && marker <= 0xD7)) { // 无长度字段的标记
             pos += 2;
             continue;
         }
@@ -246,7 +258,7 @@ int ExifParse::jpegQualityFromBytes(std::span<const uint8_t> buf) {
                 if ((tableInfo & 0x0F) == 0 && (tableInfo >> 4) == 0) { // 8 位亮度表
                     double sum = 0.0;
                     for (int i = 0; i < 64; ++i)
-                        sum += static_cast<double>(buf[p + i]) / standardLuminance[i];
+                        sum += static_cast<double>(buf[p + i]) / standardLuminance[kZigzagToNatural[i]];
                     const double scale = sum / 64.0;
                     if (scale <= 0.0)
                         return 0;
@@ -471,14 +483,18 @@ std::string ExifParse::exifDataToString(wstring_view path, const Exiv2::ExifData
         else if (exifTagsUnicodeStr.contains(tagName)) {
             auto tagValueClone = tag.value().clone();
 
-            if (tagValueClone->size() == 0 || tagValueClone->size() > INT32_MAX) {
+            constexpr size_t kMaxXpTagBytes = 16ULL << 20;
+            if (!tagValueClone || tagValueClone->size() == 0 || tagValueClone->size() > kMaxXpTagBytes) {
                 tagValue.clear();
             }
             else {
-                vector<WCHAR> buf(tagValueClone->size() / 2 + 1, 0);
-                tagValueClone->copy((uint8_t*)buf.data(), Exiv2::ByteOrder::littleEndian);
-                wstring_view str(buf.data(), buf.size());
-                tagValue = jarkUtils::wstringToUtf8(str);
+                const size_t byteSize = tagValueClone->size();
+                const size_t wcharCount = byteSize / 2;
+                vector<WCHAR> buf(wcharCount + 1, 0);
+                tagValueClone->copy(reinterpret_cast<uint8_t*>(buf.data()), Exiv2::ByteOrder::littleEndian);
+                // XP* 标签按 UTF-16LE 以 L'\0' 结尾；用 wcsnlen 裁剪尾 NUL，避免在元数据文本中嵌入 '\0' 截断后续 EXIF/XMP/AI 提示词。
+                const size_t len = wcsnlen(buf.data(), wcharCount);
+                tagValue = jarkUtils::wstringToUtf8(wstring_view(buf.data(), len));
             }
         }
         else if (const std::string formatted = formatExifValue(tag.tag(), tagValue); !formatted.empty()) {

@@ -38,6 +38,9 @@
 #include "qoi.h"
 
 #define STBI_NO_STDIO
+#ifndef STBI_MAX_DIMENSIONS
+#define STBI_MAX_DIMENSIONS 65536
+#endif
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
@@ -72,11 +75,19 @@ private:
     T* ptr_ = nullptr;
 };
 
+constexpr uint32_t kMaxThumbDimension = 65536;
+constexpr uint64_t kMaxThumbPixels = 128ULL * 1024ULL * 1024ULL; // dllhost.exe 缩略图上限（512 MiB BGRA）
+
 bool checkedDimensions(uint32_t width, uint32_t height) noexcept {
-    constexpr uint32_t kMaxDimension = 65536;
-    constexpr uint64_t kMaxPixels = 512ULL * 1024ULL * 1024ULL;
-    return width > 0 && height > 0 && width <= kMaxDimension && height <= kMaxDimension &&
-        static_cast<uint64_t>(width) * height <= kMaxPixels;
+    return width > 0 && height > 0 && width <= kMaxThumbDimension && height <= kMaxThumbDimension &&
+        static_cast<uint64_t>(width) * height <= kMaxThumbPixels;
+}
+
+uint32_t readBe32At(const uint8_t* p) noexcept {
+    return (static_cast<uint32_t>(p[0]) << 24) |
+        (static_cast<uint32_t>(p[1]) << 16) |
+        (static_cast<uint32_t>(p[2]) << 8) |
+        static_cast<uint32_t>(p[3]);
 }
 
 bool assignRgba(uint32_t width, uint32_t height, const uint8_t* rgba, bool hasAlpha, ThumbBitmap& out) {
@@ -135,7 +146,15 @@ bool assignRgbaStrided(uint32_t width, uint32_t height, const uint8_t* rgba, siz
 }
 
 bool decodeQoi(std::span<const uint8_t> data, ThumbBitmap& out) {
-    if (data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    if (data.size() < 14 || data.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
+        std::memcmp(data.data(), "qoif", 4) != 0) {
+        return false;
+    }
+
+    // 解码前校验 QOI 14 字节头尺寸，避免大尺寸声明在 dllhost.exe 内直接触发超大 malloc
+    const uint32_t headerW = readBe32At(data.data() + 4);
+    const uint32_t headerH = readBe32At(data.data() + 8);
+    if (!checkedDimensions(headerW, headerH)) {
         return false;
     }
 
@@ -149,7 +168,16 @@ bool decodeQoi(std::span<const uint8_t> data, ThumbBitmap& out) {
 }
 
 bool decodeStb(std::span<const uint8_t> data, ThumbBitmap& out) {
-    if (data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    if (data.empty() || data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        return false;
+    }
+
+    int infoWidth = 0;
+    int infoHeight = 0;
+    int infoChannels = 0;
+    if (!stbi_info_from_memory(data.data(), static_cast<int>(data.size()), &infoWidth, &infoHeight, &infoChannels) ||
+        infoWidth <= 0 || infoHeight <= 0 ||
+        !checkedDimensions(static_cast<uint32_t>(infoWidth), static_cast<uint32_t>(infoHeight))) {
         return false;
     }
 
@@ -253,8 +281,8 @@ bool decodeHeif(std::span<const uint8_t> data, ThumbBitmap& out) {
     }
 
     if (heif_security_limits* limits = heif_context_get_security_limits(ctx.get())) {
-        constexpr uint64_t kMaxHeifPixels = 512ULL * 1024ULL * 1024ULL;
-        constexpr uint64_t kMaxHeifMemory = 512ULL * 1024ULL * 1024ULL;
+        constexpr uint64_t kMaxHeifPixels = kMaxThumbPixels;
+        constexpr uint64_t kMaxHeifMemory = 256ULL * 1024ULL * 1024ULL;
         if (limits->max_image_size_pixels == 0 || limits->max_image_size_pixels > kMaxHeifPixels) {
             limits->max_image_size_pixels = kMaxHeifPixels;
         }
@@ -308,6 +336,8 @@ bool decodeAvif(std::span<const uint8_t> data, ThumbBitmap& out) {
     decoder->ignoreExif = AVIF_TRUE;
     decoder->ignoreXMP = AVIF_TRUE;
     decoder->strictFlags = AVIF_STRICT_DISABLED;
+    decoder->imageSizeLimit = static_cast<uint32_t>(kMaxThumbPixels);
+    decoder->imageDimensionLimit = kMaxThumbDimension;
 
     avifResult result = avifDecoderSetIOMemory(decoder.get(), data.data(), data.size());
     if (result != AVIF_RESULT_OK) {
@@ -315,11 +345,13 @@ bool decodeAvif(std::span<const uint8_t> data, ThumbBitmap& out) {
     }
 
     result = avifDecoderParse(decoder.get());
-    if (result != AVIF_RESULT_OK || avifDecoderNextImage(decoder.get()) != AVIF_RESULT_OK) {
+    if (result != AVIF_RESULT_OK || !decoder->image ||
+        !checkedDimensions(decoder->image->width, decoder->image->height)) {
         return false;
     }
 
-    if (!checkedDimensions(decoder->image->width, decoder->image->height)) {
+    if (avifDecoderNextImage(decoder.get()) != AVIF_RESULT_OK ||
+        !checkedDimensions(decoder->image->width, decoder->image->height)) {
         return false;
     }
 
@@ -534,6 +566,12 @@ bool decodeLivp(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& ou
 }
 
 bool decodeWp2(std::span<const uint8_t> data, ThumbBitmap& out) {
+    WP2::BitstreamFeatures features;
+    if (features.Read(data.data(), data.size()) != WP2_STATUS_OK ||
+        !checkedDimensions(features.width, features.height)) {
+        return false;
+    }
+
     WP2::ArgbBuffer buffer(WP2_Argb_32);
     if (WP2::Decode(data.data(), data.size(), &buffer) != WP2_STATUS_OK ||
         buffer.IsEmpty() || !checkedDimensions(buffer.width(), buffer.height())) {
@@ -574,16 +612,32 @@ bool decodeWic(std::span<const uint8_t> data, ThumbBitmap& out);
 
 bool decodeDds(std::span<const uint8_t> data, ThumbBitmap& out) {
     DirectX::TexMetadata metadata{};
+    HRESULT hr = DirectX::GetMetadataFromDDSMemory(data.data(), data.size(), DirectX::DDS_FLAGS_NONE, metadata);
+    if (FAILED(hr) ||
+        metadata.width > kMaxThumbDimension || metadata.height > kMaxThumbDimension ||
+        !checkedDimensions(static_cast<uint32_t>(metadata.width), static_cast<uint32_t>(metadata.height)) ||
+        metadata.arraySize > 4096 || metadata.depth > 4096 || metadata.mipLevels > 32) {
+        return false;
+    }
+
     DirectX::ScratchImage scratch;
-    HRESULT hr = DirectX::LoadFromDDSMemory(data.data(), data.size(), DirectX::DDS_FLAGS_NONE, &metadata, scratch);
+    hr = DirectX::LoadFromDDSMemory(data.data(), data.size(), DirectX::DDS_FLAGS_NONE, &metadata, scratch);
     if (FAILED(hr)) {
+        return false;
+    }
+
+    // 缩略图仅需 mip 0 / item 0 / slice 0，单张解压与转换避免在 dllhost.exe 内展开整套 3D/Array 纹理。
+    const DirectX::Image* baseImage = scratch.GetImage(0, 0, 0);
+    if (!baseImage || !baseImage->pixels ||
+        baseImage->width > kMaxThumbDimension || baseImage->height > kMaxThumbDimension ||
+        !checkedDimensions(static_cast<uint32_t>(baseImage->width), static_cast<uint32_t>(baseImage->height))) {
         return false;
     }
 
     DirectX::ScratchImage workspace;
     DirectX::ScratchImage converted;
     const DXGI_FORMAT displayFormat = DirectX::IsSRGB(metadata.format) ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_B8G8R8A8_UNORM;
-    const DirectX::ScratchImage* finalScratch = &scratch;
+    const DirectX::Image* image = baseImage;
 
     if (DirectX::IsCompressed(metadata.format)) {
         DXGI_FORMAT decompressedFormat = DXGI_FORMAT_UNKNOWN;
@@ -591,30 +645,36 @@ bool decodeDds(std::span<const uint8_t> data, ThumbBitmap& out) {
             (metadata.format == DXGI_FORMAT_BC1_UNORM || metadata.format == DXGI_FORMAT_BC1_UNORM_SRGB)) {
             decompressedFormat = DirectX::IsSRGB(metadata.format) ? DXGI_FORMAT_B8G8R8X8_UNORM_SRGB : DXGI_FORMAT_B8G8R8X8_UNORM;
         }
-        hr = DirectX::Decompress(scratch.GetImages(), scratch.GetImageCount(), metadata,
-            decompressedFormat, workspace);
+        hr = DirectX::Decompress(*baseImage, decompressedFormat, workspace);
         if (FAILED(hr)) {
             return false;
         }
-        finalScratch = &workspace;
+        image = workspace.GetImage(0, 0, 0);
+        if (!image || !image->pixels) {
+            return false;
+        }
         if (workspace.GetMetadata().format != displayFormat) {
-            hr = DirectX::Convert(workspace.GetImages(), workspace.GetImageCount(), workspace.GetMetadata(),
-                displayFormat, DirectX::TEX_FILTER_DEFAULT, 0.0f, converted);
+            hr = DirectX::Convert(*image, displayFormat, DirectX::TEX_FILTER_DEFAULT, 0.0f, converted);
             if (FAILED(hr)) return false;
-            finalScratch = &converted;
+            image = converted.GetImage(0, 0, 0);
         }
     }
     else if (metadata.format != DXGI_FORMAT_B8G8R8A8_UNORM && metadata.format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) {
-        hr = DirectX::Convert(scratch.GetImages(), scratch.GetImageCount(), metadata,
-            displayFormat, DirectX::TEX_FILTER_DEFAULT, 0.0f, workspace);
+        hr = DirectX::Convert(*baseImage, displayFormat, DirectX::TEX_FILTER_DEFAULT, 0.0f, workspace);
         if (FAILED(hr)) {
             return false;
         }
-        finalScratch = &workspace;
+        image = workspace.GetImage(0, 0, 0);
     }
 
-    const DirectX::Image* image = finalScratch->GetImage(0, 0, 0);
-    if (!image || !image->pixels || !checkedDimensions(static_cast<uint32_t>(image->width), static_cast<uint32_t>(image->height))) {
+    if (!image || !image->pixels ||
+        image->width > kMaxThumbDimension || image->height > kMaxThumbDimension ||
+        !checkedDimensions(static_cast<uint32_t>(image->width), static_cast<uint32_t>(image->height))) {
+        return false;
+    }
+
+    const size_t rowBytes = static_cast<size_t>(image->width) * 4ULL;
+    if (image->rowPitch < rowBytes || image->slicePitch < image->rowPitch * image->height) {
         return false;
     }
 
@@ -624,7 +684,6 @@ bool decodeDds(std::span<const uint8_t> data, ThumbBitmap& out) {
     out.bgra.assign(static_cast<size_t>(out.width) * out.height * 4ULL, 255);
 
     bool observedAlpha = false;
-    const size_t rowBytes = static_cast<size_t>(out.width) * 4ULL;
     for (uint32_t y = 0; y < out.height; ++y) {
         const uint8_t* src = image->pixels + static_cast<size_t>(y) * image->rowPitch;
         uint8_t* dst = out.bgra.data() + static_cast<size_t>(y) * rowBytes;
@@ -664,6 +723,13 @@ bool decodeRaw(std::span<const uint8_t> data, ThumbBitmap& out) {
         }
     }
 
+    const uint32_t rawW = processor.imgdata.sizes.width > 0 ? processor.imgdata.sizes.width : processor.imgdata.sizes.raw_width;
+    const uint32_t rawH = processor.imgdata.sizes.height > 0 ? processor.imgdata.sizes.height : processor.imgdata.sizes.raw_height;
+    if (rawW > 0 && rawH > 0 && !checkedDimensions(rawW, rawH)) {
+        processor.recycle();
+        return false;
+    }
+
     ret = processor.unpack();
     if (ret != LIBRAW_SUCCESS) {
         processor.recycle();
@@ -676,20 +742,24 @@ bool decodeRaw(std::span<const uint8_t> data, ThumbBitmap& out) {
         return false;
     }
 
-    libraw_processed_image_t* image = processor.dcraw_make_mem_image(&ret);
+    std::unique_ptr<libraw_processed_image_t, decltype(&LibRaw::dcraw_clear_mem)> image(
+        processor.dcraw_make_mem_image(&ret), LibRaw::dcraw_clear_mem);
     if (!image || ret != LIBRAW_SUCCESS) {
-        if (image) {
-            LibRaw::dcraw_clear_mem(image);
-        }
         processor.recycle();
         return false;
     }
 
     const bool valid = image->type == LIBRAW_IMAGE_BITMAP &&
-        (image->colors == 3 || image->colors == 4) &&
+        image->bits == 8 &&
+        (image->colors == 1 || image->colors == 3 || image->colors == 4) &&
         checkedDimensions(image->width, image->height);
     if (!valid) {
-        LibRaw::dcraw_clear_mem(image);
+        processor.recycle();
+        return false;
+    }
+
+    const uint64_t requiredBytes = static_cast<uint64_t>(image->width) * image->height * image->colors;
+    if (image->data_size < requiredBytes) {
         processor.recycle();
         return false;
     }
@@ -705,18 +775,25 @@ bool decodeRaw(std::span<const uint8_t> data, ThumbBitmap& out) {
         for (uint32_t x = 0; x < out.width; ++x) {
             const size_t src = (static_cast<size_t>(y) * out.width + x) * image->colors;
             const size_t dst = (static_cast<size_t>(y) * out.width + x) * 4ULL;
-            out.bgra[dst + 0] = srcPixels[src + 2];
-            out.bgra[dst + 1] = srcPixels[src + 1];
-            out.bgra[dst + 2] = srcPixels[src + 0];
-            if (image->colors == 4) {
-                out.bgra[dst + 3] = srcPixels[src + 3];
-                observedAlpha = observedAlpha || srcPixels[src + 3] != 255;
+            if (image->colors == 1) {
+                const uint8_t v = srcPixels[src];
+                out.bgra[dst + 0] = v;
+                out.bgra[dst + 1] = v;
+                out.bgra[dst + 2] = v;
+            }
+            else {
+                out.bgra[dst + 0] = srcPixels[src + 2];
+                out.bgra[dst + 1] = srcPixels[src + 1];
+                out.bgra[dst + 2] = srcPixels[src + 0];
+                if (image->colors == 4) {
+                    out.bgra[dst + 3] = srcPixels[src + 3];
+                    observedAlpha = observedAlpha || srcPixels[src + 3] != 255;
+                }
             }
         }
     }
 
     out.hasAlpha = observedAlpha;
-    LibRaw::dcraw_clear_mem(image);
     processor.recycle();
     return true;
 }
@@ -1039,11 +1116,14 @@ void decompressBc3Block(const uint8_t* src, uint8_t dst[64]) noexcept {
 }
 
 bool decodeBlpDxt(const uint8_t* data, size_t size, uint32_t width, uint32_t height, int dxtType, ThumbBitmap& out) {
-    const int blockBytes = dxtType == 1 ? 8 : 16;
-    const int blocksX = (static_cast<int>(width) + 3) / 4;
-    const int blocksY = (static_cast<int>(height) + 3) / 4;
-    const size_t needed = static_cast<size_t>(blocksX) * blocksY * blockBytes;
-    if (size < needed || !checkedDimensions(width, height)) {
+    if (!checkedDimensions(width, height)) {
+        return false;
+    }
+    const uint64_t blockBytes = dxtType == 1 ? 8ULL : 16ULL;
+    const uint64_t blocksX = (static_cast<uint64_t>(width) + 3ULL) / 4ULL;
+    const uint64_t blocksY = (static_cast<uint64_t>(height) + 3ULL) / 4ULL;
+    const uint64_t needed = blocksX * blocksY * blockBytes;
+    if (size < needed) {
         return false;
     }
 
@@ -1054,22 +1134,22 @@ bool decodeBlpDxt(const uint8_t* data, size_t size, uint32_t width, uint32_t hei
 
     bool observedAlpha = false;
     const uint8_t* src = data;
-    for (int by = 0; by < blocksY; ++by) {
-        for (int bx = 0; bx < blocksX; ++bx) {
+    for (uint64_t by = 0; by < blocksY; ++by) {
+        for (uint64_t bx = 0; bx < blocksX; ++bx) {
             uint8_t block[64]{};
             if (dxtType == 1) decompressBc1Block(src, block, true);
             else if (dxtType == 3) decompressBc2Block(src, block);
             else decompressBc3Block(src, block);
             src += blockBytes;
 
-            for (int py = 0; py < 4; ++py) {
-                const int y = by * 4 + py;
-                if (y >= static_cast<int>(height)) continue;
-                for (int px = 0; px < 4; ++px) {
-                    const int x = bx * 4 + px;
-                    if (x >= static_cast<int>(width)) continue;
+            for (uint64_t py = 0; py < 4; ++py) {
+                const uint64_t y = by * 4 + py;
+                if (y >= height) continue;
+                for (uint64_t px = 0; px < 4; ++px) {
+                    const uint64_t x = bx * 4 + px;
+                    if (x >= width) continue;
                     const size_t srcOffset = static_cast<size_t>(py * 4 + px) * 4ULL;
-                    const size_t dstOffset = (static_cast<size_t>(y) * width + x) * 4ULL;
+                    const size_t dstOffset = (static_cast<size_t>(y) * width + static_cast<size_t>(x)) * 4ULL;
                     out.bgra[dstOffset + 0] = block[srcOffset + 0];
                     out.bgra[dstOffset + 1] = block[srcOffset + 1];
                     out.bgra[dstOffset + 2] = block[srcOffset + 2];
@@ -1140,10 +1220,17 @@ bool decodeBlpRawBgra(const uint8_t* pixels, size_t size, uint32_t width, uint32
 }
 
 bool decodeBlpJpeg(const uint8_t* header, size_t headerSize, const uint8_t* body, size_t bodySize, ThumbBitmap& out) {
+    constexpr size_t kMaxBlpJpegBytes = 64ULL << 20;
+    if (headerSize > kMaxBlpJpegBytes || bodySize > kMaxBlpJpegBytes - headerSize || headerSize + bodySize < 2) {
+        return false;
+    }
     std::vector<uint8_t> jpeg;
     jpeg.reserve(headerSize + bodySize);
     jpeg.insert(jpeg.end(), header, header + headerSize);
     jpeg.insert(jpeg.end(), body, body + bodySize);
+    if (jpeg[0] != 0xFF || jpeg[1] != 0xD8) {
+        return false;
+    }
     return decodeWic(jpeg, out) || decodeStb(jpeg, out);
 }
 
@@ -1215,8 +1302,10 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
                 alphaSize = mipSize - pixelCount;
             }
 
+            std::array<uint32_t, 256> palette{};
+            std::memcpy(palette.data(), data.data() + paletteOffset, paletteBytes);
             return decodeBlpPalette(mipData, mipSize, alphaData, alphaSize, alphaDepth,
-                reinterpret_cast<const uint32_t*>(data.data() + paletteOffset), header.width, header.height, out);
+                palette.data(), header.width, header.height, out);
         }
 
         return false;
@@ -1253,8 +1342,10 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
                 alphaSize = mipSize - pixelCount;
             }
 
+            std::array<uint32_t, 256> palette{};
+            std::memcpy(palette.data(), data.data() + paletteOffset, paletteBytes);
             return decodeBlpPalette(mipData, mipSize, alphaData, alphaSize, header.alphaDepth,
-                reinterpret_cast<const uint32_t*>(data.data() + paletteOffset), header.width, header.height, out);
+                palette.data(), header.width, header.height, out);
         }
 
         if (header.encoding == 2) {
@@ -1285,8 +1376,16 @@ bool decodeBlp(std::span<const uint8_t> data, ThumbBitmap& out) {
 }
 
 bool decodeSvg(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& out) {
+    // lunasvg 不接受前置 UTF-8 BOM，在喂入前剥离。
+    if (data.size() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
+        data = data.subspan(3);
+    }
+    if (data.empty()) {
+        return false;
+    }
     const auto document = lunasvg::Document::loadFromData(reinterpret_cast<const char*>(data.data()), data.size());
-    if (!document || document->width() <= 0.0f || document->height() <= 0.0f) {
+    if (!document || !std::isfinite(document->width()) || !std::isfinite(document->height()) ||
+        document->width() <= 0.0f || document->height() <= 0.0f) {
         return false;
     }
 
@@ -1387,7 +1486,7 @@ bool decodePfm(std::span<const uint8_t> data, ThumbBitmap& out) {
     if (!parsePfmToken(data, offset, token)) return false;
     float scale = std::strtof(token.c_str(), nullptr);
 
-    if (width <= 0 || height <= 0 || scale == 0.0f ||
+    if (width <= 0 || height <= 0 || !std::isfinite(scale) || scale == 0.0f ||
         !checkedDimensions(static_cast<uint32_t>(width), static_cast<uint32_t>(height))) {
         return false;
     }
@@ -1409,7 +1508,8 @@ bool decodePfm(std::span<const uint8_t> data, ThumbBitmap& out) {
 
     const uint8_t* samples = data.data() + offset;
     for (int y = 0; y < height; ++y) {
-        const int sourceY = bigEndian ? y : (height - 1 - y);
+        // PFM 规范：扫描线恒为自底向上存储；scale 符号只表示浮点字节序。
+        const int sourceY = height - 1 - y;
         for (int x = 0; x < width; ++x) {
             const size_t srcPixel = (static_cast<size_t>(sourceY) * width + x) * channels;
             const size_t dst = (static_cast<size_t>(y) * width + x) * 4ULL;
@@ -1505,6 +1605,217 @@ bool decodeWic(std::span<const uint8_t> data, ThumbBitmap& out) {
     return true;
 }
 
+// 为走 OpenCV 解码的格式（EXR / JP2 / RAS / PNM）在解码前做容器头尺寸预检，拦截超大尺寸 OOM。
+bool precheckOpenCvDimensions(Format format, std::span<const uint8_t> data) noexcept {
+    if (format == Format::Ras) {
+        if (data.size() < 32) return false;
+        const uint32_t w = readBe32At(data.data() + 4);
+        const uint32_t h = readBe32At(data.data() + 8);
+        return checkedDimensions(w, h);
+    }
+    if (format == Format::Jp2) {
+        const size_t scanLimit = std::min<size_t>(data.size(), 1024);
+        for (size_t i = 0; i + 16 <= scanLimit; ++i) {
+            if (data[i] == 'i' && data[i + 1] == 'h' && data[i + 2] == 'd' && data[i + 3] == 'r') {
+                const uint32_t h = readBe32At(data.data() + i + 4);
+                const uint32_t w = readBe32At(data.data() + i + 8);
+                return checkedDimensions(w, h);
+            }
+        }
+        return true;
+    }
+    if (format == Format::Exr) {
+        static constexpr char kDataWindowAttr[] = "dataWindow\0box2i\0";
+        constexpr size_t kAttrLen = sizeof(kDataWindowAttr) - 1;
+        const size_t scanLimit = std::min<size_t>(data.size(), 65536);
+        for (size_t i = 8; i + kAttrLen + 20 <= scanLimit; ++i) {
+            if (std::memcmp(data.data() + i, kDataWindowAttr, kAttrLen) == 0) {
+                const size_t pos = i + kAttrLen;
+                const uint32_t attrSize = readLe32(data.data() + pos);
+                if (attrSize == 16) {
+                    const int32_t xMin = static_cast<int32_t>(readLe32(data.data() + pos + 4));
+                    const int32_t yMin = static_cast<int32_t>(readLe32(data.data() + pos + 8));
+                    const int32_t xMax = static_cast<int32_t>(readLe32(data.data() + pos + 12));
+                    const int32_t yMax = static_cast<int32_t>(readLe32(data.data() + pos + 16));
+                    const int64_t w64 = static_cast<int64_t>(xMax) - static_cast<int64_t>(xMin) + 1;
+                    const int64_t h64 = static_cast<int64_t>(yMax) - static_cast<int64_t>(yMin) + 1;
+                    return w64 > 0 && h64 > 0 && w64 <= kMaxThumbDimension && h64 <= kMaxThumbDimension &&
+                        checkedDimensions(static_cast<uint32_t>(w64), static_cast<uint32_t>(h64));
+                }
+                break;
+            }
+        }
+        return true;
+    }
+    if (format == Format::Pnm) {
+        if (data.size() < 3 || data[0] != 'P') return false;
+        if (data[1] >= '1' && data[1] <= '6') {
+            size_t offset = 2;
+            std::string tokW, tokH;
+            if (!parsePfmToken(data, offset, tokW) || !parsePfmToken(data, offset, tokH))
+                return false;
+            const long long w = std::atoll(tokW.c_str());
+            const long long h = std::atoll(tokH.c_str());
+            return w > 0 && h > 0 && w <= kMaxThumbDimension && h <= kMaxThumbDimension &&
+                checkedDimensions(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+        }
+        if (data[1] == '7') {
+            // PAM 头按行提供 WIDTH / HEIGHT，直到 ENDHDR
+            const size_t limit = std::min<size_t>(data.size(), 4096);
+            std::string_view header(reinterpret_cast<const char*>(data.data()), limit);
+            long long w = 0, h = 0;
+            size_t pos = 0;
+            while (pos < header.size()) {
+                size_t nl = header.find('\n', pos);
+                if (nl == std::string_view::npos) nl = header.size();
+                std::string_view line = header.substr(pos, nl - pos);
+                pos = nl + 1;
+                if (line.starts_with("WIDTH ")) w = std::atoll(std::string(line.substr(6)).c_str());
+                else if (line.starts_with("HEIGHT ")) h = std::atoll(std::string(line.substr(7)).c_str());
+                else if (line.starts_with("ENDHDR")) break;
+            }
+            if (w > 0 && h > 0) {
+                return w <= kMaxThumbDimension && h <= kMaxThumbDimension &&
+                    checkedDimensions(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+            }
+        }
+    }
+    return true;
+}
+
+uint8_t toneMapLinearToSrgbByte(double v) noexcept {
+    if (!std::isfinite(v) || v <= 0.0) {
+        return 0;
+    }
+    const double mapped = v / (1.0 + v);
+    const double srgb = std::pow(mapped, 1.0 / 2.2);
+    return static_cast<uint8_t>(std::clamp(std::lround(srgb * 255.0), 0L, 255L));
+}
+
+bool decodeOpenCv(Format format, std::span<const uint8_t> data, ThumbBitmap& out) {
+    if (data.empty() || data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        return false;
+    }
+    if (!precheckOpenCvDimensions(format, data)) {
+        return false;
+    }
+
+    if (format == Format::Exr) {
+        // OpenCV 默认关闭 grfmt_exr；本函数已先校验 EXR dataWindow 尺寸上限，在 DLL 私有 CRT 内启用一次即可。
+        static const bool exrEnabled = []() {
+            return _putenv_s("OPENCV_IO_ENABLE_OPENEXR", "1") == 0;
+        }();
+        (void)exrEnabled;
+    }
+
+    cv::Mat img = cv::imdecode(
+        cv::Mat(1, static_cast<int>(data.size()), CV_8UC1, const_cast<uint8_t*>(data.data())),
+        cv::IMREAD_UNCHANGED);
+    if (img.empty() || img.cols <= 0 || img.rows <= 0 ||
+        !checkedDimensions(static_cast<uint32_t>(img.cols), static_cast<uint32_t>(img.rows))) {
+        return false;
+    }
+
+    const int channels = img.channels();
+    if (channels != 1 && channels != 3 && channels != 4) {
+        return false;
+    }
+
+    const uint32_t width = static_cast<uint32_t>(img.cols);
+    const uint32_t height = static_cast<uint32_t>(img.rows);
+    out.width = width;
+    out.height = height;
+    out.bgra.assign(static_cast<size_t>(width) * height * 4ULL, 255);
+
+    bool observedAlpha = false;
+    const int depth = img.depth();
+    if (depth == CV_8U) {
+        for (uint32_t y = 0; y < height; ++y) {
+            const uint8_t* src = img.ptr<uint8_t>(static_cast<int>(y));
+            uint8_t* dst = out.bgra.data() + static_cast<size_t>(y) * width * 4ULL;
+            for (uint32_t x = 0; x < width; ++x) {
+                const uint8_t* px = src + static_cast<size_t>(x) * channels;
+                uint8_t* d = dst + static_cast<size_t>(x) * 4ULL;
+                if (channels == 1) {
+                    d[0] = d[1] = d[2] = px[0];
+                    d[3] = 255;
+                }
+                else {
+                    d[0] = px[0];
+                    d[1] = px[1];
+                    d[2] = px[2];
+                    d[3] = channels == 4 ? px[3] : 255;
+                    observedAlpha = observedAlpha || d[3] != 255;
+                }
+            }
+        }
+        out.hasAlpha = observedAlpha;
+        return true;
+    }
+
+    if (depth == CV_16U) {
+        for (uint32_t y = 0; y < height; ++y) {
+            const uint16_t* src = img.ptr<uint16_t>(static_cast<int>(y));
+            uint8_t* dst = out.bgra.data() + static_cast<size_t>(y) * width * 4ULL;
+            for (uint32_t x = 0; x < width; ++x) {
+                const uint16_t* px = src + static_cast<size_t>(x) * channels;
+                uint8_t* d = dst + static_cast<size_t>(x) * 4ULL;
+                if (channels == 1) {
+                    d[0] = d[1] = d[2] = static_cast<uint8_t>(px[0] >> 8);
+                    d[3] = 255;
+                }
+                else {
+                    d[0] = static_cast<uint8_t>(px[0] >> 8);
+                    d[1] = static_cast<uint8_t>(px[1] >> 8);
+                    d[2] = static_cast<uint8_t>(px[2] >> 8);
+                    d[3] = channels == 4 ? static_cast<uint8_t>(px[3] >> 8) : 255;
+                    observedAlpha = observedAlpha || d[3] != 255;
+                }
+            }
+        }
+        out.hasAlpha = observedAlpha;
+        return true;
+    }
+
+    if (depth == CV_32F || depth == CV_64F) {
+        const auto readSample = [&](int y, size_t idx) -> double {
+            return depth == CV_32F ? static_cast<double>(img.ptr<float>(y)[idx]) : img.ptr<double>(y)[idx];
+        };
+        for (uint32_t y = 0; y < height; ++y) {
+            uint8_t* dst = out.bgra.data() + static_cast<size_t>(y) * width * 4ULL;
+            for (uint32_t x = 0; x < width; ++x) {
+                const size_t base = static_cast<size_t>(x) * channels;
+                uint8_t* d = dst + static_cast<size_t>(x) * 4ULL;
+                if (channels == 1) {
+                    const uint8_t v = toneMapLinearToSrgbByte(readSample(static_cast<int>(y), base));
+                    d[0] = d[1] = d[2] = v;
+                    d[3] = 255;
+                }
+                else {
+                    d[0] = toneMapLinearToSrgbByte(readSample(static_cast<int>(y), base + 0));
+                    d[1] = toneMapLinearToSrgbByte(readSample(static_cast<int>(y), base + 1));
+                    d[2] = toneMapLinearToSrgbByte(readSample(static_cast<int>(y), base + 2));
+                    if (channels == 4) {
+                        const double a = readSample(static_cast<int>(y), base + 3);
+                        d[3] = std::isfinite(a)
+                            ? static_cast<uint8_t>(std::clamp(std::lround(a * 255.0), 0L, 255L))
+                            : 255;
+                        observedAlpha = observedAlpha || d[3] != 255;
+                    }
+                    else {
+                        d[3] = 255;
+                    }
+                }
+            }
+        }
+        out.hasAlpha = observedAlpha;
+        return true;
+    }
+
+    out = {};
+    return false;
+}
+
 bool decodeThumbnailInternal(std::span<const uint8_t> data, uint32_t maxEdge, ThumbBitmap& out, int depth) noexcept {
     out = {};
     if (depth > 2) {
@@ -1587,7 +1898,7 @@ bool decodeThumbnailInternal(std::span<const uint8_t> data, uint32_t maxEdge, Th
             return decodeWp2(data, out);
         case Format::Psd: {
             jark::PsdBitmap bitmap;
-            if (!jark::decodePsdComposite(data, bitmap, 512ULL * 1024 * 1024) ||
+            if (!jark::decodePsdComposite(data, bitmap, kMaxThumbPixels) ||
                 !checkedDimensions(bitmap.width, bitmap.height))
                 return false;
             out.width = bitmap.width;
@@ -1610,17 +1921,26 @@ bool decodeThumbnailInternal(std::span<const uint8_t> data, uint32_t maxEdge, Th
             return decodeDds(data, out);
         case Format::Lep:
             return decodeLep(data, out);
+        case Format::Exr:
+            return decodeOpenCv(Format::Exr, data, out);
+        case Format::Jp2:
+            return decodeOpenCv(Format::Jp2, data, out);
+        case Format::Ras:
+            return decodeOpenCv(Format::Ras, data, out);
+        case Format::Sr:
+            return decodeOpenCv(Format::Sr, data, out);
+        case Format::Pnm:
+            return decodeStb(data, out) || decodeOpenCv(Format::Pnm, data, out);
         case Format::Tga:
         case Format::Hdr:
         case Format::Pic:
-        case Format::Pnm:
             return decodeStb(data, out);
         case Format::Jxr:
         case Format::RawTiff:
             return decodeRaw(data, out) || decodeWic(data, out);
         default:
             return decodeWic(data, out) || decodeStb(data, out) || decodeWp2(data, out) ||
-                decodeLep(data, out) || decodeRaw(data, out);
+                decodeLep(data, out) || decodeRaw(data, out) || decodeOpenCv(Format::Unknown, data, out);
         }
     }
     catch (...) {

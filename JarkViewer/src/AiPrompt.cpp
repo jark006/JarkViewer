@@ -15,9 +15,11 @@ namespace {
 
     constexpr std::array<uint8_t, 8> PNG_SIGNATURE{ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
 
-    // AI 生图参数块的体积上限，避免异常文件撑爆内存
+    // AI 生图参数块的体积与数量上限，避免多块 zTXt/iTXt 炸弹撑爆内存
     constexpr size_t MAX_TEXT_CHUNK_BYTES = 8u << 20;
     constexpr size_t MAX_INFLATE_BYTES = 16u << 20;
+    constexpr size_t MAX_TOTAL_TEXT_BYTES = 16u << 20;
+    constexpr size_t MAX_TEXT_CHUNKS = 256;
 
     uint32_t readBe32(std::span<const uint8_t> data, size_t offset) {
         return (static_cast<uint32_t>(data[offset]) << 24) |
@@ -30,10 +32,11 @@ namespace {
         return jarkUtils::wstringToUtf8(jarkUtils::latin1ToWstring(text));
     }
 
-    // zlib 解压（zTXt / iTXt 压缩文本），输出上限 MAX_INFLATE_BYTES
-    std::optional<std::string> inflateZlib(std::span<const uint8_t> input) {
-        if (input.empty())
+    // zlib 解压（zTXt / iTXt 压缩文本），受限于单块与全局剩余字节预算
+    std::optional<std::string> inflateZlib(std::span<const uint8_t> input, size_t maxOutputBytes) {
+        if (input.empty() || maxOutputBytes == 0 || input.size() > static_cast<size_t>((std::numeric_limits<uInt>::max)()))
             return std::nullopt;
+        const size_t limit = (std::min)(maxOutputBytes, MAX_INFLATE_BYTES);
 
         z_stream stream{};
         stream.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(input.data()));
@@ -57,10 +60,15 @@ namespace {
             }
 
             const size_t produced = buffer.size() - stream.avail_out;
-            if (produced > 0)
+            if (produced > 0) {
+                if (produced > limit - output.size()) {
+                    inflateEnd(&stream);
+                    return std::nullopt;
+                }
                 output.append(buffer.data(), produced);
+            }
 
-            if (output.size() > MAX_INFLATE_BYTES || status == Z_BUF_ERROR) {
+            if (status == Z_BUF_ERROR) {
                 inflateEnd(&stream);
                 return std::nullopt;
             }
@@ -84,15 +92,14 @@ namespace {
             return chunks;
         }
 
+        size_t totalTextBytes = 0;
         size_t position = PNG_SIGNATURE.size();
         while (position + 12 <= data.size()) {
             const uint32_t length = readBe32(data, position);
             const char* type = reinterpret_cast<const char*>(data.data() + position + 4);
 
-            if (length > MAX_TEXT_CHUNK_BYTES || length > data.size() - position - 12)
-                break; // 长度异常或越界，停止解析
-
-            const std::span<const uint8_t> payload = data.subspan(position + 8, length);
+            if (length > data.size() - position - 12)
+                break; // 越界截断，停止解析
 
             if (std::memcmp(type, "IEND", 4) == 0)
                 break;
@@ -101,16 +108,23 @@ namespace {
                 std::memcmp(type, "zTXt", 4) == 0 ||
                 std::memcmp(type, "iTXt", 4) == 0;
 
-            if (isText && !payload.empty()) {
-                // keyword 以 '\0' 结尾
-                const auto terminator = std::find(payload.begin(), payload.end(), uint8_t{ 0 });
-                if (terminator != payload.end()) {
-                    const size_t keywordLength = static_cast<size_t>(terminator - payload.begin());
-                    if (keywordLength > 79) {
-                        position += 12 + length;
-                        continue; // PNG 规范：keyword 最长 79 字节
-                    }
+            // 仅跳过非文本块或单块超限的文本块，绝不在超大 IDAT 上提前中断导致丢弃尾部的 AI 提示词。
+            if (!isText || length == 0 || length > MAX_TEXT_CHUNK_BYTES) {
+                position += 12 + static_cast<size_t>(length);
+                continue;
+            }
 
+            if (chunks.size() >= MAX_TEXT_CHUNKS || totalTextBytes >= MAX_TOTAL_TEXT_BYTES)
+                break;
+
+            const std::span<const uint8_t> payload = data.subspan(position + 8, length);
+            const size_t remainingBudget = MAX_TOTAL_TEXT_BYTES - totalTextBytes;
+
+            // keyword 以 '\0' 结尾
+            const auto terminator = std::find(payload.begin(), payload.end(), uint8_t{ 0 });
+            if (terminator != payload.end()) {
+                const size_t keywordLength = static_cast<size_t>(terminator - payload.begin());
+                if (keywordLength <= 79) {
                     PngTextChunk chunk;
                     chunk.keyword = std::string(
                         reinterpret_cast<const char*>(payload.data()), keywordLength);
@@ -118,11 +132,13 @@ namespace {
                     const std::span<const uint8_t> rest = payload.subspan(keywordLength + 1);
 
                     if (std::memcmp(type, "tEXt", 4) == 0) {
-                        chunk.text = latin1ToUtf8(std::string_view(
-                            reinterpret_cast<const char*>(rest.data()), rest.size()));
+                        if (rest.size() <= remainingBudget) {
+                            chunk.text = latin1ToUtf8(std::string_view(
+                                reinterpret_cast<const char*>(rest.data()), rest.size()));
+                        }
                     }
                     else if (std::memcmp(type, "zTXt", 4) == 0 && rest.size() >= 1) {
-                        if (auto inflated = inflateZlib(rest.subspan(1)))
+                        if (auto inflated = inflateZlib(rest.subspan(1), remainingBudget))
                             chunk.text = latin1ToUtf8(*inflated);
                     }
                     else if (std::memcmp(type, "iTXt", 4) == 0 && rest.size() >= 3) {
@@ -141,22 +157,28 @@ namespace {
 
                         if (!body.empty()) {
                             if (compressed) {
-                                if (auto inflated = inflateZlib(body))
+                                if (auto inflated = inflateZlib(body, remainingBudget))
                                     chunk.text = *inflated; // iTXt 为 UTF-8
                             }
-                            else {
+                            else if (body.size() <= remainingBudget) {
                                 chunk.text = std::string(
                                     reinterpret_cast<const char*>(body.data()), body.size());
                             }
                         }
                     }
 
-                    if (!chunk.text.empty())
+                    if (!chunk.text.empty()) {
+                        if (chunk.text.size() > remainingBudget) {
+                            position += 12 + static_cast<size_t>(length);
+                            continue;
+                        }
+                        totalTextBytes += chunk.text.size();
                         chunks.push_back(std::move(chunk));
+                    }
                 }
             }
 
-            position += 12 + length;
+            position += 12 + static_cast<size_t>(length);
         }
 
         return chunks;

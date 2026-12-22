@@ -135,8 +135,9 @@ namespace jark::ui {
 
         // 工具窗的内容仍由 ImGui 绘制；标题栏、移动、缩放和关闭由 Win32 负责。
         // End 必须传入业务窗口的最终可见状态，以便关闭本帧就恢复 owner。
+        // topModal=true 用于 DialogService 嵌套确认框：激活时同步禁用下层独立工具视口（如编辑器）。
         bool beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
-            ImGuiWindowFlags flags = 0, bool platformResizable = true);
+            ImGuiWindowFlags flags = 0, bool platformResizable = true, bool topModal = false);
         void endModalWindow(bool visible);
         HWND dialogOwner() const;
 
@@ -181,6 +182,8 @@ namespace jark::ui {
             int frame = -1;
             bool autoResize = false;
             bool platformResizable = true;
+            bool topModal = false;
+            bool disabledByNestedModal = false;
             bool sizing = false;
             std::optional<bool> appliedDark;
             std::optional<bool> erasedDark;

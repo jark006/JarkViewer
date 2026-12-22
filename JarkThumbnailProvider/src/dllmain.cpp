@@ -34,6 +34,7 @@ bool setRegistryValue(HKEY hKey, const std::wstring& subKey, const std::wstring&
 }
 
 std::wstring modulePath() {
+    constexpr size_t kMaxModulePathChars = 32768;
     std::wstring path(MAX_PATH, L'\0');
     DWORD chars = GetModuleFileNameW(g_instance, path.data(), static_cast<DWORD>(path.size()));
     if (chars == 0) {
@@ -41,7 +42,11 @@ std::wstring modulePath() {
     }
 
     while (chars == path.size()) {
-        path.resize(path.size() * 2);
+        if (path.size() >= kMaxModulePathChars) {
+            return {};
+        }
+        const size_t nextSize = path.size() > kMaxModulePathChars / 2 ? kMaxModulePathChars : path.size() * 2;
+        path.resize(nextSize);
         chars = GetModuleFileNameW(g_instance, path.data(), static_cast<DWORD>(path.size()));
         if (chars == 0) {
             return {};
@@ -72,39 +77,64 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** object) {
         return CLASS_E_CLASSNOTAVAILABLE;
     }
 
-    ClassFactory* factory = new (std::nothrow) ClassFactory();
-    if (!factory) {
+    try {
+        ClassFactory* factory = new (std::nothrow) ClassFactory();
+        if (!factory) {
+            return E_OUTOFMEMORY;
+        }
+
+        HRESULT hr = factory->QueryInterface(riid, object);
+        factory->Release();
+        return hr;
+    }
+    catch (const std::bad_alloc&) {
         return E_OUTOFMEMORY;
     }
-
-    HRESULT hr = factory->QueryInterface(riid, object);
-    factory->Release();
-    return hr;
+    catch (...) {
+        return E_FAIL;
+    }
 }
 
 STDAPI DllCanUnloadNow() {
-    return g_moduleRefCount == 0 ? S_OK : S_FALSE;
+    return InterlockedCompareExchange(&g_moduleRefCount, 0, 0) == 0 ? S_OK : S_FALSE;
 }
 
 STDAPI DllRegisterServer() {
-    const auto path = modulePath();
-    if (path.empty()) {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
+    try {
+        const auto path = modulePath();
+        if (path.empty()) {
+            const DWORD err = GetLastError();
+            return err != ERROR_SUCCESS ? HRESULT_FROM_WIN32(err) : E_FAIL;
+        }
 
-    const auto clsidKey = providerClsidKey();
-    const auto inprocKey = clsidKey + L"\\InprocServer32";
-    if (!setRegistryValue(HKEY_CURRENT_USER, clsidKey, L"", L"JarkViewer Thumbnail Provider") ||
-        !setRegistryValue(HKEY_CURRENT_USER, inprocKey, L"", path) ||
-        !setRegistryValue(HKEY_CURRENT_USER, inprocKey, L"ThreadingModel", L"Apartment")) {
+        const auto clsidKey = providerClsidKey();
+        const auto inprocKey = clsidKey + L"\\InprocServer32";
+        if (!setRegistryValue(HKEY_CURRENT_USER, clsidKey, L"", L"JarkViewer Thumbnail Provider") ||
+            !setRegistryValue(HKEY_CURRENT_USER, inprocKey, L"", path) ||
+            !setRegistryValue(HKEY_CURRENT_USER, inprocKey, L"ThreadingModel", L"Apartment")) {
+            return E_FAIL;
+        }
+
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+    catch (...) {
         return E_FAIL;
     }
-
-    return S_OK;
 }
 
 STDAPI DllUnregisterServer() {
-    const auto result = SHDeleteKeyW(HKEY_CURRENT_USER, providerClsidKey().c_str());
-    return (result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND) ?
-        S_OK : HRESULT_FROM_WIN32(result);
+    try {
+        const auto result = SHDeleteKeyW(HKEY_CURRENT_USER, providerClsidKey().c_str());
+        return (result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND) ?
+            S_OK : HRESULT_FROM_WIN32(result);
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+    catch (...) {
+        return E_FAIL;
+    }
 }

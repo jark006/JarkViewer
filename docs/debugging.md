@@ -42,7 +42,7 @@ pwsh tools/list_windows.ps1 -ProcessId <pid>
 稳定复现的问题可用 cdb 附着：
 
 ```powershell
-pwsh tools/catch_crash.ps1 -Exe x64/Release/JarkViewer.exe -AppArgs="--probe --video-test a.mp4 --out r.txt" -Dump "$env:TEMP/crash.dmp"
+pwsh tools/catch_crash.ps1 -Exe x64/Release/JarkViewer.exe -AppArgs @("--probe", "--video-test", "a.mp4", "--out", "r.txt") -Dump "$env:TEMP/crash.dmp"
 ```
 
 附着本身可能掩盖时序竞态；间歇性开关/seek 崩溃优先让探针进程自行落 dump，再离线分析：

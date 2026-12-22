@@ -31,7 +31,18 @@ namespace {
     std::wstring pathKey(const std::filesystem::path& path) {
         std::error_code error;
         auto normalized = std::filesystem::weakly_canonical(path, error);
-        std::wstring key = (error ? std::filesystem::absolute(path).lexically_normal() : normalized).wstring();
+        std::filesystem::path resolved;
+        if (error) {
+            std::error_code absError;
+            resolved = std::filesystem::absolute(path, absError);
+            if (absError)
+                resolved = path;
+            resolved = resolved.lexically_normal();
+        }
+        else {
+            resolved = std::move(normalized);
+        }
+        std::wstring key = resolved.wstring();
         std::transform(key.begin(), key.end(), key.begin(), ::towlower);
         return key;
     }
@@ -189,24 +200,26 @@ bool processImageFile(const std::wstring& sourcePath, const std::wstring& target
         }
     }
 
-    // 图像调整（与打印/编辑页同一套参数与实现）
-    if (options.applyAdjustments) {
+    // 图像调整（与打印/编辑页同一套参数与实现）：仅作用于转换任务，避免跨任务字段污染
+    if (options.task == BatchTask::Convert && options.applyAdjustments) {
         applyImageAdjustments(image, options.brightness, options.contrast,
             options.colorMode, options.invertColors);
     }
 
-    // 旋转与翻转
-    if (options.rotationDegrees == 90)
-        cv::rotate(image, image, cv::ROTATE_90_CLOCKWISE);
-    else if (options.rotationDegrees == 180)
-        cv::rotate(image, image, cv::ROTATE_180);
-    else if (options.rotationDegrees == 270)
-        cv::rotate(image, image, cv::ROTATE_90_COUNTERCLOCKWISE);
+    // 旋转与翻转：仅作用于旋转任务，避免切换标签页后意外混入旋转/翻转
+    if (options.task == BatchTask::Rotate) {
+        if (options.rotationDegrees == 90)
+            cv::rotate(image, image, cv::ROTATE_90_CLOCKWISE);
+        else if (options.rotationDegrees == 180)
+            cv::rotate(image, image, cv::ROTATE_180);
+        else if (options.rotationDegrees == 270)
+            cv::rotate(image, image, cv::ROTATE_90_COUNTERCLOCKWISE);
 
-    if (options.flipHorizontal)
-        cv::flip(image, image, 1);
-    if (options.flipVertical)
-        cv::flip(image, image, 0);
+        if (options.flipHorizontal)
+            cv::flip(image, image, 1);
+        if (options.flipVertical)
+            cv::flip(image, image, 0);
+    }
 
     // 输出目录与扩展名
     const std::filesystem::path target(targetPath);

@@ -20,6 +20,6 @@ struct PsdBitmap {
 // 优先读取“最大兼容性”合成图；Version Info 明确标记未保存合成图时，合成普通
 // RGB 图层。支持 8/16 位及 Raw / PackBits / ZIP / ZIP prediction。
 bool decodePsdComposite(std::span<const uint8_t> data, PsdBitmap& out,
-    size_t maxPixels = (std::numeric_limits<size_t>::max)() / 8);
+    size_t maxPixels = 128ULL * 1024ULL * 1024ULL);
 
 }

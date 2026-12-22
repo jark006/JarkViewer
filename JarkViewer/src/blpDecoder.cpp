@@ -115,23 +115,36 @@ void blpDecoder::decompressBC3Block(const uint8_t* src, uint8_t dst[64]) {
 }
 
 
+namespace {
+constexpr uint32_t kMaxBlpEdge = 65536;
+constexpr uint64_t kMaxBlpPixels = 64ULL * 1024ULL * 1024ULL; // 64M pixels (256 MiB BGRA)
+constexpr size_t kMaxBlpJpegBytes = 64ULL << 20;
+
+bool validBlpDimensions(uint32_t width, uint32_t height) noexcept {
+    return width > 0 && height > 0 && width <= kMaxBlpEdge && height <= kMaxBlpEdge &&
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) <= kMaxBlpPixels;
+}
+} // namespace
+
 cv::Mat blpDecoder::decompressDXT(BufView  data, uint32_t width, uint32_t height, int dxtType) {
-    if (width == 0 || height == 0) {
-        JARK_LOG("[ERROR] BLP DXT{}: zero image dimension ({}x{})", dxtType, width, height);
+    if (!validBlpDimensions(width, height)) {
+        JARK_LOG("[ERROR] BLP DXT{}: invalid image dimension ({}x{})", dxtType, width, height);
         return {};
     }
 
-    const int    blockBytes = (dxtType == 1) ? 8 : 16;
-    const int    blocksX = (static_cast<int>(width) + 3) / 4;
-    const int    blocksY = (static_cast<int>(height) + 3) / 4;
-    const size_t needed = static_cast<size_t>(blocksX) * blocksY * blockBytes;
+    const uint64_t blockBytes = (dxtType == 1) ? 8ULL : 16ULL;
+    const uint64_t blocksX64 = (static_cast<uint64_t>(width) + 3ULL) / 4ULL;
+    const uint64_t blocksY64 = (static_cast<uint64_t>(height) + 3ULL) / 4ULL;
+    const uint64_t needed64 = blocksX64 * blocksY64 * blockBytes;
 
-    if (data.size < needed) {
+    if (data.size < needed64) {
         JARK_LOG("[ERROR] BLP DXT{}: data too small ({} < {} bytes needed)",
-            dxtType, data.size, needed);
+            dxtType, data.size, needed64);
         return {};
     }
 
+    const int blocksX = static_cast<int>(blocksX64);
+    const int blocksY = static_cast<int>(blocksY64);
     cv::Mat result(static_cast<int>(height), static_cast<int>(width), CV_8UC4);
 
     const uint8_t* src = data.data;
@@ -178,6 +191,10 @@ cv::Mat blpDecoder::decodePalette(const uint8_t* indices,
     uint32_t        width,
     uint32_t        height) {
 
+    if (!validBlpDimensions(width, height)) {
+        JARK_LOG("[ERROR] BLP palette: invalid dimensions ({}x{})", width, height);
+        return {};
+    }
     const size_t pixelCount = static_cast<size_t>(width) * height;
     if (indexCount < pixelCount) {
         JARK_LOG("[ERROR] BLP palette: index buffer too small ({} < {} pixels)",
@@ -225,14 +242,30 @@ cv::Mat blpDecoder::decodePalette(const uint8_t* indices,
 }
 
 cv::Mat blpDecoder::decodeJPEG(const uint8_t* header, size_t headerLen, const uint8_t* body, size_t bodyLen) {
+    if (headerLen > kMaxBlpJpegBytes || bodyLen > kMaxBlpJpegBytes - headerLen) {
+        JARK_LOG("[ERROR] BLP1 JPEG: payload too large ({} + {})", headerLen, bodyLen);
+        return {};
+    }
+    const size_t totalLen = headerLen + bodyLen;
+    if (totalLen < 2) {
+        JARK_LOG("[ERROR] BLP1 JPEG: payload too small");
+        return {};
+    }
     std::vector<uint8_t> jpegBuf;
-    jpegBuf.reserve(headerLen + bodyLen);
-    jpegBuf.insert(jpegBuf.end(), header, header + headerLen);
-    jpegBuf.insert(jpegBuf.end(), body, body + bodyLen);
+    jpegBuf.reserve(totalLen);
+    if (headerLen > 0) jpegBuf.insert(jpegBuf.end(), header, header + headerLen);
+    if (bodyLen > 0) jpegBuf.insert(jpegBuf.end(), body, body + bodyLen);
+
+    // 校验 JPEG SOI (0xFF 0xD8)，防止内嵌 16-bit PNG / 32-bit EXR 混入产生非 CV_8U 矩阵。
+    if (jpegBuf[0] != 0xFF || jpegBuf[1] != 0xD8) {
+        JARK_LOG("[ERROR] BLP1 JPEG: missing JPEG SOI marker");
+        return {};
+    }
 
     cv::Mat decoded = cv::imdecode(jpegBuf, cv::IMREAD_UNCHANGED);
-    if (decoded.empty()) {
-        JARK_LOG("[ERROR] BLP1 JPEG: cv::imdecode failed");
+    if (decoded.empty() || decoded.depth() != CV_8U ||
+        !validBlpDimensions(static_cast<uint32_t>(decoded.cols), static_cast<uint32_t>(decoded.rows))) {
+        JARK_LOG("[ERROR] BLP1 JPEG: cv::imdecode failed or invalid depth/dimensions");
         return {};
     }
 
@@ -267,7 +300,7 @@ cv::Mat blpDecoder::decodeBLP1(BufView buf) {
 
     const uint32_t width = hdr->width;
     const uint32_t height = hdr->height;
-    if (width == 0 || height == 0 || width > 65536 || height > 65536) {
+    if (!validBlpDimensions(width, height)) {
         JARK_LOG("[ERROR] BLP1: invalid image dimensions ({}x{})", width, height);
         return {};
     }
@@ -375,7 +408,7 @@ cv::Mat blpDecoder::decodeBLP2(BufView buf) {
 
     const uint32_t width = hdr->width;
     const uint32_t height = hdr->height;
-    if (width == 0 || height == 0 || width > 65536 || height > 65536) {
+    if (!validBlpDimensions(width, height)) {
         JARK_LOG("[ERROR] BLP2: invalid image dimensions ({}x{})", width, height);
         return {};
     }

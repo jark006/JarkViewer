@@ -14,6 +14,7 @@
 #include "ImageDatabase.h"
 #include "MappedFileReader.h"
 #include "FormatSniffer.h"
+#include "PackedImage.h"
 
 #include <algorithm>
 #include <array>
@@ -721,9 +722,28 @@ cv::Mat decodeLocalThumbnail(ImageDatabase& database, const std::wstring& path) 
     ImageAsset asset;
     try { asset = database.myLoader(path); } catch (...) { return {}; }
     if (ImageDatabase::isDecodeFailed(asset)) return {};
-    // 动图取第一帧；EXIF 方向已由各解码分支按查看器同一策略应用。
-    const cv::Mat& source = !asset.primaryFrame.empty() ? asset.primaryFrame : asset.frames.front();
-    return thumbnailImage(source);
+    // 动图取第一帧；巨幅压缩图可能仅含 displayPyramid/packedImage 而无 primaryFrame/frames，绝不盲取 frames.front()。
+    if (!asset.primaryFrame.empty())
+        return thumbnailImage(asset.primaryFrame);
+    if (!asset.displayPyramid.empty()) {
+        for (auto it = asset.displayPyramid.rbegin(); it != asset.displayPyramid.rend(); ++it) {
+            if (!it->empty() && (std::max)(it->cols, it->rows) >= static_cast<int>(kEdge))
+                return thumbnailImage(*it);
+        }
+        if (!asset.displayPyramid.front().empty())
+            return thumbnailImage(asset.displayPyramid.front());
+    }
+    if (!asset.frames.empty())
+        return thumbnailImage(asset.frames.front());
+    if (asset.packedImage) {
+        const cv::Size packedSize = asset.packedImage->size();
+        constexpr uint64_t kMaxLocalPackedPixels = 64ULL * 1024ULL * 1024ULL;
+        if (packedSize.width > 0 && packedSize.height > 0 &&
+            static_cast<uint64_t>(packedSize.width) * static_cast<uint64_t>(packedSize.height) <= kMaxLocalPackedPixels) {
+            return thumbnailImage(asset.packedImage->decodeAll());
+        }
+    }
+    return {};
 }
 
 struct ShellResult {
@@ -955,7 +975,8 @@ void runDecode(const std::shared_ptr<ServiceState>& state) {
     try {
         const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED); // WIC 兜底解码需要 COM
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); // 不抢查看大图的前台解码
-        ImageDatabase database;
+        // 同步调用 myLoader 不需要缓存预读线程，避免脱离线程退出时在 loader lock 下 join 死锁。
+        ImageDatabase database(false);
         for (;;) {
             ShellTask task;
             {

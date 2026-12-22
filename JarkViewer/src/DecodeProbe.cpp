@@ -1,4 +1,5 @@
 #include "AdditionalImageFormats.h"
+#include "AiPrompt.h"
 #include "DecodeProbe.h"
 #include "tinyxml2.h"
 
@@ -494,6 +495,37 @@ namespace {
         const auto rotated = cv::imdecode(read(aPng), cv::IMREAD_COLOR);
         check(result.succeeded == 1 && rotated.size() == cv::Size(12, 20),
             "explicit in-place rotation still replaces the original");
+
+        // H-39 回归：切换任务后残留在 BatchOptions 里的无关字段不能跨任务生效。
+        {
+            const auto scopedDir = directory / L"task-scope";
+            BatchOptions scopeOpt;
+            scopeOpt.task = BatchTask::Convert;
+            scopeOpt.outputDirectory = scopedDir.wstring();
+            scopeOpt.outputExtension = L"png";
+            scopeOpt.rotationDegrees = 90;   // Convert 必须忽略旋转与翻转
+            scopeOpt.flipHorizontal = true;
+            auto r1 = runBatch({ aJpg.wstring() }, scopeOpt);
+            const auto out1Bytes = read(scopedDir / L"same.png");
+            const auto out1 = out1Bytes.empty() ? cv::Mat{} : cv::imdecode(out1Bytes, cv::IMREAD_COLOR);
+            check(r1.succeeded == 1 && !out1.empty() && out1.size() == cv::Size(20, 12),
+                "Convert ignores leftover rotationDegrees/flip fields");
+
+            scopeOpt = {};
+            scopeOpt.task = BatchTask::Scale;
+            scopeOpt.outputDirectory = (directory / L"task-scope-scale").wstring();
+            scopeOpt.outputExtension.clear(); // 缩放保持源格式（.jpg）
+            scopeOpt.scaleMode = ScaleMode::Percent;
+            scopeOpt.scalePercent = 50;
+            scopeOpt.applyAdjustments = true; // Scale 必须忽略图像调整与旋转
+            scopeOpt.invertColors = true;
+            scopeOpt.rotationDegrees = 90;
+            auto r2 = runBatch({ aJpg.wstring() }, scopeOpt);
+            const auto out2Bytes = read(directory / L"task-scope-scale" / L"same.jpg");
+            const auto out2 = out2Bytes.empty() ? cv::Mat{} : cv::imdecode(out2Bytes, cv::IMREAD_COLOR);
+            check(r2.succeeded == 1 && !out2.empty() && out2.size() == cv::Size(10, 6) && out2.at<cv::Vec3b>(0, 0)[2] > 200,
+                "Scale ignores leftover applyAdjustments/rotationDegrees fields");
+        }
 
         options = {};
         options.outputDirectory = (directory / L"invalid-format").wstring();
@@ -2866,6 +2898,34 @@ namespace {
             }
         }
 
+        // H-27（前半段）/ H-28 回归：超大名义尺寸 + 高倍率（renderedSize > INT32_MAX）下 64 位坐标不溢出且 vectorTargetEdge 钳制安全。
+        {
+            cv::Mat tiny(16, 16, CV_8UC4, cv::Scalar(40, 120, 220, 255));
+            jark::ViewState extreme;
+            extreme.imageWidth = 100000000;
+            extreme.imageHeight = 100000000;
+            extreme.zoomBase = 1 << 16;
+            extreme.zoom = extreme.zoomBase * 30; // renderedSize = 3e9 > INT32_MAX，且 visibleW = 64/30 > 1.0
+            extreme.border = false;
+            cv::Mat canvas(64, 64, CV_8UC4, cv::Scalar(0, 0, 0, 255));
+            jark::drawImageToCanvas(tiny, canvas, extreme);
+            const cv::Vec4b center = canvas.at<cv::Vec4b>(32, 32);
+            check(center[0] == 40 && center[1] == 120 && center[2] == 220,
+                "超大名义尺寸极高缩放：64 位画布坐标不溢出");
+
+            const auto block = jark::resampleVisibleRegion(tiny, extreme, { 64, 64 });
+            check(block.valid && !block.image.empty(),
+                "超大名义尺寸极高缩放：重采样裁剪不溢出");
+
+            ImageAsset vecAsset;
+            vecAsset.vectorSource = std::make_shared<jark::VectorImage>();
+            vecAsset.vectorSource->intrinsicWidth = 4096;
+            vecAsset.vectorSource->intrinsicHeight = 4096;
+            const int targetEdge = jark::vectorTargetEdge(vecAsset, extreme.zoomBase * 1000000LL, extreme.zoomBase);
+            check(targetEdge > 0 && targetEdge <= jark::VECTOR_RASTER_MAX_EDGE,
+                std::format("矢量目标边长极高缩放不溢出：{}", targetEdge));
+        }
+
         report = std::format("---- 缩放平滑插值自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
         return report;
     }
@@ -3208,6 +3268,35 @@ namespace {
                 renamedFailure->placeholderStamp == 0, "改名：失败占位更新路径并重新绘制提示");
             check(renamedFailure && cache.bytes() == beforeFailure + renamedFailure->memoryBytes(),
                 "改名：占位路径变长后字节计量仍一致");
+        }
+
+        // H-20 / H-29 回归：无预读线程模式同步加载不挂死；loader 异常兜底不 terminate。
+        {
+            class SyncNoWorkerCache : public ImageAssetCache {
+            public:
+                SyncNoWorkerCache() : ImageAssetCache(false) {}
+                ImageAsset loader(const std::wstring&) override {
+                    ImageAsset asset;
+                    asset.primaryFrame = cv::Mat(2, 2, CV_8UC4, cv::Scalar(10, 20, 30, 255));
+                    return asset;
+                }
+            };
+            SyncNoWorkerCache syncCache;
+            auto loaded = syncCache.getSafePtr(L"sync-key");
+            check(loaded != nullptr && !loaded->primaryFrame.empty(),
+                "无预读线程缓存：getSafePtr 同步加载不阻塞");
+
+            class ThrowingCache : public ImageAssetCache {
+            public:
+                ~ThrowingCache() override { stopPreloadWorker(); }
+                ImageAsset loader(const std::wstring&) override {
+                    throw std::runtime_error("simulated decoder failure");
+                }
+            };
+            ThrowingCache throwCache;
+            auto safeResult = throwCache.getSafePtr(L"boom");
+            check(safeResult != nullptr && safeResult->primaryFrame.empty(),
+                "后台预读 loader 抛异常时安全兜底不终止进程");
         }
 
         // 用条件变量固定在途/排队次序，不靠大图耗时碰运气。析构先放行 loader 再回收线程。
@@ -3906,6 +3995,55 @@ namespace {
         }
         GlobalVar::settingParameter.UI_LANG = savedLanguage;
 
+        // H-24 回归：XPTitle 尾部 NUL 截断与 JPEG 量化表 Zigzag 质量估算精度。
+        {
+            Exiv2::ExifData xpExif;
+            const std::vector<Exiv2::byte> xpBytes{ 'H', 0, 'i', 0, 0, 0, 'X', 0 };
+            xpExif["Exif.Image.XPTitle"] = Exiv2::DataValue(xpBytes.data(), xpBytes.size(), Exiv2::invalidByteOrder, Exiv2::unsignedByte);
+            const std::string xpText = ExifParse::exifDataToString(L"xp-test.jpg", xpExif);
+            check(xpText.find("Hi") != std::string::npos && xpText.find('\0') == std::string::npos &&
+                xpText.find("HiX") == std::string::npos, "XPTitle 按首 NUL 截断且不含嵌入式 NUL", xpText);
+
+            cv::Mat sample(32, 32, CV_8UC3);
+            for (int y = 0; y < 32; ++y)
+                for (int x = 0; x < 32; ++x)
+                    sample.at<cv::Vec3b>(y, x) = cv::Vec3b(x * 7, y * 7, (x + y) * 3);
+            for (const int q : { 50, 90 }) {
+                std::vector<uint8_t> jpg;
+                cv::imencode(".jpg", sample, jpg, { cv::IMWRITE_JPEG_QUALITY, q });
+                const int est = ExifParse::jpegQualityFromBytes(jpg);
+                check(std::abs(est - q) <= 2,
+                    std::format("JPEG 量化表 Zigzag 质量估算准确（Q={}）", q), std::to_string(est));
+            }
+        }
+
+        // H-18 回归：PNG 含 >8 MiB 非文本块（IDAT）时跳过并仍提取后续 tEXt AI 提示词。
+        {
+            auto appendBe32 = [](std::vector<uint8_t>& v, uint32_t x) {
+                v.push_back(static_cast<uint8_t>(x >> 24));
+                v.push_back(static_cast<uint8_t>(x >> 16));
+                v.push_back(static_cast<uint8_t>(x >> 8));
+                v.push_back(static_cast<uint8_t>(x));
+            };
+            std::vector<uint8_t> png{ 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+            constexpr uint32_t kBigIdat = 9u * 1024u * 1024u;
+            appendBe32(png, kBigIdat);
+            png.insert(png.end(), { 'I', 'D', 'A', 'T' });
+            png.resize(png.size() + kBigIdat + 4, 0);
+            const std::string payload = std::string("parameters") + '\0' +
+                "a glowing forest\nNegative prompt: blurry\nSteps: 20, Sampler: Euler, CFG scale: 7, Seed: 42";
+            appendBe32(png, static_cast<uint32_t>(payload.size()));
+            png.insert(png.end(), { 't', 'E', 'X', 't' });
+            png.insert(png.end(), payload.begin(), payload.end());
+            appendBe32(png, 0);
+            appendBe32(png, 0);
+            png.insert(png.end(), { 'I', 'E', 'N', 'D', 0, 0, 0, 0 });
+            const auto sections = jark::extractAiPrompts(png);
+            check(!sections.empty() && sections.front().text.find("glowing forest") != std::string::npos,
+                "PNG 跳过 >8 MiB 非文本块后仍提取后续 tEXt 提示词",
+                sections.empty() ? std::string("<empty>") : sections.front().text);
+        }
+
         report = std::format("---- Exif 自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
         return report;
     }
@@ -3928,6 +4066,34 @@ namespace {
                     expected[orientation - 1][rotation],
                     std::format("EXIF {} 与查看器旋转 {} 合成", orientation, rotation));
             }
+        }
+
+        // H-10 回归：EXIF Orientation 5（主对角转置）与 7（副对角转置）像素映射与 HDR 路径完全一致。
+        {
+            ImageDatabase oriDb(false);
+            cv::Mat asymmetric(2, 3, CV_8UC3);
+            for (int y = 0; y < 2; ++y)
+                for (int x = 0; x < 3; ++x)
+                    asymmetric.at<cv::Vec3b>(y, x) = cv::Vec3b(static_cast<uint8_t>(x + 1), static_cast<uint8_t>(y + 1), 100);
+            cv::Mat ori5 = asymmetric.clone(), hdr5 = asymmetric.clone();
+            oriDb.handleExifOrientation(5, ori5);
+            jark::applyExifOrientation(5, hdr5);
+            check(ori5.size() == cv::Size(2, 3) &&
+                ori5.at<cv::Vec3b>(0, 0) == cv::Vec3b(1, 1, 100) &&
+                ori5.at<cv::Vec3b>(2, 0) == cv::Vec3b(3, 1, 100) &&
+                ori5.at<cv::Vec3b>(0, 1) == cv::Vec3b(1, 2, 100) &&
+                cv::norm(ori5, hdr5, cv::NORM_INF) == 0,
+                "EXIF 5（主对角转置）方向与 HDR 路径一致");
+
+            cv::Mat ori7 = asymmetric.clone(), hdr7 = asymmetric.clone();
+            oriDb.handleExifOrientation(7, ori7);
+            jark::applyExifOrientation(7, hdr7);
+            check(ori7.size() == cv::Size(2, 3) &&
+                ori7.at<cv::Vec3b>(0, 0) == cv::Vec3b(3, 2, 100) &&
+                ori7.at<cv::Vec3b>(2, 0) == cv::Vec3b(1, 2, 100) &&
+                ori7.at<cv::Vec3b>(0, 1) == cv::Vec3b(3, 1, 100) &&
+                cv::norm(ori7, hdr7, cv::NORM_INF) == 0,
+                "EXIF 7（副对角转置）方向与 HDR 路径一致");
         }
 
         // HEVC encoders may signal a clean-aperture crop when dimensions do not match coding blocks.
@@ -4538,6 +4704,67 @@ namespace {
             check(!analyzer.readAt(300, levels), "reset 之后取不到帧（旧位置的帧已作废）");
         }
 
+        // 6) H-33 回归：非整毫秒步长长流不累积时间戳漂移（441 样本 @ 48kHz = 9.1875ms）
+        {
+            jark::AudioSpectrumAnalyzer analyzer(kRate);
+            std::vector<int16_t> chunk(441 * 2, 0);
+            constexpr int kChunks = 600; // 600 * 9.1875ms = 5512.5ms；旧版截断 9ms 会漂移 112.5ms
+            for (int i = 0; i < kChunks; ++i) {
+                const int64_t expectedPts = (static_cast<int64_t>(i) * 441 * 1000) / kRate;
+                analyzer.push(chunk, expectedPts);
+            }
+            // 在末尾推一段 440Hz 单音（起点 ~5512ms），验证在 5750ms 能读到声音而非漂移错过
+            const int64_t toneStart = (static_cast<int64_t>(kChunks) * 441 * 1000) / kRate;
+            analyzer.push(makeSine(440.0, 300, 0.25), toneStart);
+            std::vector<float> levels(kBandCount, 0.0f);
+            const bool got = analyzer.readAt(toneStart + 250, levels);
+            check(got && levels[bandOf(analyzer, 440.0)] > 0.4f,
+                std::format("非整毫秒长流 600 批后无时间戳漂移（{}ms 电平 {:.2f}）",
+                    toneStart + 250, got ? levels[bandOf(analyzer, 440.0)] : 0.0f));
+        }
+
+        // 7) H-34 回归：ASS [V4+ Styles] 不污染 [Events] Format，且重叠字幕全部合并返回
+        {
+            const auto tmpAss = std::filesystem::temp_directory_path() /
+                std::format(L"JarkViewer-ass-test-{}.ass", GetCurrentProcessId());
+            {
+                std::ofstream out(tmpAss, std::ios::binary | std::ios::trunc);
+                out << "[V4+ Styles]\n"
+                    << "Format: Name, Fontname, Fontsize\n"
+                    << "Style: Default,Arial,20\n"
+                    << "[Events]\n"
+                    << "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    << "Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,LongLine\n"
+                    << "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,ShortLine\n";
+            }
+            jark::SubtitleTrack::Track track;
+            const bool parsed = jark::SubtitleTrack::parseFile(tmpAss, track);
+            std::error_code ec;
+            std::filesystem::remove(tmpAss, ec);
+            check(parsed && track.cues.size() == 2 && track.prefixMaxEndMs.size() == 2 &&
+                track.prefixMaxEndMs[1] == 5000,
+                "ASS 解析区分节区并构建前缀最大结束时间");
+            if (parsed) {
+                // 使用与 SubtitleTrack::cueAt 相同的前缀最大结束时间扫描验证 2500ms/4000ms 重叠行为
+                auto activeAt = [&](int64_t posMs) {
+                    std::string merged;
+                    auto it = std::upper_bound(track.cues.begin(), track.cues.end(), posMs,
+                        [](int64_t t, const jark::SubtitleTrack::Cue& c) { return t < c.startMs; });
+                    for (size_t idx = static_cast<size_t>(it - track.cues.begin()); idx > 0; --idx) {
+                        const size_t i = idx - 1;
+                        if (track.prefixMaxEndMs[i] <= posMs) break;
+                        if (track.cues[i].endMs > posMs)
+                            merged = merged.empty() ? track.cues[i].text : (track.cues[i].text + "\n" + merged);
+                    }
+                    return merged;
+                };
+                const auto at2500 = activeAt(2500);
+                const auto at4000 = activeAt(4000);
+                check(at2500 == "LongLine\nShortLine" && at4000 == "LongLine",
+                    std::format("重叠字幕在 2500ms 合并显示并在短字幕结束后保留长字幕（'{}' / '{}'）", at2500, at4000));
+            }
+        }
+
         report = std::format("---- 频谱自检：{} 通过, {} 失败 ----\n", passed, failed) + report;
         return report;
     }
@@ -4614,6 +4841,29 @@ namespace {
             constexpr std::array<float, 9> identity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
             const auto sdr = jark::encodeLinearSdr(sdrFloat, identity);
             check(sdr.at<cv::Vec3b>(0, 0) == cv::Vec3b(124, 188, 255), "linear_sdr_uses_srgb_transfer");
+
+            // H-25 回归：CV_32FC3 含 NaN/Inf 必须被清洗，极端 GainMap gamma 不产生 Inf/NaN。
+            cv::Mat dirtyFloat(4, 4, CV_32FC3, cv::Scalar(0.5f, 2.5f, 0.8f));
+            dirtyFloat.at<cv::Vec3f>(0, 0) = cv::Vec3f(std::numeric_limits<float>::quiet_NaN(),
+                std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity());
+            auto cleanedHdr = jark::tryBuildLinearHdr(dirtyFloat);
+            bool allFinite = cleanedHdr && cleanedHdr->isValid();
+            if (allFinite) {
+                const auto px = cleanedHdr->baseImage.at<cv::Vec3f>(0, 0);
+                allFinite = std::isfinite(px[0]) && std::isfinite(px[1]) && std::isfinite(px[2]);
+            }
+            check(allFinite, "linear_float_3ch_nan_inf_sanitized");
+
+            jark::GainMapMetadata extremeMeta{};
+            extremeMeta.gamma = { 1e-40f, 0.0f, std::numeric_limits<float>::quiet_NaN() };
+            extremeMeta.gainMapMin = { -1e30f, 0.0f, 0.0f };
+            extremeMeta.gainMapMax = { 1e30f, 1e30f, 1e30f };
+            extremeMeta.hdrCapacityMin = 0.0f;
+            extremeMeta.hdrCapacityMax = 1e30f;
+            const auto eval = jark::evaluateGainMapScRgb({ 0.5f, 0.5f, 0.5f }, { 0.5f, 0.5f, 0.5f },
+                extremeMeta, identity, 4.0f, 2.5f);
+            check(std::isfinite(eval[0]) && std::isfinite(eval[1]) && std::isfinite(eval[2]),
+                "gainmap_extreme_gamma_and_bounds_finite");
         }
 
         // 3b) JPEG MPF 32 位偏移/计数回绕防御（C-06）

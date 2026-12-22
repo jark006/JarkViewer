@@ -978,8 +978,10 @@ void D3D11App::OnDestroy() {
         return; // DestroyWindow 会同步送回一条 WM_DESTROY：别再存一次设置（那时窗口正在拆）
 
     m_destroying = true;
+    m_trackingMouseLeave = false;
     stopModalFramePump();
     saveSettings();
+    jarkUtils::ResetFullScreenState();
     m_fRunning = FALSE;
 
     // ImGui 必须在**窗口还活着**的时候拆掉：后端 Shutdown 会把窗口过程换回去，
@@ -1031,9 +1033,11 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return S_OK;
     }
     case WM_CONTEXTMENU: {
-        if (inputApp && inputApp->hasVisibleWindows())
+        if (!inputApp)
             return S_OK;
-        if (inputApp && !inputApp->showsContextMenu())
+        if (inputApp->hasVisibleWindows())
+            return S_OK;
+        if (!inputApp->showsContextMenu())
             return S_OK;
 
         if (lParam == -1) {
@@ -1051,11 +1055,6 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return S_OK;
     }
     }
-
-    static TRACKMOUSEEVENT tme = {
-        .cbSize = sizeof(TRACKMOUSEEVENT),
-        .dwFlags = TME_LEAVE,
-    };
 
     D3D11App* pApp = reinterpret_cast<D3D11App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!pApp)
@@ -1114,9 +1113,10 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return S_OK;
 
     case WM_MOUSEMOVE:
-        if (!tme.hwndTrack) {
-            tme.hwndTrack = hwnd;
-            TrackMouseEvent(&tme);
+        if (!pApp->m_trackingMouseLeave) {
+            TRACKMOUSEEVENT tme{ sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0 };
+            if (TrackMouseEvent(&tme))
+                pApp->m_trackingMouseLeave = true;
         }
         if (uiWantsMouse)
             return S_OK;
@@ -1124,7 +1124,7 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return S_OK;
 
     case WM_MOUSELEAVE:
-        tme.hwndTrack = NULL;
+        pApp->m_trackingMouseLeave = false;
         pApp->OnMouseLeave();
         break;
 

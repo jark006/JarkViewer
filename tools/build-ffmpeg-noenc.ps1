@@ -151,20 +151,20 @@ Write-Host ""
 
 # ---- 3. 生成并运行构建脚本 ---------------------------------------------------
 # 配置行与 vcpkg 的那份逐项对齐，只删掉 --enable-encoder=h264_qsv、末尾补 --disable-encoders
-# 与两个必须留的编码器。shell 里只写 ASCII，中文说明留在本文件的注释里。
+# 与两个必须留的编码器。路径统一通过环境变量传给 bash，避免把含特殊字符的路径直接插值进脚本。
 $bash = Join-Path $msys2 "usr\bin\bash.exe"
-$sh = @"
+$sh = @'
 set -e
 
-MSVC_BIN="`$(echo "`$VCToolsInstallDir" | /usr/bin/sed -e 's|\\\\|/|g' -e 's|^\([A-Za-z]\):|/\L\1|')bin/HostX64/x64"
-export PATH="`$MSVC_BIN:/usr/bin:$(To-UnixPath $nasmDir):$(To-UnixPath $arLibDir):`$PATH"
-export PKG_CONFIG_PATH="$(To-WinSlashPath (Join-Path $installed "lib\pkgconfig"))"
+MSVC_BIN="$(echo "$VCToolsInstallDir" | /usr/bin/sed -e 's|\\|/|g' -e 's|^\([A-Za-z]\):|/\L\1|')bin/HostX64/x64"
+export PATH="$MSVC_BIN:/usr/bin:$JV_FFMPEG_NASM_DIR:$JV_FFMPEG_AR_LIB_DIR:$PATH"
+export PKG_CONFIG_PATH="$JV_FFMPEG_PKG_CONFIG_PATH"
 
-cd "$(To-WinSlashPath $buildDir)"
+cd "$JV_FFMPEG_BUILD_DIR"
 
 echo "=== configure ==="
-sh "$(To-WinSlashPath $srcDir)/configure" \
-    --prefix="$(To-WinSlashPath (Join-Path $WorkDir "install"))" \
+sh "$JV_FFMPEG_SRC_DIR/configure" \
+    --prefix="$JV_FFMPEG_INSTALL_DIR" \
     --toolchain=msvc --enable-pic --disable-doc --enable-runtime-cpudetect --disable-autodetect \
     --target-os=win32 --enable-w32threads --enable-d3d11va --enable-d3d12va --enable-dxva2 --enable-mediafoundation \
     --cc=cl.exe --host-cc=cl.exe --cxx=cl.exe --windres=rc.exe --ld=link.exe "--ar=ar-lib lib.exe" --ranlib=: \
@@ -182,10 +182,10 @@ sh "$(To-WinSlashPath $srcDir)/configure" \
     --enable-decoder=h264_qsv \
     --disable-vaapi --disable-libzmq --disable-librubberband \
     --enable-cross-compile --extra-cflags=-DHAVE_UNISTD_H=0 \
-    --pkg-config="$(To-WinSlashPath $pkgConfig)" \
+    --pkg-config="$JV_FFMPEG_PKG_CONFIG" \
     --pkg-config-flags=--static --enable-optimizations \
     --extra-cflags=-MT --extra-cxxflags=-MT \
-    --extra-ldflags=-libpath:"$(To-WinSlashPath (Join-Path $installed "lib"))" \
+    --extra-ldflags=-libpath:"$JV_FFMPEG_LIB_DIR" \
     --arch=x86_64 --enable-asm --enable-x86asm \
     --disable-encoders \
     --enable-encoder=opus --enable-encoder=adpcm_g722
@@ -194,18 +194,30 @@ echo "=== make clean ==="
 make clean >/dev/null 2>&1 || true
 
 echo "=== make ==="
-make -j"`$(nproc)"
+make -j"$(nproc)"
 
 echo "=== done ==="
-"@
+'@
 
 $scriptFile = Join-Path $WorkDir "build.sh"
 [IO.File]::WriteAllText($scriptFile, $sh.Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
+
+if ($vcvars -match '["&|<>%^\r\n\0]') {
+    throw "vcvars64.bat 路径包含非法字符：$vcvars"
+}
 
 Write-Host "=== 构建 FFmpeg（十几分钟）===" -ForegroundColor Cyan
 cmd /c "call `"$vcvars`" >nul 2>&1 && set" | ForEach-Object {
     if ($_ -match "^([^=]+)=(.*)$") { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
 }
+$env:JV_FFMPEG_NASM_DIR = To-UnixPath $nasmDir
+$env:JV_FFMPEG_AR_LIB_DIR = To-UnixPath $arLibDir
+$env:JV_FFMPEG_PKG_CONFIG_PATH = To-WinSlashPath (Join-Path $installed "lib\pkgconfig")
+$env:JV_FFMPEG_BUILD_DIR = To-WinSlashPath $buildDir
+$env:JV_FFMPEG_SRC_DIR = To-WinSlashPath $srcDir
+$env:JV_FFMPEG_INSTALL_DIR = To-WinSlashPath (Join-Path $WorkDir "install")
+$env:JV_FFMPEG_PKG_CONFIG = To-WinSlashPath $pkgConfig
+$env:JV_FFMPEG_LIB_DIR = To-WinSlashPath (Join-Path $installed "lib")
 & $bash (To-UnixPath $scriptFile)
 if ($LASTEXITCODE -ne 0) { throw "FFmpeg 构建失败" }
 

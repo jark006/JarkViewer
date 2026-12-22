@@ -6,11 +6,8 @@
 #
 # Usage:
 #   pwsh tools/catch_crash.ps1 -Exe x64/Release/JarkViewer.exe `
-#        -AppArgs="--probe --video-test A.mp4 B.mp4 --out report.txt" `
+#        -AppArgs @("--probe", "--video-test", "A.mp4", "B.mp4", "--out", "report.txt") `
 #        -Dump "$env:TEMP\crash.dmp" -Attempts 8
-#
-# Note the `-AppArgs="..."` form: PowerShell would otherwise read a value that
-# starts with a dash (--probe) as another parameter name and fail to bind it.
 #
 # Then analyze offline:
 #   cdb.exe -z <dump> -c ".ecxr;r;kb 12;q"      (.ecxr is required: the default
@@ -28,7 +25,7 @@
 
 param(
     [string]$Exe = "x64/Release/JarkViewer.exe",
-    [string]$AppArgs = "",
+    [string[]]$AppArgs = @(),
     [string]$Dump = "$env:TEMP\jv-crash.dmp",
     [int]$Attempts = 6,
     [int]$AttachDelayMs = 900,
@@ -47,17 +44,27 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     exit 1
 }
 
-if (-not (Test-Path $Cdb)) { throw "cdb.exe not found: $Cdb" }
+if (-not (Test-Path -LiteralPath $Cdb)) { throw "cdb.exe not found: $Cdb" }
+if ([string]::IsNullOrWhiteSpace($Dump) -or $Dump -match '[;"\r\n\0]') {
+    throw "Invalid dump path (must not contain ';', quotes, or control characters): $Dump"
+}
 
 $exePath = (Resolve-Path -LiteralPath $Exe).Path
-$argList = @()
-if ($AppArgs.Trim().Length -gt 0) { $argList = $AppArgs -split '\s+' }
+$argList = @($AppArgs | Where-Object { $null -ne $_ })
 
 for ($i = 1; $i -le $Attempts; $i++) {
     Remove-Item -LiteralPath $Dump -ErrorAction SilentlyContinue
     $log = Join-Path $LogDir ("catch-crash-$i.log")
 
-    $proc = Start-Process -FilePath $exePath -ArgumentList $argList -PassThru -NoNewWindow
+    $startParams = @{
+        FilePath = $exePath
+        PassThru = $true
+        NoNewWindow = $true
+    }
+    if ($argList.Count -gt 0) {
+        $startParams.ArgumentList = $argList
+    }
+    $proc = Start-Process @startParams
     Start-Sleep -Milliseconds $AttachDelayMs
 
     if (-not $proc.HasExited) {

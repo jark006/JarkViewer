@@ -164,7 +164,7 @@ int vectorTargetEdge(const ImageAsset& imageAsset, int64_t zoomCur, int64_t zoom
     if (!std::isfinite(pixels) || pixels <= 0.0)
         return 0;
 
-    return std::clamp(static_cast<int>(std::llround(pixels)), 1, VECTOR_RASTER_MAX_EDGE);
+    return static_cast<int>(std::llround(std::clamp(pixels, 1.0, static_cast<double>(VECTOR_RASTER_MAX_EDGE))));
 }
 
 bool refreshVectorRaster(ImageAsset& imageAsset, int targetEdge) {

@@ -94,6 +94,9 @@ const std::vector<uint8_t>& hdrFallbackSrgbProfile();
 // FFmpeg 的静态 OpenEXR 解码器直接交付线性像素。
 cv::Mat decodeOpenExr(std::span<const uint8_t> bytes, std::array<float, 9>& toRec709);
 
+// 按标准 EXIF 方向（1~8）变换像素，供主解码与 Ultra HDR GainMap 共用。
+void applyExifOrientation(int orientation, cv::Mat& img);
+
 // CPU 参考求值：与 GPU 着色器使用同一公式，供 --probe --hdr-test 验证。
 std::array<float, 3> evaluateGainMapScRgb(
     const std::array<float, 3>& baseSrgb,

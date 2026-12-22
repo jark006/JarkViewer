@@ -256,13 +256,14 @@ bool ColorManager::applyToMat(cv::Mat& mat, const std::vector<uint8_t>& sourceIc
     if (!outputProfile)
         return false;
 
+    // 多线程 parallel_for 共享同一 cmsHTRANSFORM，必须启用 cmsFLAGS_NOCACHE 避免 1-pixel 缓存锁争用/数据竞争。
     CmsTransform transform(cmsCreateTransform(
         sourceProfile,
         pixelType,
         outputProfile,
         pixelType,
         INTENT_PERCEPTUAL,
-        mat.channels() == 4 ? cmsFLAGS_COPY_ALPHA : 0));
+        cmsFLAGS_NOCACHE | (mat.channels() == 4 ? cmsFLAGS_COPY_ALPHA : 0)));
     if (!transform)
         return false;
 

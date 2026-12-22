@@ -97,8 +97,8 @@ float4 ps(float4 position : SV_Position) : SV_Target {
         canvasPosition = center + float2(options.z * offset.x - options.w * offset.y,
             options.w * offset.x + options.z * offset.y);
     }
-    float2 q = (canvasPosition - imageRect.xy) / imageRect.zw;
-    if (any(q < 0) || any(q >= 1)) {
+    float2 q = (canvasPosition - imageRect.xy) / max(imageRect.zw, float2(1.0, 1.0));
+    if (!all(q >= 0 && q < 1)) {
         float2 b = canvasPosition - imageRect.xy;
         float4 bg = background;
         if (options.y > 0.5 && all(b >= -1) && all(b < imageRect.zw + 1))
@@ -107,16 +107,20 @@ float4 ps(float4 position : SV_Position) : SV_Target {
             return float4(srgbToLinear(bg.rgb) * gainMapGamma.w, 1);
         return bg;
     }
-    q = (q - sourceRegion.xy) / sourceRegion.zw;
-    if (any(q < 0) || any(q > 1)) {
+    // 保存整幅归一化坐标：当 imageTex 为裁剪子区域（sourceRegion != (0,0,1,1)）时，
+    // 全图尺寸的 gainMapTex 必须按整幅坐标采样而非子区域局部 uv。
+    float2 fullQ = q;
+    q = (q - sourceRegion.xy) / max(sourceRegion.zw, float2(1e-6, 1e-6));
+    if (!all(q >= 0 && q <= 1)) {
         if (offsetSdr.w > 0.5)
             return float4(srgbToLinear(background.rgb) * gainMapGamma.w, 1);
         return background;
     }
     float2 uv = q;
-    if (sampling.z > 2.5) uv = float2(q.y, 1 - q.x);
-    else if (sampling.z > 1.5) uv = 1 - q;
-    else if (sampling.z > 0.5) uv = float2(1 - q.y, q.x);
+    float2 gainUv = fullQ;
+    if (sampling.z > 2.5) { uv = float2(q.y, 1 - q.x); gainUv = float2(fullQ.y, 1 - fullQ.x); }
+    else if (sampling.z > 1.5) { uv = 1 - q; gainUv = 1 - fullQ; }
+    else if (sampling.z > 0.5) { uv = float2(1 - q.y, q.x); gainUv = float2(1 - fullQ.y, fullQ.x); }
     float4 color = filtered(uv);
     float4 grid = (((uint(position.x) / 16 + uint(position.y) / 16) & 1) != 0) ? gridDark : gridLight;
     if (offsetSdr.w < 0.5)
@@ -132,7 +136,7 @@ float4 ps(float4 position : SV_Position) : SV_Target {
     if (gainMapMin.w > 0.5) {
         float3 baseSrgb = color.a > 0.0001 ? saturate(color.rgb / color.a) : float3(0, 0, 0);
         float3 baseLin = srgbToLinear(baseSrgb);
-        float3 gSample = gainMapTex.SampleLevel(linearSampler, uv, 0).rgb;
+        float3 gSample = gainMapTex.SampleLevel(linearSampler, gainUv, 0).rgb;
         if (offsetHdr.w > 0.5)
             gSample = gSample.rrr;
         float3 gPow = pow(saturate(gSample), gainMapGamma.rgb);
@@ -311,15 +315,19 @@ struct GpuCanvasRenderer::Impl {
             SUCCEEDED(device->CreateRenderTargetView(image.Get(), nullptr, &target));
     }
 
-    bool allocateImage(int newWidth, int newHeight, DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM) {
+    bool prepareImage(int newWidth, int newHeight, DXGI_FORMAT format,
+        ComPtr<ID3D11Texture2D>& outTexture, ComPtr<ID3D11ShaderResourceView>& outView, bool& reused) const {
         // 超出设备纹理限制交给可视块 CPU 兜底，不删减源图或破坏巨大扫描件支持。
         const int limit = device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192;
         if (newWidth <= 0 || newHeight <= 0 || newWidth > limit || newHeight > limit)
             return false;
-        if (texture && width == newWidth && height == newHeight && textureFormat == format)
+        if (texture && width == newWidth && height == newHeight && textureFormat == format) {
+            outTexture = texture;
+            outView = imageView;
+            reused = true;
             return true;
-        ComPtr<ID3D11Texture2D> nextTexture;
-        ComPtr<ID3D11ShaderResourceView> nextView;
+        }
+        reused = false;
         D3D11_TEXTURE2D_DESC description{};
         description.Width = newWidth;
         description.Height = newHeight;
@@ -330,27 +338,20 @@ struct GpuCanvasRenderer::Impl {
         description.Usage = D3D11_USAGE_DEFAULT;
         description.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
         description.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-        if (FAILED(device->CreateTexture2D(&description, nullptr, &nextTexture)) ||
-            FAILED(device->CreateShaderResourceView(nextTexture.Get(), nullptr, &nextView)))
-            return false;
-        texture = std::move(nextTexture);
-        imageView = std::move(nextView);
-        videoOutput.Reset();
-        width = newWidth;
-        height = newHeight;
-        textureFormat = format;
-        mipReady = false;
-        return true;
+        return SUCCEEDED(device->CreateTexture2D(&description, nullptr, &outTexture)) &&
+            SUCCEEDED(device->CreateShaderResourceView(outTexture.Get(), nullptr, &outView));
     }
 
-    bool allocateGainMap(int newWidth, int newHeight, DXGI_FORMAT format) {
+    bool prepareGainMap(int newWidth, int newHeight, DXGI_FORMAT format,
+        ComPtr<ID3D11Texture2D>& outTexture, ComPtr<ID3D11ShaderResourceView>& outView) const {
         const int limit = device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192;
         if (newWidth <= 0 || newHeight <= 0 || newWidth > limit || newHeight > limit)
             return false;
-        if (gainMapTexture && gainMapWidth == newWidth && gainMapHeight == newHeight && gainMapFormat == format)
+        if (gainMapTexture && gainMapWidth == newWidth && gainMapHeight == newHeight && gainMapFormat == format) {
+            outTexture = gainMapTexture;
+            outView = gainMapView;
             return true;
-        ComPtr<ID3D11Texture2D> nextTexture;
-        ComPtr<ID3D11ShaderResourceView> nextView;
+        }
         D3D11_TEXTURE2D_DESC description{};
         description.Width = newWidth;
         description.Height = newHeight;
@@ -360,14 +361,25 @@ struct GpuCanvasRenderer::Impl {
         description.SampleDesc.Count = 1;
         description.Usage = D3D11_USAGE_DEFAULT;
         description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        if (FAILED(device->CreateTexture2D(&description, nullptr, &nextTexture)) ||
-            FAILED(device->CreateShaderResourceView(nextTexture.Get(), nullptr, &nextView)))
+        return SUCCEEDED(device->CreateTexture2D(&description, nullptr, &outTexture)) &&
+            SUCCEEDED(device->CreateShaderResourceView(outTexture.Get(), nullptr, &outView));
+    }
+
+    bool allocateImage(int newWidth, int newHeight, DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM) {
+        ComPtr<ID3D11Texture2D> nextTexture;
+        ComPtr<ID3D11ShaderResourceView> nextView;
+        bool reused = false;
+        if (!prepareImage(newWidth, newHeight, format, nextTexture, nextView, reused))
             return false;
-        gainMapTexture = std::move(nextTexture);
-        gainMapView = std::move(nextView);
-        gainMapWidth = newWidth;
-        gainMapHeight = newHeight;
-        gainMapFormat = format;
+        if (!reused) {
+            texture = std::move(nextTexture);
+            imageView = std::move(nextView);
+            videoOutput.Reset();
+            width = newWidth;
+            height = newHeight;
+            textureFormat = format;
+            mipReady = false;
+        }
         return true;
     }
 };
@@ -503,9 +515,11 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& sour
     if (!state.pixelShader || !hdr.isValid())
         return false;
     const int targetMode = static_cast<int>(hdr.kind);
+    // GainMap 模式实际上传的是 hdr.baseImage，缓存命中比较与生命周期持有必须对齐到同一矩阵。
+    const cv::Mat& uploadedSource = (hdr.kind == HdrKind::GainMap) ? hdr.baseImage : source;
     if (!state.video && state.hdrMode == targetMode && state.imageView &&
-        source.data == state.retainedSource.data && source.size() == state.retainedSource.size() &&
-        source.type() == state.retainedSource.type() && sourceToken == state.sourceToken &&
+        uploadedSource.data == state.retainedSource.data && uploadedSource.size() == state.retainedSource.size() &&
+        uploadedSource.type() == state.retainedSource.type() && sourceToken == state.sourceToken &&
         (targetMode != 1 || hdr.gainMap.data == state.retainedGainMap.data)) {
         state.dirty = state.dirty || !(state.view == view);
         state.view = view;
@@ -513,12 +527,38 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& sour
         return true;
     }
 
+    // 先把所有 GPU 纹理分配与像素准备做完，全部成功后再原子提交 state，避免失败留下半破坏状态。
+    ComPtr<ID3D11Texture2D> nextTexture;
+    ComPtr<ID3D11ShaderResourceView> nextView;
+    ComPtr<ID3D11Texture2D> nextGainMapTexture;
+    ComPtr<ID3D11ShaderResourceView> nextGainMapView;
+    bool reusedImage = false;
+    int nextWidth = 0, nextHeight = 0;
+    DXGI_FORMAT nextFormat = DXGI_FORMAT_UNKNOWN;
+    int nextGmWidth = 0, nextGmHeight = 0;
+    DXGI_FORMAT nextGmFormat = DXGI_FORMAT_UNKNOWN;
+    bool nextGmSingleChannel = state.gainMapSingleChannel;
+
     if (hdr.kind == HdrKind::GainMap) {
         const cv::Mat& base = hdr.baseImage;
+        const cv::Mat& gm = hdr.gainMap;
         if (base.depth() != CV_8U || (base.channels() != 1 && base.channels() != 3 && base.channels() != 4))
             return false;
-        if (!state.allocateImage(base.cols, base.rows, DXGI_FORMAT_B8G8R8A8_UNORM))
+        if (gm.empty() || gm.depth() != CV_8U || (gm.channels() != 1 && gm.channels() != 3))
             return false;
+
+        nextWidth = base.cols;
+        nextHeight = base.rows;
+        nextFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+        nextGmWidth = gm.cols;
+        nextGmHeight = gm.rows;
+        nextGmSingleChannel = (gm.channels() == 1);
+        nextGmFormat = nextGmSingleChannel ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+
+        if (!state.prepareImage(nextWidth, nextHeight, nextFormat, nextTexture, nextView, reusedImage) ||
+            !state.prepareGainMap(nextGmWidth, nextGmHeight, nextGmFormat, nextGainMapTexture, nextGainMapView))
+            return false;
+
         cv::Mat bgra;
         if (base.channels() == 4) {
             bgra = base.clone();
@@ -532,25 +572,25 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& sour
         else {
             cv::cvtColor(base, bgra, base.channels() == 3 ? cv::COLOR_BGR2BGRA : cv::COLOR_GRAY2BGRA);
         }
-        state.context->UpdateSubresource(state.texture.Get(), 0, nullptr, bgra.data, static_cast<UINT>(bgra.step), 0);
-        state.context->GenerateMips(state.imageView.Get());
 
-        const cv::Mat& gm = hdr.gainMap;
-        if (gm.channels() == 1) {
-            if (!state.allocateGainMap(gm.cols, gm.rows, DXGI_FORMAT_R8_UNORM))
-                return false;
-            cv::Mat packed = gm.isContinuous() ? gm : gm.clone();
-            state.context->UpdateSubresource(state.gainMapTexture.Get(), 0, nullptr, packed.data, static_cast<UINT>(packed.step), 0);
-            state.gainMapSingleChannel = true;
+        cv::Mat gmUpload;
+        if (nextGmSingleChannel) {
+            gmUpload = gm.isContinuous() ? gm : gm.clone();
         }
         else {
-            if (!state.allocateGainMap(gm.cols, gm.rows, DXGI_FORMAT_B8G8R8A8_UNORM))
-                return false;
-            cv::Mat gmBgra;
-            cv::cvtColor(gm, gmBgra, cv::COLOR_BGR2BGRA);
-            state.context->UpdateSubresource(state.gainMapTexture.Get(), 0, nullptr, gmBgra.data, static_cast<UINT>(gmBgra.step), 0);
-            state.gainMapSingleChannel = false;
+            cv::cvtColor(gm, gmUpload, cv::COLOR_BGR2BGRA);
         }
+
+        state.context->UpdateSubresource(nextTexture.Get(), 0, nullptr, bgra.data, static_cast<UINT>(bgra.step), 0);
+        state.context->GenerateMips(nextView.Get());
+        state.context->UpdateSubresource(nextGainMapTexture.Get(), 0, nullptr, gmUpload.data, static_cast<UINT>(gmUpload.step), 0);
+
+        state.gainMapTexture = std::move(nextGainMapTexture);
+        state.gainMapView = std::move(nextGainMapView);
+        state.gainMapWidth = nextGmWidth;
+        state.gainMapHeight = nextGmHeight;
+        state.gainMapFormat = nextGmFormat;
+        state.gainMapSingleChannel = nextGmSingleChannel;
         state.hdrMeta = hdr.gainMapMetadata;
         state.retainedGainMap = gm;
         JARK_LOG("GPU HDR 画布：上传 Ultra HDR 基础图 {}x{} + 增益图 {}x{} ({}ch)",
@@ -558,10 +598,14 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& sour
     }
     else {
         const cv::Mat& src = source;
-        if (src.depth() != CV_32F || (src.channels() != 3 && src.channels() != 4))
+        if (src.empty() || src.depth() != CV_32F || (src.channels() != 3 && src.channels() != 4))
             return false;
-        if (!state.allocateImage(src.cols, src.rows, DXGI_FORMAT_R16G16B16A16_FLOAT))
+        nextWidth = src.cols;
+        nextHeight = src.rows;
+        nextFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if (!state.prepareImage(nextWidth, nextHeight, nextFormat, nextTexture, nextView, reusedImage))
             return false;
+
         std::vector<uint16_t> halfRgba(static_cast<size_t>(src.cols) * src.rows * 4);
         const int channels = src.channels();
         cv::parallel_for_(cv::Range(0, src.rows), [&](const cv::Range& rows) {
@@ -576,15 +620,23 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& sour
                 }
             }
         });
-        state.context->UpdateSubresource(state.texture.Get(), 0, nullptr, halfRgba.data(),
+        state.context->UpdateSubresource(nextTexture.Get(), 0, nullptr, halfRgba.data(),
             static_cast<UINT>(src.cols * 4 * sizeof(uint16_t)), 0);
         state.retainedGainMap.release();
         JARK_LOG("GPU HDR 画布：上传 {} {}x{}", hdr.description, src.cols, src.rows);
     }
 
+    if (!reusedImage) {
+        state.texture = std::move(nextTexture);
+        state.imageView = std::move(nextView);
+        state.videoOutput.Reset();
+        state.width = nextWidth;
+        state.height = nextHeight;
+        state.textureFormat = nextFormat;
+    }
     state.baseToRec709 = hdr.baseToRec709;
     state.mipReady = hdr.kind == HdrKind::GainMap;
-    state.retainedSource = source;
+    state.retainedSource = uploadedSource;
     state.sourceToken = sourceToken;
     state.retainedVideo = {};
     state.view = view;
@@ -615,7 +667,12 @@ bool GpuCanvasRenderer::setVideoFrame(const GpuVideoFrame& frame, const ViewStat
     if (inputDevice.Get() != state.device.Get()) return false;
     if (!state.videoDevice && FAILED(state.device.As(&state.videoDevice))) return false;
     if (!state.videoContext && FAILED(state.context.As(&state.videoContext))) return false;
-    const bool rebuildProcessor = !state.videoProcessor || state.width != frame.width || state.height != frame.height;
+
+    // 全部资源在局部变量准备并完成 VideoProcessorBlt 后再原子提交到 state，避免中途失败破坏当前帧状态。
+    ComPtr<ID3D11VideoProcessorEnumerator> nextEnumerator = state.videoEnumerator;
+    ComPtr<ID3D11VideoProcessor> nextProcessor = state.videoProcessor;
+    const bool rebuildProcessor = !nextProcessor || !nextEnumerator ||
+        state.width != frame.width || state.height != frame.height;
     if (rebuildProcessor) {
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC description{};
         description.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
@@ -623,39 +680,48 @@ bool GpuCanvasRenderer::setVideoFrame(const GpuVideoFrame& frame, const ViewStat
         description.InputHeight = description.OutputHeight = frame.height;
         description.InputFrameRate = description.OutputFrameRate = { 60, 1 };
         description.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
-        state.videoProcessor.Reset();
-        state.videoEnumerator.Reset();
-        if (FAILED(state.videoDevice->CreateVideoProcessorEnumerator(&description, &state.videoEnumerator)) ||
-            FAILED(state.videoDevice->CreateVideoProcessor(state.videoEnumerator.Get(), 0, &state.videoProcessor)))
+        nextProcessor.Reset();
+        nextEnumerator.Reset();
+        if (FAILED(state.videoDevice->CreateVideoProcessorEnumerator(&description, &nextEnumerator)) ||
+            FAILED(state.videoDevice->CreateVideoProcessor(nextEnumerator.Get(), 0, &nextProcessor)))
             return false;
     }
-    if (!state.allocateImage(frame.width, frame.height)) return false;
-    if (!state.videoOutput) {
+
+    ComPtr<ID3D11Texture2D> nextTexture;
+    ComPtr<ID3D11ShaderResourceView> nextView;
+    bool reusedImage = false;
+    if (!state.prepareImage(frame.width, frame.height, DXGI_FORMAT_B8G8R8A8_UNORM, nextTexture, nextView, reusedImage))
+        return false;
+
+    ComPtr<ID3D11VideoProcessorOutputView> nextVideoOutput = (reusedImage && !rebuildProcessor) ? state.videoOutput : nullptr;
+    if (!nextVideoOutput) {
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC description{};
         description.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-        if (FAILED(state.videoDevice->CreateVideoProcessorOutputView(state.texture.Get(), state.videoEnumerator.Get(),
-            &description, &state.videoOutput))) return false;
+        if (FAILED(state.videoDevice->CreateVideoProcessorOutputView(nextTexture.Get(), nextEnumerator.Get(),
+            &description, &nextVideoOutput)))
+            return false;
     }
+
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputViewDescription{};
     inputViewDescription.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
     inputViewDescription.Texture2D.ArraySlice = frame.arraySlice;
     ComPtr<ID3D11VideoProcessorInputView> inputView;
-    if (FAILED(state.videoDevice->CreateVideoProcessorInputView(frame.texture, state.videoEnumerator.Get(),
+    if (FAILED(state.videoDevice->CreateVideoProcessorInputView(frame.texture, nextEnumerator.Get(),
         &inputViewDescription, &inputView))) return false;
     RECT rectangle{ 0, 0, frame.width, frame.height };
-    state.videoContext->VideoProcessorSetStreamFrameFormat(state.videoProcessor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
-    state.videoContext->VideoProcessorSetStreamSourceRect(state.videoProcessor.Get(), 0, TRUE, &rectangle);
-    state.videoContext->VideoProcessorSetStreamDestRect(state.videoProcessor.Get(), 0, TRUE, &rectangle);
-    state.videoContext->VideoProcessorSetOutputTargetRect(state.videoProcessor.Get(), TRUE, &rectangle);
-    state.videoContext->VideoProcessorSetStreamAutoProcessingMode(state.videoProcessor.Get(), 0, FALSE);
+    state.videoContext->VideoProcessorSetStreamFrameFormat(nextProcessor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+    state.videoContext->VideoProcessorSetStreamSourceRect(nextProcessor.Get(), 0, TRUE, &rectangle);
+    state.videoContext->VideoProcessorSetStreamDestRect(nextProcessor.Get(), 0, TRUE, &rectangle);
+    state.videoContext->VideoProcessorSetOutputTargetRect(nextProcessor.Get(), TRUE, &rectangle);
+    state.videoContext->VideoProcessorSetStreamAutoProcessingMode(nextProcessor.Get(), 0, FALSE);
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE inputColor{};
     inputColor.YCbCr_Matrix = frame.colorSpace == 1 || frame.colorSpace == 9;
     inputColor.Nominal_Range = frame.fullRange ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255 : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
-    state.videoContext->VideoProcessorSetStreamColorSpace(state.videoProcessor.Get(), 0, &inputColor);
+    state.videoContext->VideoProcessorSetStreamColorSpace(nextProcessor.Get(), 0, &inputColor);
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE outputColor{};
     outputColor.RGB_Range = 0;
     outputColor.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
-    state.videoContext->VideoProcessorSetOutputColorSpace(state.videoProcessor.Get(), &outputColor);
+    state.videoContext->VideoProcessorSetOutputColorSpace(nextProcessor.Get(), &outputColor);
     ComPtr<ID3D11VideoContext1> videoContext1;
     if (SUCCEEDED(state.videoContext.As(&videoContext1))) {
         DXGI_COLOR_SPACE_TYPE color = frame.colorSpace == 9
@@ -663,14 +729,25 @@ bool GpuCanvasRenderer::setVideoFrame(const GpuVideoFrame& frame, const ViewStat
             : (frame.colorSpace == 1
                 ? (frame.fullRange ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709)
                 : (frame.fullRange ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601));
-        videoContext1->VideoProcessorSetStreamColorSpace1(state.videoProcessor.Get(), 0, color);
-        videoContext1->VideoProcessorSetOutputColorSpace1(state.videoProcessor.Get(), DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+        videoContext1->VideoProcessorSetStreamColorSpace1(nextProcessor.Get(), 0, color);
+        videoContext1->VideoProcessorSetOutputColorSpace1(nextProcessor.Get(), DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
     }
     D3D11_VIDEO_PROCESSOR_STREAM stream{};
     stream.Enable = TRUE;
     stream.pInputSurface = inputView.Get();
-    if (FAILED(state.videoContext->VideoProcessorBlt(state.videoProcessor.Get(), state.videoOutput.Get(), 0, 1, &stream)))
+    if (FAILED(state.videoContext->VideoProcessorBlt(nextProcessor.Get(), nextVideoOutput.Get(), 0, 1, &stream)))
         return false;
+
+    state.videoEnumerator = std::move(nextEnumerator);
+    state.videoProcessor = std::move(nextProcessor);
+    state.videoOutput = std::move(nextVideoOutput);
+    if (!reusedImage) {
+        state.texture = std::move(nextTexture);
+        state.imageView = std::move(nextView);
+        state.width = frame.width;
+        state.height = frame.height;
+        state.textureFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+    }
     state.retainedSource.release();
     state.retainedGainMap.release();
     state.retainedVideo = frame;
@@ -698,9 +775,10 @@ bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canva
     Constants values;
     // SV_Position is relative to the whole render target even when a D3D viewport has a non-zero origin.
     // Move the local image geometry into render-target coordinates so each comparison tile samples its own image.
-    values.imageRect = { static_cast<float>(geometry.origin.x + viewportOrigin.x),
-        static_cast<float>(geometry.origin.y + viewportOrigin.y),
-        static_cast<float>(std::round(geometry.renderedSize.width)), static_cast<float>(std::round(geometry.renderedSize.height)) };
+    values.imageRect = { static_cast<float>(geometry.originX + viewportOrigin.x),
+        static_cast<float>(geometry.originY + viewportOrigin.y),
+        (std::max)(1.0f, static_cast<float>(std::round(geometry.renderedSize.width))),
+        (std::max)(1.0f, static_cast<float>(std::round(geometry.renderedSize.height))) };
     float rotationOffset = 0.0f;
     if (state.rotationActive) {
         const float remaining = state.rotationRemaining();
@@ -716,8 +794,10 @@ bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canva
             values.imageRect[1] = static_cast<float>(finalCenterY + (state.rotationFromCenter.y - finalCenterY) * remaining) - values.imageRect[3] * 0.5f;
         }
     }
+    const float regionW = state.view.sourceWidth > 1e-6 ? static_cast<float>(state.view.sourceWidth) : 1.0f;
+    const float regionH = state.view.sourceHeight > 1e-6 ? static_cast<float>(state.view.sourceHeight) : 1.0f;
     values.sourceRegion = { static_cast<float>(state.view.sourceLeft), static_cast<float>(state.view.sourceTop),
-        static_cast<float>(state.view.sourceWidth), static_cast<float>(state.view.sourceHeight) };
+        regionW, regionH };
     const int rotation = state.view.sourcePreRotated ? 0 : (state.view.rotation + state.videoRotation) & 3;
     const int rotatedWidth = rotation & 1 ? state.height : state.width;
     const int rotatedHeight = rotation & 1 ? state.width : state.height;
@@ -747,7 +827,11 @@ bool GpuCanvasRenderer::drawImage(ID3D11RenderTargetView* target, cv::Size canva
     const float weight = state.hdrMode == 1 ? state.hdrMeta.computeWeight(state.hdrDisplay.headroom) : 0.0f;
     hdrValues.gainMapMin = { state.hdrMeta.gainMapMin[0], state.hdrMeta.gainMapMin[1], state.hdrMeta.gainMapMin[2], static_cast<float>(state.hdrMode) };
     hdrValues.gainMapMax = { state.hdrMeta.gainMapMax[0], state.hdrMeta.gainMapMax[1], state.hdrMeta.gainMapMax[2], weight };
-    hdrValues.gainMapGamma = { 1.0f / state.hdrMeta.gamma[0], 1.0f / state.hdrMeta.gamma[1], 1.0f / state.hdrMeta.gamma[2], state.hdrDisplay.sdrWhiteScale };
+    const auto safeInvGamma = [](float g) noexcept {
+        return 1.0f / (std::isfinite(g) ? std::clamp(g, 1e-3f, 1e3f) : 1.0f);
+    };
+    hdrValues.gainMapGamma = { safeInvGamma(state.hdrMeta.gamma[0]), safeInvGamma(state.hdrMeta.gamma[1]),
+        safeInvGamma(state.hdrMeta.gamma[2]), state.hdrDisplay.sdrWhiteScale };
     hdrValues.offsetSdr = { state.hdrMeta.offsetSdr[0], state.hdrMeta.offsetSdr[1], state.hdrMeta.offsetSdr[2], state.hdrDisplay.outputScRgb ? 1.0f : 0.0f };
     hdrValues.offsetHdr = { state.hdrMeta.offsetHdr[0], state.hdrMeta.offsetHdr[1], state.hdrMeta.offsetHdr[2], state.gainMapSingleChannel ? 1.0f : 0.0f };
     hdrValues.colorMatrix0 = { state.baseToRec709[0], state.baseToRec709[1], state.baseToRec709[2], state.hdrDisplay.headroom };

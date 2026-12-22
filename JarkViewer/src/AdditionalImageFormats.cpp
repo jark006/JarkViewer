@@ -131,9 +131,32 @@ std::vector<uint8_t> zipRead(std::span<const uint8_t> data, const ZipEntry& e, s
     require(name.size() == e.name.size() && std::memcmp(name.data(), e.name.data(), name.size()) == 0);
     local.skip(extraSize);
     auto bytes = local.take(size_t(e.compressed));
-    std::vector<uint8_t> result(size_t(e.size));
-    if (e.method == 0) { require(bytes.size() == result.size()); std::copy(bytes.begin(), bytes.end(), result.begin()); }
-    else require(inflateExact(bytes, result, -15));
+    std::vector<uint8_t> result;
+    if (e.method == 0) {
+        // 先校验存储长度再分配，防止 100 字节恶意文件因虚报 e.size 触发 256 MiB 分配尖峰。
+        require(bytes.size() == e.size);
+        result.assign(bytes.begin(), bytes.end());
+    }
+    else {
+        require(bytes.size() <= UINT_MAX && e.size <= UINT_MAX);
+        z_stream stream{};
+        stream.next_in = const_cast<Bytef*>(bytes.data());
+        stream.avail_in = unsigned(bytes.size());
+        require(inflateInit2(&stream, -15) == Z_OK);
+        struct EndInflate { z_stream* s; ~EndInflate() { inflateEnd(s); } } endInflate{ &stream };
+        std::array<uint8_t, 65536> chunk{};
+        int status = Z_OK;
+        while (status == Z_OK) {
+            stream.next_out = chunk.data();
+            stream.avail_out = unsigned(chunk.size());
+            status = inflate(&stream, Z_NO_FLUSH);
+            require(status == Z_OK || status == Z_STREAM_END);
+            const size_t produced = chunk.size() - stream.avail_out;
+            require(produced <= size_t(e.size) - result.size());
+            result.insert(result.end(), chunk.begin(), chunk.begin() + produced);
+        }
+        require(status == Z_STREAM_END && stream.avail_in == 0 && result.size() == size_t(e.size));
+    }
     if (verifyCrc) require(crc32(0, result.data(), unsigned(result.size())) == e.crc);
     return result;
 }
@@ -199,7 +222,8 @@ bool extractPaintComposite(std::span<const uint8_t> data, std::vector<uint8_t>& 
         auto merged = uniqueEntry(entries, "mergedimage.png"); require(merged);
         out = zipRead(data, *merged, 256u << 20); return true;
     }
-    catch (const InvalidImage&) { return false; }
+    catch (const InvalidImage&) { out.clear(); return false; }
+    catch (const std::bad_alloc&) { out.clear(); return false; }
 }
 
 static bool renderMetafileImpl(std::span<const uint8_t> data, Bitmap& out, uint32_t maxEdge,

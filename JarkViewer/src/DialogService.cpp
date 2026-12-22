@@ -256,7 +256,7 @@ void DialogService::draw() {
     bool open = true;
     auto& host = UiHost::instance();
     const bool drawWindow = host.beginModalWindow(title.c_str(), &open,
-        windowSize, ImGuiWindowFlags_None, false);
+        windowSize, ImGuiWindowFlags_None, false, true);
     if (drawWindow) {
         ImGui::BeginGroup();
         ImGui::PushStyleColor(ImGuiCol_Text, severityColor(request.severity));

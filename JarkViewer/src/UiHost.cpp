@@ -70,6 +70,10 @@ std::string UiHost::systemFontPath(const wchar_t* fileName) {
     std::filesystem::path path(buffer);
     path /= L"Fonts";
     path /= fileName;
+    // 在宽路径上以非抛出 error_code 检查存在性，避免把 UTF-8 std::string 按 ANSI 传给 filesystem::exists。
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec)
+        return {};
     return jarkUtils::wstringToUtf8(path.wstring());
 }
 
@@ -151,6 +155,10 @@ void UiHost::shutdown() {
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+    for (auto& [id, window] : modalWindows_) {
+        if (window.disabledByNestedModal && window.hwnd && ::IsWindow(window.hwnd))
+            ::EnableWindow(window.hwnd, TRUE);
+    }
     modalWindows_.clear();
     platformCreateWindow_ = nullptr;
     if (ownerDisabled_ && ::IsWindow(hwnd_))
@@ -229,7 +237,7 @@ void UiHost::reloadFonts() {
         // 没有 Segoe UI 时的兜底：其它常见系统字体
         for (const wchar_t* fallback : { L"segoeui.ttf", L"Deng.ttf", L"simhei.ttf" }) {
             const std::string path = systemFontPath(fallback);
-            if (!path.empty() && std::filesystem::exists(path)) {
+            if (!path.empty()) {
                 font = io.Fonts->AddFontFromFileTTF(path.c_str(), size, &baseConfig);
                 if (font)
                     break;
@@ -264,7 +272,7 @@ void UiHost::reloadFonts() {
     thaiConfig.MergeMode = true;
     for (const wchar_t* thaiFont : { L"LeelawUI.ttf", L"leelawad.ttf", L"tahoma.ttf" }) {
         const std::string path = systemFontPath(thaiFont);
-        if (!path.empty() && std::filesystem::exists(path) &&
+        if (!path.empty() &&
             io.Fonts->AddFontFromFileTTF(path.c_str(), size, &thaiConfig))
             break;
     }
@@ -274,7 +282,7 @@ void UiHost::reloadFonts() {
     devanagariConfig.MergeMode = true;
     for (const wchar_t* devanagariFont : { L"Nirmala.ttc", L"Nirmala.ttf", L"mangal.ttf" }) {
         const std::string path = systemFontPath(devanagariFont);
-        if (!path.empty() && std::filesystem::exists(path) &&
+        if (!path.empty() &&
             io.Fonts->AddFontFromFileTTF(path.c_str(), size, &devanagariConfig))
             break;
     }
@@ -287,7 +295,7 @@ void UiHost::reloadFonts() {
     iconConfig.PixelSnapH = true;
     for (const wchar_t* iconFont : { L"SegoeIcons.ttf", L"segmdl2.ttf" }) {
         const std::string path = systemFontPath(iconFont);
-        if (!path.empty() && std::filesystem::exists(path)) {
+        if (!path.empty()) {
             io.Fonts->AddFontFromFileTTF(path.c_str(), size, &iconConfig);
             break;
         }
@@ -567,7 +575,7 @@ bool UiHost::isRedrawMessage(UINT msg) {
 }
 
 bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
-    ImGuiWindowFlags flags, bool platformResizable) {
+    ImGuiWindowFlags flags, bool platformResizable, bool topModal) {
     ImGuiWindowClass windowClass;
     windowClass.ParentViewportId = ImGui::GetMainViewport()->ID;
     windowClass.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
@@ -599,6 +607,7 @@ bool UiHost::beginModalWindow(const char* title, bool* open, ImVec2 minimumSize,
     window.minimumSize = minimumSize;
     window.autoResize = (flags & ImGuiWindowFlags_AlwaysAutoResize) != 0;
     window.platformResizable = platformResizable;
+    window.topModal = topModal;
     window.frame = *open ? ImGui::GetFrameCount() : -1;
     if (window.hwnd && (!window.platformResizable || window.autoResize)) {
         LONG_PTR style = ::GetWindowLongPtrW(window.hwnd, GWL_STYLE);
@@ -695,6 +704,8 @@ LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         const bool needsThemePrime = !found->second.erasedDark.has_value() || *found->second.erasedDark != host.dark_;
         if (!found->second.sizing && !needsThemePrime)
             return 1;
+        if (!ImGui::GetCurrentContext())
+            return 0;
         const ImVec4& background = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
         const COLORREF color = RGB(std::lround(background.x * 255.0f),
             std::lround(background.y * 255.0f), std::lround(background.z * 255.0f));
@@ -740,23 +751,39 @@ LRESULT CALLBACK UiHost::modalWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     case WM_SIZE:
         ::PostMessageW(host.hwnd_, WM_PAINT, 0, 0);
         break;
-    case WM_NCDESTROY:
-        found->second.hwnd = nullptr;
-        found->second.previousProc = nullptr;
-        found->second.sizing = false;
-        found->second.appliedDark.reset();
-        found->second.erasedDark.reset();
+    case WM_NCDESTROY: {
+        // CallWindowProcW 期间 modalWindows_ 可能重入增删/扩容，必须按 hwnd 重新查找，不可复用旧迭代器。
+        const auto after = std::find_if(host.modalWindows_.begin(), host.modalWindows_.end(),
+            [hwnd](const auto& item) { return item.second.hwnd == hwnd; });
+        if (after != host.modalWindows_.end()) {
+            after->second.hwnd = nullptr;
+            after->second.previousProc = nullptr;
+            after->second.sizing = false;
+            after->second.disabledByNestedModal = false;
+            after->second.appliedDark.reset();
+            after->second.erasedDark.reset();
+        }
         break;
+    }
     }
     return result;
 }
 
 void UiHost::updateModalWindows() {
     bool visible = false;
+    bool anyTopModalActive = false;
     bool restoreFocus = false;
+    HWND restoreToolWindow = nullptr;
+    const int currentFrame = ImGui::GetFrameCount();
     const HWND foreground = ::GetForegroundWindow();
+
+    for (const auto& [id, window] : modalWindows_) {
+        if (window.frame == currentFrame && window.topModal)
+            anyTopModalActive = true;
+    }
+
     for (auto& [id, window] : modalWindows_) {
-        const bool active = window.frame == ImGui::GetFrameCount();
+        const bool active = window.frame == currentFrame;
         visible |= active;
         if (!window.hwnd)
             continue;
@@ -771,7 +798,7 @@ void UiHost::updateModalWindows() {
             // on the same ImGui viewport; a viewport hidden while the prior prompt
             // closed is not necessarily shown again by the backend on reuse.
             ::ShowWindow(window.hwnd, SW_SHOWNOACTIVATE);
-            if (foreground == hwnd_ || foreground == window.hwnd)
+            if (foreground == hwnd_ || foreground == window.hwnd || window.topModal)
                 ::SetForegroundWindow(window.hwnd);
         }
         if (!active && ::IsWindowVisible(window.hwnd)) {
@@ -779,7 +806,24 @@ void UiHost::updateModalWindows() {
             // ImGui 销毁平台窗口可能晚一帧，先隐藏，避免 owner 恢复时仍留下可点击的旧窗口。
             ::ShowWindow(window.hwnd, SW_HIDE);
         }
+        // 嵌套确认弹窗激活时同步禁用下层独立工具视口（如编辑器），防止确认期间误编辑或关闭底层工具窗。
+        if (!window.topModal) {
+            if (anyTopModalActive && active) {
+                if (!window.disabledByNestedModal && ::IsWindowEnabled(window.hwnd)) {
+                    ::EnableWindow(window.hwnd, FALSE);
+                    window.disabledByNestedModal = true;
+                }
+            }
+            else if (window.disabledByNestedModal) {
+                ::EnableWindow(window.hwnd, TRUE);
+                window.disabledByNestedModal = false;
+                if (active)
+                    restoreToolWindow = window.hwnd;
+            }
+        }
     }
+    if (restoreToolWindow && restoreFocus)
+        ::SetForegroundWindow(restoreToolWindow);
     if (!visible && ownerDisabled_) {
         ownerDisabled_ = false;
         ::EnableWindow(hwnd_, TRUE);

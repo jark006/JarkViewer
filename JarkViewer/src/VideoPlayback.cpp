@@ -160,11 +160,10 @@ bool VideoPlayback::finishFrameUpdate(bool updated) {
         }
     }
 
-    // 松手后的精确落位：画面换成目标附近的那一帧才算落地（精确落点要从关键帧向前
-    // 解码到目标，长 GOP 上要几百毫秒，这段时间画面保持拖动预览帧、进度条已在目标位）。
+    // 松手后的精确落位：画面换成目标附近的那一帧（或 MediaPlayer 已明确交付本次 seek 的落点帧）才算落地。
     // 纯音频没有帧，endScrub 里就不进这个等待（见那里）。
     if (landingMinPtsMs_ >= 0) {
-        if (updated && player_->currentFramePtsMs() >= landingMinPtsMs_)
+        if (updated && (player_->currentFramePtsMs() >= landingMinPtsMs_ || !player_->seekLandingPending()))
             landingMinPtsMs_ = -1;
         else if (steadyNowMs() - landingWaitStartedMs_ > 4000)
             landingMinPtsMs_ = -1; // 兜底：目标附近没有帧时也要恢复播放

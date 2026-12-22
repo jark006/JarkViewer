@@ -531,8 +531,55 @@ private:
         }
         startFailed_ = false;
 
-        options_.outputDirectory = outputDirectory_;
-        options_.renamePrefix = jarkUtils::utf8ToWstring(renamePrefix_);
+        // 按当前任务构造独立参数快照，杜绝跨标签页共享 options_ 导致的静默覆盖或调色/旋转参数串用。
+        jark::BatchOptions options{};
+        options.task = options_.task;
+        switch (options_.task) {
+        case jark::BatchTask::Convert:
+            options.outputDirectory = outputDirectory_;
+            options.outputExtension = options_.outputExtension;
+            options.jpegQuality = options_.jpegQuality;
+            options.overwrite = options_.overwrite;
+            options.applyAdjustments = options_.applyAdjustments;
+            if (options_.applyAdjustments) {
+                options.brightness = options_.brightness;
+                options.contrast = options_.contrast;
+                options.colorMode = options_.colorMode;
+                options.invertColors = options_.invertColors;
+            }
+            break;
+        case jark::BatchTask::ExportVideo:
+            options.outputDirectory = outputDirectory_;
+            options.outputExtension.clear();
+            options.overwrite = options_.overwrite;
+            break;
+        case jark::BatchTask::Scale:
+            options.outputDirectory = outputDirectory_;
+            options.outputExtension.clear();
+            options.jpegQuality = options_.jpegQuality;
+            options.overwrite = options_.overwrite;
+            options.scaleMode = options_.scaleMode;
+            options.scaleAlgorithm = options_.scaleAlgorithm;
+            options.scalePercent = options_.scalePercent;
+            options.scaleWidth = options_.scaleWidth;
+            options.scaleHeight = options_.scaleHeight;
+            options.scaleMaxEdge = options_.scaleMaxEdge;
+            break;
+        case jark::BatchTask::Rename:
+            options.renamePrefix = jarkUtils::utf8ToWstring(renamePrefix_);
+            options.renameStart = options_.renameStart;
+            options.renameDigits = options_.renameDigits;
+            options.overwrite = false; // 重命名面板不提供覆盖选项，永不继承其它页的覆盖勾选
+            break;
+        case jark::BatchTask::Rotate:
+            options.outputDirectory.clear(); // 旋转面板不提供输出目录，始终按就地旋转执行
+            options.outputExtension.clear();
+            options.jpegQuality = options_.jpegQuality;
+            options.rotationDegrees = options_.rotationDegrees;
+            options.flipHorizontal = options_.flipHorizontal;
+            options.flipVertical = options_.flipVertical;
+            break;
+        }
 
         running_ = true;
         cancelRequested_ = false;
@@ -541,7 +588,6 @@ private:
         progressMax_ = targets.size();
         result_ = {};
 
-        const auto options = options_;
         if (worker_.joinable())
             worker_.join();
         worker_ = std::jthread([this, targets, options]() {

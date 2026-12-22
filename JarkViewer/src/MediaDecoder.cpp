@@ -32,7 +32,8 @@ namespace jark {
 namespace {
 
     constexpr int kIoBufferSize = 4096;
-    constexpr size_t kMaxVideoFrameBytes = 1ull << 30;   // 单帧 1GiB 上限
+    constexpr size_t kMaxVideoFrameBytes = 128ull << 20; // 单帧 128MiB 上限（可容纳 8K BGR24，阻断 20000x16000 恶意帧 OOM）
+    constexpr int kMaxSoftVideoEdge = 8192;
     constexpr int kMaxAudioSamplesPerChunk = 1 << 18;    // 单批样本上限（约 5 秒 48kHz 立体声）
 
     // 视频硬件解码只用 D3D11VA：Win10/11 的标准接口，NVIDIA/AMD/Intel 通用，静态库里
@@ -40,11 +41,9 @@ namespace {
     // GPU 播放与 CPU 提帧共用此后端，避免维护多套设备和回退策略。
     constexpr AVHWDeviceType kHwDeviceType = AV_HWDEVICE_TYPE_D3D11VA;
 
-    void initFfmpegOnce() {
-        static std::once_flag flag;
-        std::call_once(flag, []() {
-            avformat_network_init();
-        });
+    // 禁止解复用器通过子协议（如 HLS/DASH/concat/MOV dref）主动打开外部网络或任意本地文件。
+    int denyExternalIoOpen(AVFormatContext*, AVIOContext**, const char*, int, AVDictionary**) {
+        return AVERROR(EPERM);
     }
 
     std::string ffmpegError(int errorCode) {
@@ -298,15 +297,22 @@ namespace {
             return 0;
 
         for (int i = 0; i < stream->codecpar->nb_coded_side_data; ++i) {
-            if (stream->codecpar->coded_side_data[i].type != AV_PKT_DATA_DISPLAYMATRIX)
+            const auto& sd = stream->codecpar->coded_side_data[i];
+            if (sd.type != AV_PKT_DATA_DISPLAYMATRIX)
+                continue;
+            if (!sd.data || sd.size < 9u * sizeof(int32_t))
                 continue;
 
             const double angle = av_display_rotation_get(
-                reinterpret_cast<const int32_t*>(stream->codecpar->coded_side_data[i].data));
-            int rounded = static_cast<int>(std::lround(-angle)) % 360;
-            if (rounded < 0)
-                rounded += 360;
-            return (rounded / 90) * 90;
+                reinterpret_cast<const int32_t*>(sd.data));
+            if (!std::isfinite(angle))
+                continue;
+
+            // 就近四舍五入到 90° 的倍数，避免向零截断把 -0.6° 变成 270°、89° 变成 0°。
+            const double normalized = std::fmod(-angle, 360.0);
+            const double positive = normalized < 0.0 ? normalized + 360.0 : normalized;
+            const int quadrant = static_cast<int>(std::llround(positive / 90.0)) & 3;
+            return quadrant * 90;
         }
         return 0;
     }
@@ -552,8 +558,6 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
     if (data.empty() || data.size() > static_cast<size_t>((std::numeric_limits<int64_t>::max)()))
         return nullptr;
 
-    initFfmpegOnce();
-
     auto decoder = std::unique_ptr<MediaDecoder>(new MediaDecoder());
     auto& impl = *decoder->impl_;
     impl.gpuOutput = outputDevice != nullptr;
@@ -578,6 +582,7 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
 
     rawContext->pb = impl.avioContext.get();
     rawContext->flags |= AVFMT_FLAG_CUSTOM_IO;
+    rawContext->io_open = denyExternalIoOpen;
 
     // 部分下载器把 ID3v2 标签放在 WAVE 前，扩展名仍是 mp3。内置 WAV 解复用器
     // 无法自行越过它；保持原 AVIO 坐标，仅在打开时跳到经过边界验证的 RIFF 头，
@@ -876,10 +881,18 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                 int dstWidth = srcWidth;
                 int dstHeight = srcHeight;
                 const int longEdge = (std::max)(srcWidth, srcHeight);
-                if (!impl.gpuOutput && longEdge > kMaxVideoEdge) {
-                    const double scale = static_cast<double>(kMaxVideoEdge) / longEdge;
+                const int edgeCap = impl.gpuOutput ? kMaxSoftVideoEdge : kMaxVideoEdge;
+                if (longEdge > edgeCap) {
+                    const double scale = static_cast<double>(edgeCap) / longEdge;
                     dstWidth = (std::max)(1, static_cast<int>(std::lround(srcWidth * scale)));
                     dstHeight = (std::max)(1, static_cast<int>(std::lround(srcHeight * scale)));
+                }
+                // 防止恶意超宽/高帧在软解路径触发数百 MB ~ GiB 级分配：超预算时按面积等比缩小。
+                const uint64_t bgrBytes = static_cast<uint64_t>(dstWidth) * static_cast<uint64_t>(dstHeight) * 3ULL;
+                if (bgrBytes > kMaxVideoFrameBytes) {
+                    const double scale = std::sqrt(static_cast<double>(kMaxVideoFrameBytes) / static_cast<double>(bgrBytes));
+                    dstWidth = (std::max)(1, static_cast<int>(std::floor(dstWidth * scale)));
+                    dstHeight = (std::max)(1, static_cast<int>(std::floor(dstHeight * scale)));
                 }
 
                 const bool needNewContext = !impl.swsContext ||

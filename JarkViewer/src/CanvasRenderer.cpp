@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <ppl.h>
 
 namespace jark {
@@ -26,12 +27,21 @@ CanvasGeometry imageGeometry(const ViewState& view, cv::Size canvasSize, cv::Siz
     geometry.scale = static_cast<double>(view.zoom) / view.zoomBase;
     geometry.renderedSize = { geometry.nominalSize.width * geometry.scale,
         geometry.nominalSize.height * geometry.scale };
-    geometry.origin = { view.slideX + static_cast<int>(std::round((canvasSize.width - geometry.renderedSize.width) / 2.0)),
-        view.slideY + static_cast<int>(std::round((canvasSize.height - geometry.renderedSize.height) / 2.0)) };
-    const double left = std::clamp(-geometry.origin.x / geometry.renderedSize.width, 0.0, 1.0);
-    const double top = std::clamp(-geometry.origin.y / geometry.renderedSize.height, 0.0, 1.0);
-    const double right = std::clamp((canvasSize.width - geometry.origin.x) / geometry.renderedSize.width, 0.0, 1.0);
-    const double bottom = std::clamp((canvasSize.height - geometry.origin.y) / geometry.renderedSize.height, 0.0, 1.0);
+    constexpr double kMaxCoord64 = 4.0e15;
+    const double rawOriginX = static_cast<double>(view.slideX) + std::round((canvasSize.width - geometry.renderedSize.width) / 2.0);
+    const double rawOriginY = static_cast<double>(view.slideY) + std::round((canvasSize.height - geometry.renderedSize.height) / 2.0);
+    geometry.originX = std::isfinite(rawOriginX)
+        ? static_cast<int64_t>(std::llround(std::clamp(rawOriginX, -kMaxCoord64, kMaxCoord64))) : 0;
+    geometry.originY = std::isfinite(rawOriginY)
+        ? static_cast<int64_t>(std::llround(std::clamp(rawOriginY, -kMaxCoord64, kMaxCoord64))) : 0;
+    geometry.origin = {
+        static_cast<int>(std::clamp<int64_t>(geometry.originX, (std::numeric_limits<int>::min)(), (std::numeric_limits<int>::max)())),
+        static_cast<int>(std::clamp<int64_t>(geometry.originY, (std::numeric_limits<int>::min)(), (std::numeric_limits<int>::max)()))
+    };
+    const double left = std::clamp(-static_cast<double>(geometry.originX) / geometry.renderedSize.width, 0.0, 1.0);
+    const double top = std::clamp(-static_cast<double>(geometry.originY) / geometry.renderedSize.height, 0.0, 1.0);
+    const double right = std::clamp((canvasSize.width - static_cast<double>(geometry.originX)) / geometry.renderedSize.width, 0.0, 1.0);
+    const double bottom = std::clamp((canvasSize.height - static_cast<double>(geometry.originY)) / geometry.renderedSize.height, 0.0, 1.0);
     geometry.visible = { left, top, (std::max)(0.0, right - left), (std::max)(0.0, bottom - top) };
     return geometry;
 }
@@ -182,24 +192,29 @@ namespace {
         // 采样密度按"位图像素 / 该区域的名义像素"算
         const double sourceWidth = view.sourceWidth > 0.0 ? view.sourceWidth : 1.0;
         const double sourceHeight = view.sourceHeight > 0.0 ? view.sourceHeight : 1.0;
-        const float srcScaleX = (float)srcW / ((float)nominalW * (float)sourceWidth);
-        const float srcScaleY = (float)srcH / ((float)nominalH * (float)sourceHeight);
+        const double srcScaleX = static_cast<double>(srcW) / (static_cast<double>(nominalW) * sourceWidth);
+        const double srcScaleY = static_cast<double>(srcH) / (static_cast<double>(nominalH) * sourceHeight);
         const double renderedW = geometry.renderedSize.width;
         const double renderedH = geometry.renderedSize.height;
-        const int deltaW = geometry.origin.x;
-        const int deltaH = geometry.origin.y;
-        // 采样原点：位图左上角在画布上的位置（整幅时与图像原点重合）
-        const int sampleDeltaW = deltaW +
-            (int)std::llround(view.sourceLeft * nominalW * geometry.scale);
-        const int sampleDeltaH = deltaH +
-            (int)std::llround(view.sourceTop * nominalH * geometry.scale);
+        const int64_t deltaW = geometry.originX;
+        const int64_t deltaH = geometry.originY;
+        // 采样原点与画布裁剪区间统一用 64 位整数计算，避免超大图高倍率缩放下 32 位回绕为负导致画面消失。
+        constexpr double kMaxCoord64 = 4.0e15;
+        const double offsetW = view.sourceLeft * nominalW * geometry.scale;
+        const double offsetH = view.sourceTop * nominalH * geometry.scale;
+        const int64_t sampleDeltaW = deltaW + (std::isfinite(offsetW)
+            ? static_cast<int64_t>(std::llround(std::clamp(offsetW, -kMaxCoord64, kMaxCoord64))) : 0);
+        const int64_t sampleDeltaH = deltaH + (std::isfinite(offsetH)
+            ? static_cast<int64_t>(std::llround(std::clamp(offsetH, -kMaxCoord64, kMaxCoord64))) : 0);
 
-        int xStart = deltaW < 0 ? 0 : deltaW;
-        int yStart = deltaH < 0 ? 0 : deltaH;
-        int xEnd = (int)std::round(renderedW) + deltaW;
-        int yEnd = (int)std::round(renderedH) + deltaH;
-        if (xEnd > canvasW) xEnd = canvasW;
-        if (yEnd > canvasH) yEnd = canvasH;
+        const int64_t renderedW64 = std::isfinite(renderedW)
+            ? static_cast<int64_t>(std::llround(std::clamp(renderedW, 0.0, kMaxCoord64))) : 0;
+        const int64_t renderedH64 = std::isfinite(renderedH)
+            ? static_cast<int64_t>(std::llround(std::clamp(renderedH, 0.0, kMaxCoord64))) : 0;
+        const int xStart = static_cast<int>(std::clamp<int64_t>(deltaW, 0, canvasW));
+        const int yStart = static_cast<int>(std::clamp<int64_t>(deltaH, 0, canvasH));
+        const int xEnd = static_cast<int>(std::clamp<int64_t>(deltaW + renderedW64, 0, canvasW));
+        const int yEnd = static_cast<int>(std::clamp<int64_t>(deltaH + renderedH64, 0, canvasH));
 
         JARK_LOG("drawCanvas: src={}x{} type={} nominal={}x{} zoom={} slide=({},{}) rect=[{},{}-{},{}] canvas={}x{} srcScale=({}, {})",
             srcW, srcH, srcImg.type(), nominalW, nominalH, view.zoom,
@@ -237,46 +252,44 @@ namespace {
             }
         }
 
-        const float zoomInvert = (float)view.zoomBase / view.zoom;
-        // 采样步长：画布像素 -> 名义像素 -> 位图像素
-        const float zoomInvertX = zoomInvert * srcScaleX;
-        const float zoomInvertY = zoomInvert * srcScaleY;
+        const double zoomInvert = static_cast<double>(view.zoomBase) / static_cast<double>(view.zoom);
+        // 采样步长：画布像素 -> 名义像素 -> 位图像素（double + int64 差值防止高倍率溢出）
+        const double zoomInvertX = zoomInvert * srcScaleX;
+        const double zoomInvertY = zoomInvert * srcScaleY;
+        const auto clampCoord = [](double coord, int maxCoord) noexcept -> int {
+            if (!std::isfinite(coord) || coord <= 0.0) return 0;
+            if (coord >= static_cast<double>(maxCoord)) return maxCoord;
+            return static_cast<int>(coord);
+        };
 
         switch (srcImg.type()) {
         case CV_8UC4: {
             concurrency::parallel_for(yStart, yEnd, [&](int y) {
                 auto ptr = ((uint32_t*)canvas.ptr()) + y * canvasW;
-                //int srcY = (int)((int64_t)(y - deltaH) * view.zoomBase / view.zoom); // 2K屏 50%缩放一帧34ms 100%缩放一帧14ms
-                int srcY = (int)((y - sampleDeltaH) * zoomInvertY); // 快一点  2K屏 50%缩放一帧28ms 100%缩放一帧14ms
-
-                srcY = std::clamp(srcY, 0, srcH - 1);
+                const int srcY = clampCoord(static_cast<double>(static_cast<int64_t>(y) - sampleDeltaH) * zoomInvertY, srcH - 1);
 
                 switch (rotation) {
                 case 0:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx4(srcImg, srcX, srcY, x, y);
                     }
                     break;
                 case 1:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx4(srcImg, srcH - 1 - srcY, srcX, x, y);
                     }
                     break;
                 case 2:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx4(srcImg, srcW - 1 - srcX, srcH - 1 - srcY, x, y);
                     }
                     break;
                 default:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx4(srcImg, srcY, srcW - 1 - srcX, x, y);
                     }
                     break;
@@ -287,37 +300,30 @@ namespace {
         case CV_8UC3: {
             concurrency::parallel_for(yStart, yEnd, [&](int y) {
                 auto ptr = ((uint32_t*)canvas.ptr()) + y * canvasW;
-                //int srcY = (int)((int64_t)(y - deltaH) * view.zoomBase / view.zoom);
-                int srcY = (int)((y - sampleDeltaH) * zoomInvertY);
-
-                srcY = std::clamp(srcY, 0, srcH - 1);
+                const int srcY = clampCoord(static_cast<double>(static_cast<int64_t>(y) - sampleDeltaH) * zoomInvertY, srcH - 1);
 
                 switch (rotation) {
                 case 0:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx3(srcImg, srcX, srcY);
                     }
                     break;
                 case 1:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx3(srcImg, srcH - 1 - srcY, srcX);
                     }
                     break;
                 case 2:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx3(srcImg, srcW - 1 - srcX, srcH - 1 - srcY);
                     }
                     break;
                 default:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx3(srcImg, srcY, srcW - 1 - srcX);
                     }
                     break;
@@ -328,37 +334,30 @@ namespace {
         case CV_8UC1: {
             concurrency::parallel_for(yStart, yEnd, [&](int y) {
                 auto ptr = ((uint32_t*)canvas.ptr()) + y * canvasW;
-                //int srcY = (int)((int64_t)(y - deltaH) * view.zoomBase / view.zoom);
-                int srcY = (int)((y - sampleDeltaH) * zoomInvertY);
-
-                srcY = std::clamp(srcY, 0, srcH - 1);
+                const int srcY = clampCoord(static_cast<double>(static_cast<int64_t>(y) - sampleDeltaH) * zoomInvertY, srcH - 1);
 
                 switch (rotation) {
                 case 0:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx1(srcImg, srcX, srcY);
                     }
                     break;
                 case 1:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx1(srcImg, srcH - 1 - srcY, srcX);
                     }
                     break;
                 case 2:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx1(srcImg, srcW - 1 - srcX, srcH - 1 - srcY);
                     }
                     break;
                 default:
                     for (int x = xStart; x < xEnd; x++) {
-                        int srcX = (int)((x - sampleDeltaW) * zoomInvertX);
-                        srcX = std::clamp(srcX, 0, srcW - 1);
+                        const int srcX = clampCoord(static_cast<double>(static_cast<int64_t>(x) - sampleDeltaW) * zoomInvertX, srcW - 1);
                         ptr[x] = getSrcPx1(srcImg, srcY, srcW - 1 - srcX);
                     }
                     break;

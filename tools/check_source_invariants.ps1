@@ -437,6 +437,18 @@ $playerFrameWait = [regex]::Match($videoPlayerCpp, '(?ms)DWORD VideoPlayerApp::f
 Report (($viewerFrameWait -ne '') -and ($playerFrameWait -ne '') -and ($viewerFrameWait -notmatch 'anyWindowVisible\(\)') -and ($playerFrameWait -notmatch 'hasVisibleWindows\(\)')) `
     "静止模态窗口不强制看图/播放器主循环以显示刷新率持续空刷"
 
+# 20. 安全加固基线（H-01 / H-07 / H-36 / H-40）：栈保护 /GS、FFmpeg 禁网、缩略图解包无预读线程、主窗禁 detach。
+Report (($viewerProject -notmatch '<BufferSecurityCheck>false</BufferSecurityCheck>') -and
+    ($thumbnailProject -notmatch '<BufferSecurityCheck>false</BufferSecurityCheck>')) `
+    "两个工程均未关闭缓冲区安全检查 /GS"
+Report (($decoderCpp -notmatch 'avformat_network_init') -and ($decoderCpp -match 'rawContext->io_open\s*=')) `
+    "MediaDecoder 不初始化 FFmpeg 网络层并绑定 io_open 拦截回调"
+$thumbServiceCpp = Read-Source "JarkViewer/src/ThumbnailService.cpp"
+Report ($thumbServiceCpp -match 'ImageDatabase\s+database\(false\)') `
+    "ThumbnailService 后台解码线程构造 ImageDatabase(false) 不启闲置预读线程"
+Report ($mainCpp -notmatch '\.detach\(\)') `
+    "main.cpp 不创建未受管的 detached 后台线程"
+
 Write-Host ""
 if ($script:failed) {
     Write-Host "源码不变量检查存在失败项" -ForegroundColor Red

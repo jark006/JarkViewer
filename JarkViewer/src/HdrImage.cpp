@@ -128,18 +128,7 @@ bool readHdrgmScalar(const tinyxml2::XMLElement* desc, const char* name, float& 
 }
 
 void applyOrientationToMat(int orientation, cv::Mat& img) {
-    if (img.empty())
-        return;
-    switch (orientation) {
-    case 2: cv::flip(img, img, 1); break;
-    case 3: cv::rotate(img, img, cv::ROTATE_180); break;
-    case 4: cv::flip(img, img, 0); break;
-    case 5: cv::rotate(img, img, cv::ROTATE_90_CLOCKWISE); cv::flip(img, img, 1); break;
-    case 6: cv::rotate(img, img, cv::ROTATE_90_CLOCKWISE); break;
-    case 7: cv::rotate(img, img, cv::ROTATE_90_COUNTERCLOCKWISE); cv::flip(img, img, 1); break;
-    case 8: cv::rotate(img, img, cv::ROTATE_90_COUNTERCLOCKWISE); break;
-    default: break;
-    }
+    applyExifOrientation(orientation, img);
 }
 
 struct JpegAppSegment {
@@ -284,18 +273,31 @@ size_t parsePrimaryXmpGainMapLength(std::string_view xmpXml) {
     return result;
 }
 
-bool validateGainMapMetadata(const GainMapMetadata& m) noexcept {
+bool validateGainMapMetadata(GainMapMetadata& m) noexcept {
+    constexpr float kMinGamma = 1e-3f;
+    constexpr float kMaxGamma = 1e3f;
+    constexpr float kMinLogGain = -32.0f;
+    constexpr float kMaxLogGain = 32.0f;
+    constexpr float kMaxOffset = 1e4f;
+
     for (int i = 0; i < 3; ++i) {
         if (!std::isfinite(m.gainMapMin[i]) || !std::isfinite(m.gainMapMax[i]) ||
             !std::isfinite(m.gamma[i]) || !std::isfinite(m.offsetSdr[i]) || !std::isfinite(m.offsetHdr[i]))
             return false;
         if (m.gamma[i] <= 0.0f || m.gainMapMax[i] < m.gainMapMin[i])
             return false;
+        m.gamma[i] = std::clamp(m.gamma[i], kMinGamma, kMaxGamma);
+        m.gainMapMin[i] = std::clamp(m.gainMapMin[i], kMinLogGain, kMaxLogGain);
+        m.gainMapMax[i] = std::clamp(m.gainMapMax[i], m.gainMapMin[i], kMaxLogGain);
+        m.offsetSdr[i] = std::clamp(m.offsetSdr[i], -kMaxOffset, kMaxOffset);
+        m.offsetHdr[i] = std::clamp(m.offsetHdr[i], -kMaxOffset, kMaxOffset);
     }
     if (!std::isfinite(m.hdrCapacityMin) || !std::isfinite(m.hdrCapacityMax))
         return false;
     if (m.hdrCapacityMax < m.hdrCapacityMin)
         return false;
+    m.hdrCapacityMin = std::clamp(m.hdrCapacityMin, kMinLogGain, kMaxLogGain);
+    m.hdrCapacityMax = std::clamp(m.hdrCapacityMax, m.hdrCapacityMin, kMaxLogGain);
     const float maxAbsGain = (std::max)({
         std::abs(m.gainMapMax[0]), std::abs(m.gainMapMax[1]), std::abs(m.gainMapMax[2]),
         std::abs(m.gainMapMin[0]), std::abs(m.gainMapMin[1]), std::abs(m.gainMapMin[2]) });
@@ -371,20 +373,25 @@ cv::Mat linearizePq(const cv::Mat& encoded, const std::vector<float>& lut, unsig
 } // namespace
 
 float GainMapMetadata::computeWeight(float displayHeadroom) const noexcept {
-    const float logHeadroom = std::log2((std::max)(1.0f, displayHeadroom));
-    float w = 0.0f;
-    if (hdrCapacityMax > hdrCapacityMin)
-        w = std::clamp((logHeadroom - hdrCapacityMin) / (hdrCapacityMax - hdrCapacityMin), 0.0f, 1.0f);
+    const double safeHeadroom = std::isfinite(displayHeadroom) ? (std::max)(1.0, static_cast<double>(displayHeadroom)) : 1.0;
+    const double logHeadroom = std::log2(safeHeadroom);
+    const double capMin = std::isfinite(hdrCapacityMin) ? std::clamp(static_cast<double>(hdrCapacityMin), -32.0, 32.0) : 0.0;
+    const double capMax = std::isfinite(hdrCapacityMax) ? std::clamp(static_cast<double>(hdrCapacityMax), capMin, 32.0) : capMin;
+    double w = 0.0;
+    const double span = capMax - capMin;
+    if (span > 1e-6)
+        w = std::clamp((logHeadroom - capMin) / span, 0.0, 1.0);
     else
-        w = (logHeadroom >= hdrCapacityMax) ? 1.0f : 0.0f;
+        w = (logHeadroom >= capMax) ? 1.0 : 0.0;
     if (baseRenditionIsHdr)
-        w -= 1.0f;
-    return w;
+        w -= 1.0;
+    return static_cast<float>(w);
 }
 
 float GainMapMetadata::maxBoostLinear() const noexcept {
-    const float maxLog2 = (std::max)({ gainMapMax[0], gainMapMax[1], gainMapMax[2] });
-    return std::exp2((std::max)(0.0f, maxLog2));
+    const float rawMax = (std::max)({ gainMapMax[0], gainMapMax[1], gainMapMax[2] });
+    const float maxLog2 = std::isfinite(rawMax) ? std::clamp(rawMax, 0.0f, 32.0f) : 0.0f;
+    return std::exp2(maxLog2);
 }
 
 bool parseAdobeGainMapXmp(std::string_view xmpXml, GainMapMetadata& out) {
@@ -689,9 +696,9 @@ std::shared_ptr<HdrImageData> tryBuildLinearHdr(const cv::Mat& floatImg) {
 
     auto hdr = std::make_shared<HdrImageData>();
     hdr->kind = HdrKind::LinearFloat;
-    hdr->baseImage = floatImg;
+    // 3 通道与 4 通道均须清洗 NaN/Inf 并钳制到 FP16 有限范围，避免 INTER_AREA 金字塔扩散黑斑或污染 DWM scRGB 合成。
+    hdr->baseImage = floatImg.clone();
     if (channels == 4) {
-        hdr->baseImage = floatImg.clone();
         cv::parallel_for_(cv::Range(0, floatImg.rows), [&](const cv::Range& rows) {
             for (int y = rows.start; y < rows.end; ++y) {
                 auto* pixels = hdr->baseImage.ptr<cv::Vec4f>(y);
@@ -699,7 +706,19 @@ std::shared_ptr<HdrImageData> tryBuildLinearHdr(const cv::Mat& floatImg) {
                     auto& p = pixels[x];
                     p[3] = finiteAlpha(p[3]);
                     for (int c = 0; c < 3; ++c)
-                        p[c] = std::isfinite(p[c]) ? p[c] * p[3] : 0.0f;
+                        p[c] = std::isfinite(p[c]) ? std::clamp(p[c], -65504.0f, 65504.0f) * p[3] : 0.0f;
+                }
+            }
+        });
+    }
+    else {
+        cv::parallel_for_(cv::Range(0, floatImg.rows), [&](const cv::Range& rows) {
+            for (int y = rows.start; y < rows.end; ++y) {
+                auto* pixels = hdr->baseImage.ptr<cv::Vec3f>(y);
+                for (int x = 0; x < floatImg.cols; ++x) {
+                    auto& p = pixels[x];
+                    for (int c = 0; c < 3; ++c)
+                        p[c] = std::isfinite(p[c]) ? std::clamp(p[c], -65504.0f, 65504.0f) : 0.0f;
                 }
             }
         });
@@ -864,6 +883,21 @@ cv::Mat decodeOpenExr(std::span<const uint8_t> bytes, std::array<float, 9>& toRe
     return image;
 }
 
+void applyExifOrientation(int orientation, cv::Mat& img) {
+    if (img.empty())
+        return;
+    switch (orientation) {
+    case 2: cv::flip(img, img, 1); break;
+    case 3: cv::rotate(img, img, cv::ROTATE_180); break;
+    case 4: cv::flip(img, img, 0); break;
+    case 5: cv::rotate(img, img, cv::ROTATE_90_CLOCKWISE); cv::flip(img, img, 1); break;
+    case 6: cv::rotate(img, img, cv::ROTATE_90_CLOCKWISE); break;
+    case 7: cv::rotate(img, img, cv::ROTATE_90_COUNTERCLOCKWISE); cv::flip(img, img, 1); break;
+    case 8: cv::rotate(img, img, cv::ROTATE_90_COUNTERCLOCKWISE); break;
+    default: break;
+    }
+}
+
 std::array<float, 3> evaluateGainMapScRgb(
     const std::array<float, 3>& baseSrgb,
     const std::array<float, 3>& gainSample,
@@ -872,13 +906,21 @@ std::array<float, 3> evaluateGainMapScRgb(
     float displayHeadroom,
     float sdrWhiteScale) noexcept {
     const float weight = meta.computeWeight(displayHeadroom);
+    const float safeWhite = std::isfinite(sdrWhiteScale) ? std::clamp(sdrWhiteScale, 0.0f, 1e4f) : 1.0f;
     std::array<float, 3> hdrBaseLin{};
     for (int c = 0; c < 3; ++c) {
-        const float baseLin = srgbToLinearChannel(std::clamp(baseSrgb[c], 0.0f, 1.0f));
-        const float g = std::clamp(gainSample[c], 0.0f, 1.0f);
-        const float gPow = std::pow(g, 1.0f / meta.gamma[c]);
-        const float logBoost = meta.gainMapMin[c] * (1.0f - gPow) + meta.gainMapMax[c] * gPow;
-        hdrBaseLin[c] = (baseLin + meta.offsetSdr[c]) * std::exp2(logBoost * weight) - meta.offsetHdr[c];
+        const float baseLin = srgbToLinearChannel(std::isfinite(baseSrgb[c]) ? std::clamp(baseSrgb[c], 0.0f, 1.0f) : 0.0f);
+        const float g = std::isfinite(gainSample[c]) ? std::clamp(gainSample[c], 0.0f, 1.0f) : 0.0f;
+        const float safeGamma = std::isfinite(meta.gamma[c]) ? std::clamp(meta.gamma[c], 1e-3f, 1e3f) : 1.0f;
+        const float gPow = g <= 0.0f ? 0.0f : std::pow(g, 1.0f / safeGamma);
+        const float gMin = std::isfinite(meta.gainMapMin[c]) ? std::clamp(meta.gainMapMin[c], -32.0f, 32.0f) : 0.0f;
+        const float gMax = std::isfinite(meta.gainMapMax[c]) ? std::clamp(meta.gainMapMax[c], gMin, 32.0f) : gMin;
+        const float logBoost = gMin * (1.0f - gPow) + gMax * gPow;
+        const float exponent = std::clamp(logBoost * weight, -32.0f, 32.0f);
+        const float offSdr = std::isfinite(meta.offsetSdr[c]) ? std::clamp(meta.offsetSdr[c], -1e4f, 1e4f) : 0.0f;
+        const float offHdr = std::isfinite(meta.offsetHdr[c]) ? std::clamp(meta.offsetHdr[c], -1e4f, 1e4f) : 0.0f;
+        const float val = (baseLin + offSdr) * std::exp2(exponent) - offHdr;
+        hdrBaseLin[c] = std::isfinite(val) ? std::clamp(val, -65504.0f, 65504.0f) : 0.0f;
     }
     std::array<float, 3> out{};
     for (int row = 0; row < 3; ++row) {
@@ -886,7 +928,8 @@ std::array<float, 3> evaluateGainMapScRgb(
             baseToRec709[row * 3 + 0] * hdrBaseLin[0] +
             baseToRec709[row * 3 + 1] * hdrBaseLin[1] +
             baseToRec709[row * 3 + 2] * hdrBaseLin[2];
-        out[row] = rec709 * sdrWhiteScale;
+        const float scaled = rec709 * safeWhite;
+        out[row] = std::isfinite(scaled) ? std::clamp(scaled, -65504.0f, 65504.0f) : 0.0f;
     }
     return out;
 }

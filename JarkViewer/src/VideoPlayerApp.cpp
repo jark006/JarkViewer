@@ -1907,6 +1907,13 @@ void VideoPlayerApp::OnMouseLeave() {
 void VideoPlayerApp::OnMouseWheel(UINT nFlags, short zDelta, int x, int y) {
     (void)nFlags;
 
+    // WM_MOUSEWHEEL 的坐标是屏幕坐标，命中测试面板前须先转换到客户区坐标。
+    POINT clientPt{ x, y };
+    if (m_hWnd && ScreenToClient(m_hWnd, &clientPt)) {
+        x = clientPt.x;
+        y = clientPt.y;
+    }
+
     if (playlistHit(x, y)) {
         playlistScroll_ = std::clamp(playlistScroll_ -
             zDelta / static_cast<float>(WHEEL_DELTA) * dp(96), 0.0f, playlistScrollMaximum());

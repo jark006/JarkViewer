@@ -170,14 +170,26 @@ static ResampledView resampleRegion(cv::Size sourceSize, const ReadRegion& readR
     if (regionW < 1.0 || regionH < 1.0)
         return result;
 
-    // 块的原点取整一次并回填成归一化区域：采样端算出的画布原点必须与这里同一处
-    // （sourceLeft * nominalW * scale 恰好等于 blockX）
-    const int blockX = static_cast<int>(std::llround(regionX * scale));
-    const int blockY = static_cast<int>(std::llround(regionY * scale));
-    const int blockW = static_cast<int>(std::llround((regionX + regionW) * scale)) - blockX;
-    const int blockH = static_cast<int>(std::llround((regionY + regionH) * scale)) - blockY;
-    if (blockW < 1 || blockH < 1)
+    // 块的原点用 int64_t 取整并回填成归一化区域，防止超大图高倍率缩放时 32 位 int 溢出为负。
+    constexpr double kMaxBlockCoord = 4.0e15;
+    const double scaledX = regionX * scale;
+    const double scaledY = regionY * scale;
+    const double scaledRight = (regionX + regionW) * scale;
+    const double scaledBottom = (regionY + regionH) * scale;
+    if (!std::isfinite(scaledX) || !std::isfinite(scaledY) ||
+        !std::isfinite(scaledRight) || !std::isfinite(scaledBottom) ||
+        scaledX < -kMaxBlockCoord || scaledRight > kMaxBlockCoord ||
+        scaledY < -kMaxBlockCoord || scaledBottom > kMaxBlockCoord)
         return result;
+
+    const int64_t blockX = static_cast<int64_t>(std::llround(scaledX));
+    const int64_t blockY = static_cast<int64_t>(std::llround(scaledY));
+    const int64_t blockW64 = static_cast<int64_t>(std::llround(scaledRight)) - blockX;
+    const int64_t blockH64 = static_cast<int64_t>(std::llround(scaledBottom)) - blockY;
+    if (blockW64 < 1 || blockH64 < 1 || blockW64 > 32767 || blockH64 > 32767)
+        return result;
+    const int blockW = static_cast<int>(blockW64);
+    const int blockH = static_cast<int>(blockH64);
 
     const int srcCols = sourceSize.width;
     const int srcRows = sourceSize.height;
@@ -222,10 +234,10 @@ static ResampledView resampleRegion(cv::Size sourceSize, const ReadRegion& readR
             // 多留几像素：Lanczos4 的邻域有 4 个源像素宽，贴着裁剪边采样时用 BORDER_REPLICATE
             // 会拿错边（裁剪边落在图内部时，本来该读到的是真实邻居）
             constexpr int PAD = 8;
-            const int cropX = std::clamp(static_cast<int>(std::floor(left)) - PAD, 0, srcCols - 1);
-            const int cropY = std::clamp(static_cast<int>(std::floor(top)) - PAD, 0, srcRows - 1);
-            const int cropRight = std::clamp(static_cast<int>(std::ceil(right)) + PAD + 1, cropX + 1, srcCols);
-            const int cropBottom = std::clamp(static_cast<int>(std::ceil(bottom)) + PAD + 1, cropY + 1, srcRows);
+            const int cropX = static_cast<int>(std::clamp(std::floor(left) - PAD, 0.0, static_cast<double>(srcCols - 1)));
+            const int cropY = static_cast<int>(std::clamp(std::floor(top) - PAD, 0.0, static_cast<double>(srcRows - 1)));
+            const int cropRight = static_cast<int>(std::clamp(std::ceil(right) + PAD + 1.0, static_cast<double>(cropX + 1), static_cast<double>(srcCols)));
+            const int cropBottom = static_cast<int>(std::clamp(std::ceil(bottom) + PAD + 1.0, static_cast<double>(cropY + 1), static_cast<double>(srcRows)));
             const cv::Mat crop = premultiplyForSampling(readRegion(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
             if (crop.empty())
                 return result;
@@ -258,10 +270,10 @@ static ResampledView resampleRegion(cv::Size sourceSize, const ReadRegion& readR
                 bottom = (std::max)(bottom, corner.y);
             }
 
-            const int cropX = std::clamp(static_cast<int>(std::floor(left)), 0, srcCols - 1);
-            const int cropY = std::clamp(static_cast<int>(std::floor(top)), 0, srcRows - 1);
-            const int cropRight = std::clamp(static_cast<int>(std::ceil(right)), cropX + 1, srcCols);
-            const int cropBottom = std::clamp(static_cast<int>(std::ceil(bottom)), cropY + 1, srcRows);
+            const int cropX = static_cast<int>(std::clamp(std::floor(left), 0.0, static_cast<double>(srcCols - 1)));
+            const int cropY = static_cast<int>(std::clamp(std::floor(top), 0.0, static_cast<double>(srcRows - 1)));
+            const int cropRight = static_cast<int>(std::clamp(std::ceil(right), static_cast<double>(cropX + 1), static_cast<double>(srcCols)));
+            const int cropBottom = static_cast<int>(std::clamp(std::ceil(bottom), static_cast<double>(cropY + 1), static_cast<double>(srcRows)));
             const cv::Mat crop = premultiplyForSampling(readRegion(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
             if (crop.empty())
                 return result;

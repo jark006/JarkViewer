@@ -43,6 +43,8 @@ bool useSmoothSampling(const ViewState& view, bool zoomSmoothingEnabled);
 struct CanvasGeometry {
     cv::Size nominalSize;
     cv::Point origin;
+    int64_t originX = 0; // 64 位精确原点，避免超大图高倍率缩放时 32 位 int 溢出
+    int64_t originY = 0;
     cv::Size2d renderedSize;
     cv::Rect2d visible;
     double scale = 0.0;

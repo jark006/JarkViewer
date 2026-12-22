@@ -551,6 +551,8 @@ public:
     static bool IsFullScreen();
     // 只在状态不同时切换（幻灯片播放要求“确保全屏”，不能无脑 toggle）
     static void SetFullScreen(HWND hwnd, bool fullScreen);
+    // 同进程窗口销毁/交接时清空全屏静态状态，避免新窗口继承已销毁 HWND 的全屏标记。
+    static void ResetFullScreenState();
     // 进全屏那一刻的窗口状态（showCmd 区分普通/最大化，rcNormalPosition 是窗口化矩形）。
     // 窗口几何回写用它：退出程序时正处在全屏，那次全屏是临时状态、不该变成下次的窗口尺寸，
     // 该记的是**进全屏之前**用户看到的样子（用户在全屏里也没法挪窗口/改尺寸）。

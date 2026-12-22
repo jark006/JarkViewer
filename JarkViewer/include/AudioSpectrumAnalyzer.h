@@ -60,7 +60,8 @@ private:
 
     std::vector<float> pending_;     // 还没凑够一窗的单声道样本
     size_t pendingOffset_ = 0;       // pending_ 里已消费到的位置
-    int64_t pendingPtsMs_ = 0;       // pending_[0] 的媒体时间
+    int64_t anchorPtsMs_ = 0;        // 锚点媒体时间（用于按累计采样数精确换算 PTS，消除每帧整数截断漂移）
+    int64_t samplesSinceAnchor_ = 0; // 自 anchorPtsMs_ 起已消费到 pending_[0] 的单声道样本数
     bool hasPendingPts_ = false;
 
     std::vector<float> previous_;    // 上一帧的电平（做衰减用）

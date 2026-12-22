@@ -70,7 +70,8 @@ void AudioSpectrumAnalyzer::reset() {
     std::lock_guard<std::mutex> lock(mutex_);
     pending_.clear();
     pendingOffset_ = 0;
-    pendingPtsMs_ = 0;
+    anchorPtsMs_ = 0;
+    samplesSinceAnchor_ = 0;
     hasPendingPts_ = false;
     historyWrite_ = 0;
     historyCount_ = 0;
@@ -85,9 +86,25 @@ void AudioSpectrumAnalyzer::push(std::span<const int16_t> samples, int64_t ptsMs
 
     std::lock_guard<std::mutex> lock(mutex_);
 
+    const auto samplesToMs = [this](int64_t sampleDelta) -> int64_t {
+        if (sampleDelta >= 0)
+            return (sampleDelta * 1000) / static_cast<int64_t>(sampleRate_);
+        return -((-sampleDelta * 1000) / static_cast<int64_t>(sampleRate_));
+    };
+
+    const int64_t bufferedBeforePush = static_cast<int64_t>(pending_.size() - pendingOffset_);
     if (!hasPendingPts_) {
-        pendingPtsMs_ = ptsMs;
+        anchorPtsMs_ = ptsMs;
+        samplesSinceAnchor_ = -bufferedBeforePush;
         hasPendingPts_ = true;
+    }
+    else {
+        // 若流 PTS 出现明显跳变（>50ms），按本次传入的 ptsMs 重新锚定，避免跳变后长期错位。
+        const int64_t expectedTailPts = anchorPtsMs_ + samplesToMs(samplesSinceAnchor_ + bufferedBeforePush);
+        if (std::abs(ptsMs - expectedTailPts) > 50) {
+            anchorPtsMs_ = ptsMs;
+            samplesSinceAnchor_ = -bufferedBeforePush;
+        }
     }
 
     // 下混成单声道并归一化到 [-1,1]（左右声道的相位差不该影响频谱），再过一阶高通
@@ -107,16 +124,16 @@ void AudioSpectrumAnalyzer::push(std::span<const int16_t> samples, int64_t ptsMs
     }
 
     while (pending_.size() - pendingOffset_ >= static_cast<size_t>(kFftSize)) {
-        const int64_t framePtsMs = pendingPtsMs_ +
-            static_cast<int64_t>(pendingOffset_ * 1000 / static_cast<size_t>(sampleRate_));
+        const int64_t frameSamples = samplesSinceAnchor_ + static_cast<int64_t>(pendingOffset_);
+        const int64_t framePtsMs = anchorPtsMs_ + samplesToMs(frameSamples);
         analyzeFrame(std::span<const float>(pending_.data() + pendingOffset_, kFftSize), framePtsMs);
         pendingOffset_ += kHopSize;
     }
 
-    // 消费掉的前缀不留着（每次 push 顶多留下一窗不到）
+    // 消费掉的前缀不留着（每次 push 顶多留下一窗不到）；只累加精确样本数，不累积毫秒截断误差。
     if (pendingOffset_ > 0) {
         pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(pendingOffset_));
-        pendingPtsMs_ += static_cast<int64_t>(pendingOffset_ * 1000 / static_cast<size_t>(sampleRate_));
+        samplesSinceAnchor_ += static_cast<int64_t>(pendingOffset_);
         pendingOffset_ = 0;
     }
 }

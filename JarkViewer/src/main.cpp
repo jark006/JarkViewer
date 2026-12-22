@@ -375,6 +375,10 @@ public:
     }
 
     ~JarkViewerApp() {
+        if (frameExportThread_.joinable()) {
+            frameExportThread_.request_stop();
+            frameExportThread_.join();
+        }
         if (fullImageTask_.valid())
             fullImageTask_.wait();
         backgroundService_.shutdown();
@@ -608,17 +612,28 @@ public:
             return;
         }
 
-        fs::path fullPath = fs::absolute(filePath);
+        std::error_code fsError;
+        fs::path fullPath = fs::absolute(filePath, fsError);
+        if (fsError)
+            fullPath = fs::path(filePath);
         wstring openFileName = fullPath.filename().wstring();
 
         auto workDir = fullPath.parent_path();
-        if (fs::exists(workDir)) {
+        std::error_code existsError;
+        if (!workDir.empty() && fs::exists(workDir, existsError) && !existsError) {
             std::vector<std::wstring> filePaths;
-            for (const auto& entry : fs::directory_iterator(workDir)) {
-                if (!entry.is_regular_file())continue;
+            std::error_code dirError;
+            for (auto it = fs::directory_iterator(workDir, fs::directory_options::skip_permission_denied, dirError);
+                 !dirError && it != fs::directory_iterator();
+                 it.increment(dirError)) {
+                const auto& entry = *it;
+                std::error_code entryError;
+                if (!entry.is_regular_file(entryError) || entryError)
+                    continue;
 
                 std::wstring ext = entry.path().extension().wstring();
-                if (ext.length() < 2)continue;
+                if (ext.length() < 2)
+                    continue;
 
                 ext = ext.substr(1);
                 std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
@@ -658,7 +673,8 @@ public:
 
             // 视频文件不加占位，交给加载器当动态照片处理(仅解码前 MAX_VIDEO_FRAMES 帧)
             if (!ImageDatabase::videoExt.contains(ext)) {
-                const bool readable = std::filesystem::exists(fullPath) &&
+                std::error_code readableError;
+                const bool readable = std::filesystem::exists(fullPath, readableError) && !readableError &&
                     GetFileAttributesW(fullPath.c_str()) != INVALID_FILE_ATTRIBUTES;
                 imgDB.put(fullPath.wstring(), placeholderAsset(
                     readable ? PlaceholderKind::UnsupportedFormat : PlaceholderKind::FileMissing,
@@ -715,7 +731,7 @@ public:
     inline void handleAnimationControl(int x, int y) {
         // 按钮ID  0:上一帧  1:暂停/继续  2:下一帧  3:保存该帧（宽度按 DPI 缩放，与播放条资源图一致）
         int buttonIdx = (x + dp(100) - winWidth / 2) / dp(50);
-        if (buttonIdx < 0 || 3 < buttonIdx || curPar.imageAssetPtr->format != ImageFormat::Animated)
+        if (buttonIdx < 0 || 3 < buttonIdx || !curPar.imageAssetPtr || curPar.imageAssetPtr->format != ImageFormat::Animated)
             return;
 
         if (curPar.isAnimationPause) {
@@ -740,14 +756,34 @@ public:
                     break;
 
                 cv::Mat img = currentSourceImage();
+                if (img.empty())
+                    break;
+
+                // JPG 不支持透明通道：先按白底合成再编码，避免透明区域发黑或失真；统一走原子写。
+                cv::Mat toEncode = img;
+                if (isJPG && img.type() == CV_8UC4) {
+                    cv::Mat bgr(img.size(), CV_8UC3);
+                    for (int row = 0; row < img.rows; ++row) {
+                        const auto* src = img.ptr<cv::Vec4b>(row);
+                        auto* dst = bgr.ptr<cv::Vec3b>(row);
+                        for (int col = 0; col < img.cols; ++col) {
+                            const int a = src[col][3];
+                            const int inv = 255 - a;
+                            dst[col][0] = static_cast<uchar>((src[col][0] * a + 255 * inv + 127) / 255);
+                            dst[col][1] = static_cast<uchar>((src[col][1] * a + 255 * inv + 127) / 255);
+                            dst[col][2] = static_cast<uchar>((src[col][2] * a + 255 * inv + 127) / 255);
+                        }
+                    }
+                    toEncode = std::move(bgr);
+                }
 
                 std::vector<uchar> buffer;
-                if (cv::imencode(isJPG ? ".jpg" : ".png", img, buffer)) {
-                    std::ofstream file(filePath, std::ios::binary);
-                    if (file.is_open()) {
-                        file.write(reinterpret_cast<const char*>(buffer.data()), buffer.size());
-                        file.close();
-                    }
+                const bool ok = cv::imencode(isJPG ? ".jpg" : ".png", toEncode, buffer) &&
+                    jarkUtils::writeFileAtomically(filePath, { buffer.data(), buffer.size() });
+                if (!ok) {
+                    jark::ui::DialogService::instance().error(
+                        jark::ui::dialogText(UIStringWideId::Error),
+                        jarkUtils::wstringToUtf8(filePath));
                 }
             }break;
             }
@@ -1283,32 +1319,45 @@ public:
             }break;
 
             case 'S': { // Ctrl + S  动图或实况图视频 批量保存每一帧到png图片
+                if (!curPar.imageAssetPtr || curFileIdx < 0 || curFileIdx >= static_cast<int>(imgFileList.size()))
+                    break;
                 auto& frames = curPar.imageAssetPtr->frames;
                 if (frames.empty())
                     break;
 
                 const auto imageAsset = curPar.imageAssetPtr;
                 const auto sourcePath = imgFileList[curFileIdx];
-                const auto saveFrames = [sourcePath, imageAsset] {
-                    std::thread saveThread([](std::wstring filePath, std::shared_ptr<ImageAsset> imageAssetPtr) {
-                        auto& frames = imageAssetPtr->frames;
-                        auto dotIdx = filePath.find_last_of(L".");
-                        if (dotIdx == string::npos)
+                const auto saveFrames = [this, sourcePath, imageAsset] {
+                    if (frameExportThread_.joinable()) {
+                        frameExportThread_.request_stop();
+                        frameExportThread_.join();
+                    }
+                    frameExportThread_ = std::jthread([](std::stop_token stopToken, std::wstring filePath, std::shared_ptr<ImageAsset> imageAssetPtr) {
+                        if (!imageAssetPtr)
+                            return;
+                        const auto& frames = imageAssetPtr->frames;
+                        auto dotIdx = filePath.find_last_of(L'.');
+                        const auto slashIdx = filePath.find_last_of(L"\\/");
+                        if (dotIdx == std::wstring::npos || (slashIdx != std::wstring::npos && dotIdx < slashIdx))
                             dotIdx = filePath.size();
+                        const std::wstring prefix = filePath.substr(0, dotIdx);
 
-                        for (int i = 0; i < frames.size(); i++) {
+                        for (size_t i = 0; i < frames.size() && !stopToken.stop_requested(); ++i) {
+                            if (frames[i].empty())
+                                continue;
                             std::vector<uchar> buffer;
-                            if (cv::imencode(".png", frames[i], buffer)) {
-                                std::ofstream file(std::format(L"{}_{:04d}.png", filePath.substr(0, dotIdx), i + 1), std::ios::binary);
-                                if (file.is_open()) {
-                                    file.write(reinterpret_cast<const char*>(buffer.data()), buffer.size());
-                                    file.close();
+                            try {
+                                if (cv::imencode(".png", frames[i], buffer)) {
+                                    const std::wstring outPath = std::format(L"{}_{:04d}.png", prefix, i + 1);
+                                    if (!jarkUtils::writeFileAtomically(outPath, { buffer.data(), buffer.size() }))
+                                        JARK_LOG("批量导帧原子写失败: {}", jarkUtils::wstringToUtf8(outPath));
                                 }
                             }
+                            catch (const std::exception& e) {
+                                JARK_LOG("批量导帧异常: {}", e.what());
+                            }
                         }
-                        }, sourcePath, imageAsset);
-
-                    saveThread.detach();
+                    }, sourcePath, imageAsset);
                 };
                 jark::ui::DialogService::instance().question(
                     jark::ui::dialogText(UIStringWideId::SaveEachFrameTo),
@@ -2451,9 +2500,9 @@ public:
 
 
     int64_t delayRemain = 0; // 当前帧剩余时长（微秒）
-    const std::chrono::milliseconds frameDuration{ 10 };
     std::chrono::steady_clock::time_point lastTimestamp = std::chrono::steady_clock::now();
     bool animClockArmed = false; // 动画计时是否已启动：起播/恢复播放时重新对齐计时起点，避免把加载或暂停的时长算进第一帧
+    std::jthread frameExportThread_; // Ctrl+S 动图分帧导出受管后台线程，退出时可取消并 join
 
 
     // 标题栏：[序号/总数] 文件名 宽x高 (大小) 缩放% 旋转状态。
@@ -4141,7 +4190,8 @@ public:
             if (imgFileList.empty() || curFileIdx < 0 || curFileIdx >= (int)imgFileList.size()) { break; }
 
             std::wstring_view target = imgFileList[curFileIdx];
-            if (target == m_wndCaption || !std::filesystem::exists(target)) {
+            std::error_code targetError;
+            if (target == m_wndCaption || !std::filesystem::exists(std::filesystem::path(target), targetError) || targetError) {
                 break;
             }
 
@@ -4288,11 +4338,8 @@ public:
             auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(nowTimestamp - lastTimestamp);
             lastTimestamp = nowTimestamp;
 
-            if (frameDuration > elapsed)
-                std::this_thread::sleep_for(frameDuration - elapsed);
-
-            // 余量按微秒累计：一帧要跑七八轮主循环迭代，若每轮都按整毫秒截断、每轮丢不足 1ms，
-            // 100ms 的帧会被拖成 ~103ms——动图整体越播越慢就是这么来的
+            // 余量按微秒累计：不再在 UI 线程调用 sleep_for，刷新节拍完全交给 FramePacer 调度，
+            // 避免阻塞窗口消息泵及破坏 120~320Hz 高刷时序。
             delayRemain -= elapsed.count();
             // 欠帧时循环推进并把“多走”的时间留给下一帧（加下一个帧延迟）。Windows 睡眠粒度
             // 约 15.6ms，若像原来那样每帧把余量丢弃重置，超时部分会逐帧累积成慢性慢放
