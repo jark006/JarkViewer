@@ -1052,6 +1052,11 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     // 不要再落到下面的 DefWindowProc —— WM_IME_COMPOSITION 被处理两遍的话，
     // 输入法上屏的中文会重复一遍（输入"安装"落进编辑框变成"安装安装"）
     auto* inputApp = reinterpret_cast<D3D11App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    static const UINT taskbarButtonCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
+    if (taskbarButtonCreated != 0 && message == taskbarButtonCreated && inputApp) {
+        inputApp->OnTaskbarButtonCreated();
+        return 0;
+    }
     // 必须先于 ImGui 后端处理，避免它在每次 WM_SETCURSOR 时把隐藏的光标重新设为箭头。
     if (message == WM_SETCURSOR && inputApp && LOWORD(lParam) == HTCLIENT && inputApp->shouldHideCursor()) {
         SetCursor(nullptr);

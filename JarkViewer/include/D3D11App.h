@@ -46,6 +46,8 @@ public:
     // 窗口句柄刚创建、D3D 设备尚未创建时回调：子类可把耗时工作（首图解码）
     // 先派发出去，与随后的设备/交换链创建并行（建 D3D 设备要几十毫秒）。
     virtual void OnWindowCreated() {}
+    // Shell 为窗口建立任务栏按钮后回调；Explorer 重启后会再次通知。
+    virtual void OnTaskbarButtonCreated() {}
     // 同设备硬解必须等 UI 的设备就绪，避免另建解码设备造成回读再上传。
     virtual void OnDeviceCreated() {}
     // D3D11 设备丢失（TDR）重建成功后回调，子类可刷新依赖设备或画布的状态。

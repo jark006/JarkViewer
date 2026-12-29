@@ -28,6 +28,7 @@ constexpr UIStringId kPlaylistRefresh = UIStringId::RefreshList;
 constexpr UIStringId kPlaylistSkipped = UIStringId::CannotPlaySkipped;
 constexpr int64_t kRecordRevolutionMs = 30000;
 constexpr int64_t kCursorHideDelayMs = 3000;
+constexpr int64_t kTaskbarUpdateIntervalMs = 250;
 constexpr size_t kMaxPlaylistHistory = 1000;
 
 int64_t steadyNowMs() {
@@ -82,6 +83,64 @@ void VideoPlayerApp::OnDeviceCreated() {
         dispatchPath(startupPath_);
 }
 
+void VideoPlayerApp::OnTaskbarButtonCreated() {
+    if (m_destroying)
+        return;
+    // 必须等任务栏按钮就绪；Explorer 重建按钮时重新取得接口并强制同步。
+    taskbar_.Reset();
+    HRESULT hr = CoCreateInstance(__uuidof(TaskbarList), nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(taskbar_.ReleaseAndGetAddressOf()));
+    if (SUCCEEDED(hr))
+        hr = taskbar_->HrInit();
+    if (FAILED(hr)) {
+        taskbar_.Reset();
+        JARK_LOG("播放器: 任务栏进度初始化失败 hr=0x{:08X}", static_cast<uint32_t>(hr));
+        return;
+    }
+    updateTaskbarProgress(true);
+}
+
+void VideoPlayerApp::OnDestroy() {
+    if (m_destroying)
+        return;
+    if (taskbar_)
+        taskbar_->SetProgressState(m_hWnd, TBPF_NOPROGRESS);
+    taskbar_.Reset();
+    D3D11App::OnDestroy();
+}
+
+void VideoPlayerApp::updateTaskbarProgress(bool force) {
+    if (!taskbar_ || m_destroying)
+        return;
+
+    const int64_t duration = playback_.durationMs();
+    const TBPFLAG state = !playback_.isOpen() || playback_.atEnd() || duration <= 0
+        ? TBPF_NOPROGRESS : (playback_.isPlaying() ? TBPF_NORMAL : TBPF_PAUSED);
+    const int64_t now = steadyNowMs();
+    const bool stateChanged = state != taskbarState_;
+    // 任务栏不必跟随屏幕刷新率；暂停/恢复、EOF 和换片则立即同步。
+    if (!force && !stateChanged && now - taskbarUpdatedAtMs_ < kTaskbarUpdateIntervalMs)
+        return;
+    taskbarUpdatedAtMs_ = now;
+
+    const int64_t position = state == TBPF_NOPROGRESS ? 0 : std::clamp(
+        playback_.isScrubbing() ? playback_.scrubTargetMs() : playback_.positionMs(), int64_t{ 0 }, duration);
+    HRESULT hr = S_OK;
+    if (state != TBPF_NOPROGRESS && (force || position != taskbarPositionMs_ || duration != taskbarDurationMs_))
+        hr = taskbar_->SetProgressValue(m_hWnd, static_cast<ULONGLONG>(position), static_cast<ULONGLONG>(duration));
+    // SetProgressValue 可以使隐藏的进度进入 NORMAL，故先设数值，再设暂停状态。
+    if (SUCCEEDED(hr) && (force || stateChanged))
+        hr = taskbar_->SetProgressState(m_hWnd, state);
+    if (FAILED(hr)) {
+        JARK_LOG("播放器: 任务栏进度更新失败 hr=0x{:08X}", static_cast<uint32_t>(hr));
+        taskbar_.Reset(); // Shell 不可用时继续播放，等按钮重建通知后重新接入。
+        return;
+    }
+    taskbarState_ = state;
+    taskbarPositionMs_ = position;
+    taskbarDurationMs_ = duration;
+}
+
 void VideoPlayerApp::adjustPlaybackVolume(int deltaPercent) {
     playback_.adjustVolume(deltaPercent);
     GlobalVar::settingParameter.playerVolumePercent =
@@ -122,6 +181,7 @@ void VideoPlayerApp::startFile(const std::wstring& path) {
 
     // 换片：关掉旧播放器、位置归零（音量保持不变）
     playback_.open(path, m_pD3DDevice);
+    updateTaskbarProgress(true);
     subtitleLoadWasPending_ = playback_.subtitles().isLoading();
     videoFramesPresented_ = 0;
     playingTimeMs_ = 0;
@@ -465,6 +525,9 @@ void VideoPlayerApp::DrawScene() {
             PresentCanvas(mainCanvas.ptr(), mainCanvas.cols, mainCanvas.rows, (int)mainCanvas.step);
         }
     }
+
+    // 独立于条带显隐与 Present，最小化后仍由 Run 推进任务栏进度。
+    updateTaskbarProgress();
 
     // 视频画面按媒体帧更新；常驻音频频谱和可见进度条有自己的低成本节拍。
     const bool animatedUi = playback_.isPlaying() && (showsAudioScreen() || barVisible());

@@ -142,6 +142,7 @@ Drag in a video or audio file, or select one with `Ctrl + O`, to open the player
 
 Press `Space` to play / pause, use the wheel for volume, or drag the progress bar to seek with video previews.
 The player remembers the last volume setting.
+The Windows taskbar icon shows the current media's playback progress, turning yellow when paused.
 The cursor hides after 3 seconds of inactivity inside the player window and reappears when you move it.
 Open the playlist to drag its right-side scrollbar. The button beside Next cycles through forward, reverse, repeat-all and random playback.
 Right-click in the player window for quick access to playback, file navigation, playback mode, playlist and media information. When a file has multiple audio tracks, choose one from the Audio track submenu.

@@ -23,6 +23,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <shobjidl.h>
+#include <wrl/client.h>
 
 #include "CanvasRenderer.h"
 #include "VideoPlayback.h"
@@ -45,6 +47,8 @@ public:
 
     HRESULT Initialize(HINSTANCE hInstance) override;
     void OnDeviceCreated() override;
+    void OnTaskbarButtonCreated() override;
+    void OnDestroy() override;
     DWORD frameWaitMilliseconds() const override;
     void DrawScene() override;
     void DrawUi() override;
@@ -76,6 +80,7 @@ private:
     // 拖入/选中的文件按内容决定去向：视频与音频换片、图片交接给看图窗口
     void dispatchPath(const std::wstring& path);
     void updateWindowCaption();
+    void updateTaskbarProgress(bool force = false);
     // 静态画面：打开失败时的失败占位，或没有视频轨时的音频画面（播视频时什么都不画）
     void updatePlaceholder();
     // 媒体信息面板（中键 / I / Tab 切换；折行与滚动共用 jark::ui）
@@ -167,6 +172,12 @@ private:
     POINT playerContextMenuPosition_{};
 
     jark::VideoPlayback playback_;
+    // 只由 UI 线程使用；窗口销毁前清除，避免进程内交接到看图窗口时残留进度。
+    Microsoft::WRL::ComPtr<ITaskbarList3> taskbar_;
+    TBPFLAG taskbarState_ = TBPF_NOPROGRESS;
+    int64_t taskbarPositionMs_ = -1;
+    int64_t taskbarDurationMs_ = -1;
+    int64_t taskbarUpdatedAtMs_ = 0;
 
     jark::VideoFrame frame_;         // 暂停/resize 保留完整 GPU 帧引用或 CPU 像素
     uint64_t frameToken_ = 0;        // 区分 CPU 像素地址被分配器复用的新帧

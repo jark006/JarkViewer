@@ -188,6 +188,7 @@ python -I tools/test_gui_focus.py
 python -I tools/test_exif_refresh.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_music_player.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_player_playlist.py --exe x64/Release/JarkViewer.exe
+python -I tools/test_player_taskbar.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_player_timeline.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_player_filename_fonts.py --exe x64/Release/JarkViewer.exe
 python -I tools/test_live_resize.py --exe x64/Release/JarkViewer.exe
@@ -208,6 +209,8 @@ python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file
 `test_player_playlist.py` 在 TEMP 生成自然排序视频、故意损坏媒体、音频分组和较长列表，核验单击选择/双击播放、当前进度保留、列表焦点、Ctrl+左右、滚轮与滚动条拖动、失败手动停留/自动跳过、刷新后临时项移除、顺序与逆序边界、循环回绕、随机连续播放、画面比例及全屏/小窗口布局。GUI 串行，每次输入确认前台，报告包含 exe 哈希及截图。`test_music_player.py` 的单媒体语料各放独立目录，避免连播干扰 seek 与音频布局验证。
 
 播放器信息面板输入验证：使用上述 TEMP 副本打开音乐及视频，暂停后交替以中键、TAB、I 显隐面板，确认无需移动鼠标就能刷新、三个入口共享同一显隐状态，播放状态和音量保持不变；播放中重复中键显隐，确认不误触暂停或 seek。
+
+`test_player_taskbar.py` 在硬件/WARP 的 TEMP 副本下生成静音 WAV，截取真实任务栏并检查跳转比例、暂停变黄与冻结、恢复、最小化继续增长、Home、同等时长文件连播重置、EOF 清除、重播与坏文件。需要可见任务栏和交互桌面；输入前检查前台，主动最小化期间不发送输入，若前台再次变化则停止。向测试 HWND 发送 `RegisterWindowMessageW(L"TaskbarButtonCreated")` 返回的消息，验证按钮重建后的重新同步，无需重启用户的 Explorer。视频及交接到看图窗口后清除进度可用 TEMP 副本补做人工验证；正常播放进度颜色由系统主题决定，暂停为黄色。
 
 `test_live_resize.py` 使用确认前台后的真实非客户区边框拖动，并检查 `GetGUIThreadInfo` 的移窗/改尺寸状态；在鼠标松开之前截取屏幕，不用会触发窗口绘制的截图消息。GPU/WARP × 60/320Hz 模拟节拍覆盖音乐、视频及图片，比较暂停时松手前后布局、音乐进度条 DPI 高度，以及按住边框不移动时的播放/动画。所有 exe、设置、生成素材和截图在 TEMP，结束时释放测试按键并恢复原前台/鼠标；失焦停止继续拖动。
 
