@@ -671,7 +671,7 @@ public:
             curFileIdx = -1;
         }
 
-        if (curFileIdx < 0) { // 文件不在支持列表里：区分"不支持的格式"和"文件根本不存在/打不开"
+        if (curFileIdx < 0) { // 显式打开的文件可能没有常见后缀，仍交给加载器按内容识别。
             imgFileList.emplace_back(fullPath.wstring());
             curFileIdx = (int)imgFileList.size() - 1;
 
@@ -685,9 +685,11 @@ public:
                 std::error_code readableError;
                 const bool readable = std::filesystem::exists(fullPath, readableError) && !readableError &&
                     GetFileAttributesW(fullPath.c_str()) != INVALID_FILE_ATTRIBUTES;
-                imgDB.put(fullPath.wstring(), placeholderAsset(
-                    readable ? PlaceholderKind::UnsupportedFormat : PlaceholderKind::FileMissing,
-                    fullPath.wstring(), getUIString(UIStringId::ImageFormatNotSupported)));
+                // 可读文件不能提前占住缓存，否则 requestPreload 会跳过真实解码，文件头识别也无从执行。
+                if (!readable) {
+                    imgDB.put(fullPath.wstring(), placeholderAsset(PlaceholderKind::FileMissing,
+                        fullPath.wstring(), getUIString(UIStringId::ImageFormatNotSupported)));
+                }
             }
         }
     }

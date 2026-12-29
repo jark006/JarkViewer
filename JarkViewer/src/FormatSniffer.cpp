@@ -383,6 +383,7 @@ FileFormat fileFormatFromExtension(std::wstring_view ext) noexcept {
         { L"dib", FileFormat::Bmp },
         { L"icon", FileFormat::Ico },
         { L"tif", FileFormat::Tiff },
+        { L"nefx", FileFormat::Tiff }, // 高分辨率 NEFX 样本为 TIFF 容器，保持原图尺寸与方向路径。
         { L"avifs", FileFormat::Avif },
         { L"psdt", FileFormat::Psd },
         { L"psb", FileFormat::Psd },

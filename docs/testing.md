@@ -201,6 +201,10 @@ python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file
 
 `test_native_modal_windows.py` 在硬件和 WARP 下用主窗口右下边缘按钮打开设置，等子窗口出现后在其外松手，再验证首个真实点击切换复选框。`test_print_preview.py --wheel-only` 可定向验证滑块滚轮。导航语料要有足够同目录图片（建议 20 张），缩略图带两侧可能留空，应点击当前图相邻的实际项目。文字回归必须同时断言输入变化和画布预览，不能只保存截图；Unicode `WM_CHAR` 只覆盖上屏结果，候选窗组字还需真实输入法检查。
 
+`test_navigation.ps1 -CheckSettings` 通过 TEMP 独立程序副本的测试出口读取实际控件屏幕矩形，滚动常规页后点击清理按钮，检查清理版本推进、完成状态、64064 字节空索引及重启后的导航偏好。它复用受限的 `JARKVIEWER_UPDATE_TEST_DIR`，父进程环境在启动后还原；正常运行不输出这些测试文件。
+
+真实输入法使用 `python -I tools/test_ime_input.py --exe x64/Release/JarkViewer.exe --out <TEMP新目录>`。在硬件与 WARP 下发送实际键盘扫描码，核对中文组字、候选位置和候选条的实际桌面像素，再验证“测试”只上屏一次、组字结束和画布预览。进程内测试出口读取原生编辑窗口的 IME 状态；外部进程的 `ImmGetContext` 不能作为窗口没有 IME 的证据。脚本恢复键盘布局和临时 CapsLock 调整，不使用剪贴板。
+
 `test_rotation_save.py` 在 TEMP 生成 JPEG 并使用隔离程序副本，硬件/WARP 下分别验证切图和退出时的应用、放弃与取消；核对文件哈希、EXIF Orientation 和重开后的尺寸。`--rotation-save-test` 使用内存编码的 JPEG/PNG/WebP 与 HEVC 静态 HEIF 样本，检查方向合成、重复旋转、已有 Make 标签保留、像素不变、HEIF 已有 Orientation 原位更新与重开方向、无方向标签和含 irot HEIF 的拒绝保护。
 
 `test_background.py` 使用 `JARKVIEWER_BACKGROUND_TEST_DIRECTORY` 将生成背景与系统调用请求写入 TEMP，后台在该变量非空时绝不调用 Windows 设置接口；覆盖路径超出进程 TEMP 时失败，不回退真实设置。它验证应用内右键菜单显示，再按源码中的 ContextMenu 编号分派菜单项使用的同一 WM_COMMAND，核对完整图像、旋转、EXIF 方向、透明、GIF 首帧、LIVP 静态图、SVG、重复设置不同文件名和损坏输入置灰。`JARKVIEWER_BACKGROUND_TEST_DENIED=1` 仅在该模式内模拟系统拒绝，检查错误提示与本次输出清理。`--background-test` 另外验证 16 位 alpha、不可覆盖已有目标、取消/回收/重启，以及系统接口只读激活；所有自动回归不修改真实桌面、锁屏或组织策略。
@@ -302,6 +306,24 @@ python -I tools/test_real_corpus.py --summarize <报告目录>
 ```
 
 `report.html` 提供逐文件结果与截图链接；`inventory.json`、`results.json`、`metadata.json` 保存哈希、程序版本与运行配置。最终汇总会再次核对原图。全量解码成功不等于与其它渲染器逐像素一致；SVG 能力边界仍以当前库为准。
+
+目录中混有 CSV、README、Git 元数据、旧 exe 或设置/缓存时，完整清单和实际拒绝退出码保留，结果单列为 `not-media`。已确认并接受的位流兼容边界可在运行或汇总时显式提供 `--known-incompatible <相对路径...>`；这些输入单列为 `known-incompatible`，绝不计入解码通过数。缺省情况下仍把格式失败报为失败。当前最新版 WP2 不兼容部分旧草案位流。
+
+界面阶段可用 `test_real_corpus_ui.py <报告目录> --exe <指定程序>` 验证新构建，`ui/metadata.json` 单独记录程序哈希与选中索引，避免与此前解码/播放阶段的构建混淆。界面每次输入核对前台，源图旋转在退出前恢复，测试只修改独立 exe 的设置。
+
+巨幅图可显式设置 `--load-timeout`，只看到缩略图不能算原图接管通过。每个样本的日志放在该样本的 TEMP 目录，定向复测使用 `--only <index>` 并合并回完整结果。`test_viewer_content_routing.py` 用实际硬件/WARP 画布像素验证缺失/未知后缀的 PNG，也验证损坏与不存在的输入仍显示错误页并正常退出。
+
+同一脚本还覆盖 NEFX 的目录导航、方向尺寸与 Shell TIFF 的 8 种非对称方向像素；`--shell-only` 可只跑 DLL 部分，不改真实文件关联。已有导出可用 `test_real_corpus_ui.py <报告目录> --verify-export-only` 只复核完整性。Pillow 的本次像素预算按已成功解码的最大原图设置，校验结束恢复；超过该预算的异常输出仍拒绝，不改应用或系统的尺寸限制。
+
+## 线程竞态检测
+
+```powershell
+python -I tools/test_thread_sanitizer.py --distribution Ubuntu --out <TEMP新目录>
+```
+
+需要 WSL、支持 C++23 的 g++、libtsan，以及 `pkg-config opencv4`。脚本复制当前真实的 ImageAssetCache、AudioSpectrumAnalyzer 和 Localization 源码，在 TSan 下执行并发加载/清空/改名/预算回收、频谱生产/重置/读取及语言快照发布/读取；故意不加锁的对照必须报竞态，正常压力用例不得出现竞态报告。源码哈希、构建日志与报告保留在 TEMP。
+
+缓存测试仅对 Win32 资源模型使用平台适配，算法源码不改写；不覆盖 HWND、D3D11、FFmpeg 和未插桩的 OpenCV 库内部。不能把该结果解释为整个 Windows 应用均不存在数据竞态。物理跨副屏验证需要至少两块启用的显示器；单屏环境应记录受限。
 
 ## 优化审计回归
 

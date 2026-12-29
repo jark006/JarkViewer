@@ -36,6 +36,7 @@ public class NavigationCheck {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint data, UIntPtr e);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
@@ -65,7 +66,15 @@ public class NavigationCheck {
 "@
 [void][NavigationCheck]::SetProcessDPIAware()
 New-Item -ItemType Directory -Force $OutDirectory | Out-Null
-$proc = Start-Process -FilePath $Exe -ArgumentList ('"'+$Image+'"') -PassThru
+function Start-TestProcess {
+    $savedTestDirectory=$env:JARKVIEWER_UPDATE_TEST_DIR
+    try {
+        if($CheckSettings){ $env:JARKVIEWER_UPDATE_TEST_DIR=Split-Path ([IO.Path]::GetFullPath($Exe)) }
+        Start-Process -FilePath $Exe -ArgumentList ('"'+$Image+'"') -PassThru
+    }
+    finally { $env:JARKVIEWER_UPDATE_TEST_DIR=$savedTestDirectory }
+}
+$proc = Start-TestProcess
 try {
     $deadline=[DateTime]::UtcNow.AddSeconds(15)
     $focused=$false
@@ -91,6 +100,24 @@ try {
         Start-Sleep -Milliseconds 100
         [NavigationCheck]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
         Start-Sleep -Milliseconds 800
+    }
+    function Read-NavigationState {
+        $path=Join-Path (Split-Path $Exe) 'navigation-controls.txt'
+        if(-not (Test-Path -LiteralPath $path)){ return @{} }
+        $state=@{}
+        foreach($line in [IO.File]::ReadAllLines($path)) {
+            $pair=$line.Split('=',2)
+            if($pair.Count -eq 2){ $state[$pair[0]]=$pair[1] }
+        }
+        return $state
+    }
+    function Click-Control($rect) {
+        $values=@($rect.Split(' ') | ForEach-Object { [double]::Parse($_,[Globalization.CultureInfo]::InvariantCulture) })
+        if($values.Count -ne 5 -or $values[4] -ne 1){ throw 'Target control is not visible' }
+        $point=New-Object NavigationCheck+POINT
+        $point.X=[int](($values[0]+$values[2])/2); $point.Y=[int](($values[1]+$values[3])/2)
+        if(-not [NavigationCheck]::ScreenToClient($hwnd,[ref]$point)){ throw 'ScreenToClient failed' }
+        Click-At $point.X $point.Y
     }
     function Save-Shot($name) {
         $r=New-Object NavigationCheck+RECT
@@ -161,23 +188,41 @@ try {
     Click-At (30*$s) (18*$s) # F1 打开帮助；切回常规页再验证缓存与鸟瞰设置。
     Save-Shot '08-settings'
     if($CheckSettings) {
-        # 此分支只在临时目录的独立程序副本运行，坐标基于简体中文常规页。
-        # 这两个 y 是照着当前布局的设置页截图实测出来的：常规页勾选项每多一行，下面的整块
-        # 就跟着下移一行（实测一个勾选行约 45 逻辑像素）。加「视频硬件解码」那一行时重新量过
-        # ——原先的 550/270 在这套布局下会分别落空与点到「全屏时使用纯黑背景」上。
-        $sx=0; $sy=-28*$s
+        $stateDeadline=[DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $state=Read-NavigationState
+            if($state.ContainsKey('navigator')){ break }
+            Start-Sleep -Milliseconds 100
+        } while([DateTime]::UtcNow -lt $stateDeadline)
+        if($state['navigator-enabled'] -ne '1'){ throw 'Navigator must initially be enabled' }
         # 先关闭导航带，避免当前目录缩略图在清理事务结束后立即重新写入缓存。
-        Click-At ($sx+178*$s) ($sy+173*$s)
-        Start-Sleep -Milliseconds 500
-        # 语言选项增加到两行后，缓存行下移；这里按当前设置页实际客户区位置点击缓存按钮。
-        $cacheOffset=32*$s
-        Click-At ($sx+220*$s) ($cacheOffset+563*$s)
+        Click-Control $state['navigator']
+        $state=Read-NavigationState
+        if($state['navigator-enabled'] -ne '0'){ throw 'Navigator checkbox did not change its value' }
+        $settingsClient=New-Object NavigationCheck+RECT
+        [void][NavigationCheck]::GetClientRect($hwnd,[ref]$settingsClient)
+        # 常规页正文可独立滚动；先把真实的清理按钮滚入可见区域。
+        for($attempt=0;$attempt -lt 8;$attempt++) {
+            $state=Read-NavigationState
+            if($state.ContainsKey('clear') -and $state['clear'].EndsWith(' 1')){ break }
+            Move-To ($settingsClient.Right*.7) ($settingsClient.Bottom*.7)
+            [NavigationCheck]::mouse_event(0x0800,0,0,4294966096,[UIntPtr]::Zero) # -1200，向下十格
+            Start-Sleep -Milliseconds 250
+        }
+        $previousClearVersion=[uint64]$state['clear-version']
+        Click-Control $state['clear']
         Save-Shot '09-cache-cleared'
         # 清理在缓存线程异步完成：空索引 = 64 字节文件头 + 1000*64 字节索引槽
         $cache=Join-Path (Split-Path $Exe) 'JarkViewer.thumbnail'
         $cacheDeadline=[DateTime]::UtcNow.AddSeconds(5)
-        while((Get-Item $cache).Length -ne 64064 -and [DateTime]::UtcNow -lt $cacheDeadline){ Start-Sleep -Milliseconds 200 }
-        if((Get-Item $cache).Length -ne 64064){ throw "Cache clear did not leave an empty index: $((Get-Item $cache).Length)" }
+        do {
+            $state=Read-NavigationState
+            if((Get-Item $cache).Length -eq 64064 -and $state['clear-done'] -eq '1' -and
+               [uint64]$state['clear-version'] -gt $previousClearVersion){ break }
+            Start-Sleep -Milliseconds 200
+        } while([DateTime]::UtcNow -lt $cacheDeadline)
+        if((Get-Item $cache).Length -ne 64064 -or $state['clear-done'] -ne '1' -or
+           [uint64]$state['clear-version'] -le $previousClearVersion){ throw 'Cache clear did not publish a completed empty index' }
     }
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep -Milliseconds 300
@@ -197,7 +242,7 @@ if($CheckSettings) {
     $settings=Join-Path (Split-Path $Exe) 'JarkViewer.db'
     [xml]$config=Get-Content -LiteralPath $settings -Raw -Encoding utf8
     if($config.JarkViewerSettings.showNavigator.GetAttribute('value') -ne 'false'){ throw 'Navigator preference was not persisted' }
-    $proc=Start-Process -FilePath $Exe -ArgumentList ('"'+$Image+'"') -PassThru
+    $proc=Start-TestProcess
     try {
         Start-Sleep -Seconds 3
         $hwnd=$proc.MainWindowHandle

@@ -1,6 +1,8 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "EditorWindow.h"
+#include "UpdateService.h"
+#include <imm.h>
 
 void EditorWindow::open(std::wstring path, const cv::Mat& image) {
     sourcePath_ = std::move(path);
@@ -431,6 +433,37 @@ void EditorWindow::drawSidebar(float scale) {
             document_.begin(jark::AnnoTool::Text, currentStyle(), textAnchor_);
             document_.setText(textInput_);
         }
+    }
+    // 真实 IME 回归读取控件值与屏幕矩形；出口仅对 TEMP 独立程序副本生效。
+    if (!jark::updateTestDirectory().empty()) {
+        const auto first = ImGui::GetItemRectMin(), last = ImGui::GetItemRectMax();
+        jark::writeUpdateTestFile(L"editor-text-rect.txt", std::format("{} {} {} {} {}\n",
+            first.x, first.y, last.x, last.y, ImGui::IsItemActive() ? 1 : 0));
+        jark::writeUpdateTestFile(L"editor-text.txt", textInput_);
+        // HIMC 属于窗口所在进程，外部测试不能用自己的 ImmGetContext 读取它。
+        const HWND inputWindow = static_cast<HWND>(ImGui::GetWindowViewport()->PlatformHandle);
+        std::string imeState = std::format("layout={}\ncaps={}\n", reinterpret_cast<uintptr_t>(GetKeyboardLayout(0)),
+            GetKeyState(VK_CAPITAL) & 1);
+        if (HIMC context = ImmGetContext(inputWindow)) {
+            std::wstring composition;
+            const LONG bytes = ImmGetCompositionStringW(context, GCS_COMPSTR, nullptr, 0);
+            if (bytes > 0 && bytes <= 65536 && bytes % sizeof(wchar_t) == 0) {
+                composition.resize(static_cast<size_t>(bytes) / sizeof(wchar_t));
+                ImmGetCompositionStringW(context, GCS_COMPSTR, composition.data(), static_cast<DWORD>(bytes));
+            }
+            imeState += std::format("context=1\nopen={}\ncomposition={}\ncandidate-bytes={}\n",
+                ImmGetOpenStatus(context) ? 1 : 0, jarkUtils::wstringToUtf8(composition),
+                ImmGetCandidateListW(context, 0, nullptr, 0));
+            CANDIDATEFORM candidate{};
+            if (ImmGetCandidateWindow(context, 0, &candidate))
+                imeState += std::format("candidate-position={} {}\ncandidate-style={}\n",
+                    candidate.ptCurrentPos.x, candidate.ptCurrentPos.y, candidate.dwStyle);
+            ImmReleaseContext(inputWindow, context);
+        }
+        else {
+            imeState += "context=0\ncomposition=\n";
+        }
+        jark::writeUpdateTestFile(L"editor-ime.txt", imeState);
     }
 
     if (ImGui::Button(ui(kStrDone), { -1.0f, 0 })) {

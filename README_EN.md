@@ -238,7 +238,7 @@ Press `Ctrl + B` to process images in the current folder:
 <details>
 <summary>📋 Complete extension lists</summary>
 
-- **Static**: `ani apng ase aseprite avif avifs blp bmp cur dds dib emf emz exr gif hdp hdr heic heif hif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr kra ktx lep livp ora pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg svgz tga tif tiff vtf wdp webp wmf wmz wp2 xcf`
+- **Static**: `ani apng ase aseprite avif avifs blp bmp cur dds dib emf emz exr gif hdp hdr heic heif hif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr kra ktx lep livp nefx ora pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg svgz tga tif tiff vtf wdp webp wmf wmz wp2 xcf`
 - **Animated**: `ani ase aseprite gif webp png apng jxl avif`
 - **Live**: `livp (iOS Live Photo) jpg/heic/heif (Android MicroVideo/MotionPhoto)`
 - **Video**: `3gp avi evo flv m2ts m4v mkv mov mp4 mts mxf ts vob webm wmv`
@@ -250,10 +250,13 @@ Press `Ctrl + B` to process images in the current folder:
 <details>
 <summary>🧩 Compatibility tips for some formats</summary>
 
+Files opened explicitly are identified by content, including files with missing or unrecognized extensions.
+
 - **PSD / PSB**: if a file fails to open or looks incomplete, save it again in Photoshop with "Maximize Compatibility" enabled.
 - **Krita / OpenRaster**: files need to include the full merged image.
 - **XCF / Aseprite**: XCF files with special layer effects or Aseprite files with missing external assets may fail to open.
 - **KTX / VTF**: supports KTX 1 and VTF 7.0–7.5; KTX2 and some texture types are currently unsupported.
+- **WebP2 (WP2)**: experimental format; files must match the bundled libwebp2 bitstream version.
 - **WMF / EMF**: EMF+ is currently unsupported.
 - **PCX / PFM / SVG**: supports single-pixel PCX, little- and big-endian PFM, and SVG with XML declarations, DOCTYPE or leading comments.
 

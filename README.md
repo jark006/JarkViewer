@@ -238,7 +238,7 @@ Windows 任务栏图标会显示当前媒体的播放进度，暂停时以黄色
 <details>
 <summary>📋 完整扩展名列表</summary>
 
-- **静态**：`ani apng ase aseprite avif avifs blp bmp cur dds dib emf emz exr gif hdp hdr heic heif hif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr kra ktx lep livp ora pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg svgz tga tif tiff vtf wdp webp wmf wmz wp2 xcf`
+- **静态**：`ani apng ase aseprite avif avifs blp bmp cur dds dib emf emz exr gif hdp hdr heic heif hif icns ico icon jfif jp2 jpe jpeg jpg jxl jxr kra ktx lep livp nefx ora pbm pcx pfm pgm pic png pnm ppm psb psd psdt pxm qoi ras sr svg svgz tga tif tiff vtf wdp webp wmf wmz wp2 xcf`
 - **动态**：`ani ase aseprite gif webp png apng jxl avif`
 - **实况**：`livp (iOS Live Photo) jpg/heic/heif (Android MicroVideo/MotionPhoto)`
 - **视频**：`3gp avi evo flv m2ts m4v mkv mov mp4 mts mxf ts vob webm wmv`
@@ -250,10 +250,13 @@ Windows 任务栏图标会显示当前媒体的播放进度，暂停时以黄色
 <details>
 <summary>🧩 部分格式的兼容性提示</summary>
 
+显式打开文件时按内容识别图片，缺失或不受支持的扩展名也可尝试打开。
+
 - **PSD / PSB**：若无法打开或显示不完整，请在 Photoshop 中启用「最大兼容性」后重新保存。
 - **Krita / OpenRaster**：文件需包含完整的合并图像。
 - **XCF / Aseprite**：使用特殊图层效果的 XCF，或缺少外部素材的 Aseprite 文件可能无法打开。
 - **KTX / VTF**：支持 KTX 1 与 VTF 7.0–7.5；KTX2 和部分纹理类型暂不支持。
+- **WebP2（WP2）**：实验格式，文件需与当前 libwebp2 位流版本匹配。
 - **WMF / EMF**：暂不支持 EMF+。
 - **PCX / PFM / SVG**：支持单像素 PCX、大小端 PFM，以及带 XML 声明、DOCTYPE 或注释前缀的 SVG。
 

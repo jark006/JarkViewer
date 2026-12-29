@@ -6,6 +6,8 @@
 
 入口为 `ImageDatabase::loader()` → `myLoader()` → `FormatSniffer` / `decodeByFormat()`。通常按文件头识别真实格式，失败后用扩展名路由，再走 OpenCV / WIC 通用兜底。RAW、视频、LIVP、LEP、TGA 等扩展名包含额外语义，由 `isExtensionAuthoritative()` 决定优先级，不能简单改成所有格式都只信魔数。
 
+显式打开的可读文件先进入内容解码，不能因后缀未收录而提前向缓存写入“不支持”占位。目录自动枚举仍使用支持扩展名清单；NEFX 已按真实样本的 TIFF 容器加入清单、格式映射与缩略图关联白名单，沿用 TIFF 的解码及 EXIF 方向处理。Shell 的普通 TIFF WIC 回退在格式转换后按方向标记翻转/旋转，再复制最终 BGRA；WIC 组合变换的顺序为先翻转后旋转。
+
 - PSD/PSB 优先共用 `PsdDecoder`，从映射字节读取兼容性合成图；PSB 的图层区长度为 64 位、RLE 行长度为 32 位。支持 8/16 位 RGB、灰度、CMYK 与 Raw/RLE/ZIP/ZIP prediction。CMYK 反相墨量先还原，再用内嵌 ICC 转 sRGB（无有效 ICC 时用算术转换），输出附 sRGB profile，避免显示/批处理再次套用 CMYK 标签。
 - 图像资源 1057（Version Info）的 `hasRealMergedData=false` 表示文件尾部只是占位，不能当作成功的白图；此时按从底到顶的记录顺序合成普通 8/16 位 RGB 图层，处理隐藏、偏移/画布裁剪、独立透明通道、图层 opacity 和 fill opacity。图层像素是直通 alpha，不进行合成图的白底消光还原；正的额外通道也不能误作透明度。16 位信息可在 `Lr16` 附加块中。组、有效蒙版、调整层、图层效果、剪贴和特殊混合模式暂不重建，返回失败，需保存兼容性合成图。不能仅凭全白像素猜测合成图缺失。
 - 8/16 位解码失败后不再回退读取占位合成图。其它位深的旧 RGB PSD 仍保留 psd_sdk → stb 兜底；顺序不能反，否则部分 16 位 RLE 图会静默全透明。缩略图工程使用同一解码器。

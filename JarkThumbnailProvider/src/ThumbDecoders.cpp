@@ -1462,11 +1462,41 @@ bool decodeWic(std::span<const uint8_t> data, ThumbBitmap& out) {
         return false;
     }
 
+    IWICBitmapSource* source = converter.get();
+    ComPtr<IWICBitmapFlipRotator> oriented;
+    GUID container{};
+    if (SUCCEEDED(decoder->GetContainerFormat(&container)) && container == GUID_ContainerFormatTiff) {
+        // WIC 返回的 TIFF 帧不自动应用 Orientation；NEFX 的普通 TIFF 回退也必须保持方向。
+        ComPtr<IWICMetadataQueryReader> metadata;
+        PROPVARIANT value{};
+        unsigned orientation = 1;
+        if (SUCCEEDED(frame->GetMetadataQueryReader(metadata.put())) &&
+            SUCCEEDED(metadata->GetMetadataByName(L"/ifd/{ushort=274}", &value))) {
+            if (value.vt == VT_UI2) orientation = value.uiVal;
+            else if (value.vt == VT_UI4) orientation = value.ulVal;
+        }
+        PropVariantClear(&value);
+        if (orientation >= 2 && orientation <= 8) {
+            static constexpr unsigned transforms[] = {
+                0, 0, WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate180,
+                // WIC 先翻转再旋转，5/7 分别是转置与反对角线转置。
+                WICBitmapTransformFlipVertical, WICBitmapTransformRotate90 | WICBitmapTransformFlipVertical,
+                WICBitmapTransformRotate90, WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal,
+                WICBitmapTransformRotate270
+            };
+            if (FAILED(factory->CreateBitmapFlipRotator(oriented.put())) ||
+                FAILED(oriented->Initialize(converter.get(), static_cast<WICBitmapTransformOptions>(transforms[orientation]))) ||
+                FAILED(oriented->GetSize(&width, &height)) || !checkedDimensions(width, height))
+                return false;
+            source = oriented.get();
+        }
+    }
+
     out.width = width;
     out.height = height;
     out.hasAlpha = true;
     out.bgra.resize(static_cast<size_t>(width) * height * 4ULL);
-    hr = converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(out.bgra.size()), out.bgra.data());
+    hr = source->CopyPixels(nullptr, width * 4, static_cast<UINT>(out.bgra.size()), out.bgra.data());
     if (FAILED(hr)) {
         out = {};
         return false;

@@ -8,6 +8,8 @@ import argparse
 import ctypes as ct
 from ctypes import wintypes as wt
 import json
+import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
@@ -16,30 +18,52 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gui_modal import InputState
+
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 
-def export_images(root, records):
+def verify_exports(output, records):
+    # 只读校验已有、已解码输入的输出；不改变应用尺寸限制或整个机器的 Pillow 配置。
+    maximum_pixels = max([Image.MAX_IMAGE_PIXELS or 0] + [row.get('width', 0)*row.get('height', 0)
+                         for row in records if row['status'] == 'pass'])
+    previous_limit = Image.MAX_IMAGE_PIXELS
+    broken = []
+    images = list(output.glob('*.png'))
+    try:
+        Image.MAX_IMAGE_PIXELS = maximum_pixels
+        for path in images:
+            try:
+                with Image.open(path) as image:
+                    if image.width * image.height > maximum_pixels:
+                        raise ValueError('output exceeds the verified source pixel budget')
+                    image.verify()
+            except Exception as error:
+                broken.append({'file': str(path), 'error': str(error)})
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous_limit
+    return images, broken, maximum_pixels
+
+
+def export_images(root, records, exe=None, timeout=180):
     samples = json.loads((root / "ui/results.json").read_text(encoding="utf-8"))
     indices = {row["index"] for row in samples if row["ok"]}
     files = [row["path"] for row in records if row["index"] in indices and row["extension"] != ".mov"]
     output = Path(tempfile.mkdtemp(prefix="exports-", dir=root))
     report = root / "exports.txt"
     started = time.monotonic()
-    process = subprocess.run([str(root / "app/JarkViewer.exe"), "--probe", "--batch", *files,
+    executable = exe.resolve(strict=True) if exe else root / "app/JarkViewer.exe"
+    process = subprocess.run([str(executable), "--probe", "--batch", *files,
                               "--out-dir", str(output), "--to", "png", "--out", str(report)], cwd=root,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout,
                              creationflags=subprocess.CREATE_NO_WINDOW)
-    images = list(output.glob("*.png"))
-    broken = []
-    for path in images:
-        try:
-            with Image.open(path) as image:
-                image.verify()
-        except Exception as error:
-            broken.append({"file": str(path), "error": str(error)})
+    images, broken, maximum_pixels = verify_exports(output, records)
     result = {"inputs": len(files), "outputs": len(images), "exit": process.returncode, "broken": broken,
-              "output_directory": str(output.relative_to(root)), "seconds": round(time.monotonic() - started, 3)}
+              "output_directory": str(output.relative_to(root)), "seconds": round(time.monotonic() - started, 3),
+              "exe_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+              "verifier_max_pixels": maximum_pixels}
     (root / "export-results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result), flush=True)
     return int(process.returncode != 0 or not files or len(files) != len(images) or bool(broken))
@@ -53,13 +77,29 @@ def main():
     parser.add_argument("reports", type=Path)
     parser.add_argument("--only", help="只复测逗号分隔的报告 index，结果合并回原报告")
     parser.add_argument("--export-only", action="store_true", help="将已通过的窗口样本另存为 PNG 并完整性校验，原图不写入")
+    parser.add_argument("--exe", type=Path, help="界面阶段使用的程序，默认沿用解码阶段的独立副本")
+    parser.add_argument("--load-timeout", type=float, default=30, help="等待完整原图接管的秒数，巨幅图可显式增加")
+    parser.add_argument("--export-timeout", type=float, default=180, help="批量导出允许的秒数")
+    parser.add_argument("--verify-export-only", action="store_true", help="只重新校验已有导出，不重复转换源图")
     parser.add_argument("--close-timeout", type=float, default=5,
                         help="每个窗口等待正常关闭的秒数，超时会记录并终止测试副本")
     args = parser.parse_args()
     root = args.reports.resolve(strict=True)
     rows = json.loads((root / "results.json").read_text(encoding="utf-8"))
+    if args.verify_export_only:
+        result_path = root / 'export-results.json'
+        result = json.loads(result_path.read_text(encoding='utf-8'))
+        output = (root / result['output_directory']).resolve(strict=True)
+        if not output.is_relative_to(root):
+            parser.error('export directory must remain inside the report directory')
+        images, broken, maximum_pixels = verify_exports(output, rows)
+        shutil.copy2(result_path, root / 'export-results-before-verification.json')
+        result.update(outputs=len(images), broken=broken, verifier_max_pixels=maximum_pixels)
+        result_path.write_text(json.dumps(result, indent=2), encoding='utf-8')
+        print(json.dumps(result), flush=True)
+        return int(result['exit'] != 0 or result['inputs'] != len(images) or bool(broken))
     if args.export_only:
-        return export_images(root, rows)
+        return export_images(root, rows, args.exe, args.export_timeout)
     selected = {}
     for row in rows:
         if row["status"] != "pass":
@@ -75,13 +115,21 @@ def main():
     selected = sorted({row["index"]: row for row in selected.values()}.values(), key=lambda row: row["index"])
     if args.only:
         indices = set(map(int, args.only.split(",")))
-        selected = [row for row in selected if row["index"] in indices]
+        selected = [row for row in rows if row["index"] in indices and row["status"] == "pass"]
+        if {row["index"] for row in selected} != indices:
+            parser.error('--only must name existing, successfully decoded inputs')
     destination = root / "ui"
     destination.mkdir(exist_ok=True)
     app = destination / "app"
     app.mkdir(exist_ok=True)
     exe = app / "JarkViewer.exe"
-    shutil.copy2(root / "app/JarkViewer.exe", exe)
+    shutil.copy2(args.exe.resolve(strict=True) if args.exe else root / "app/JarkViewer.exe", exe)
+    metadata_path = destination / "metadata.json"
+    previous = json.loads(metadata_path.read_text(encoding="utf-8")) if args.only and metadata_path.exists() else {}
+    metadata_path.write_text(json.dumps(dict(
+        executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+        selected_indices=sorted(set(previous.get("selected_indices", [])) | {row["index"] for row in selected}),
+        load_timeout=args.load_timeout), indent=2), encoding="utf-8")
     user, gdi, kernel = ct.windll.user32, ct.windll.gdi32, ct.windll.kernel32
     user.SetProcessDPIAware()
     user.GetForegroundWindow.restype = wt.HWND
@@ -106,6 +154,7 @@ def main():
     gdi.DeleteObject.argtypes = [wt.HGDIOBJ]
     gdi.DeleteDC.argtypes = [wt.HDC]
     callback_type = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    input_state = InputState()
 
     class BitmapInfo(ct.Structure):
         _fields_ = [("size", wt.DWORD), ("width", wt.LONG), ("height", wt.LONG),
@@ -148,6 +197,8 @@ def main():
             raise RuntimeError("cannot focus test window")
 
     def key(code, ctrl=False):
+        if user.GetForegroundWindow() != hwnd:
+            raise RuntimeError("test window lost foreground; stopping GUI input")
         if ctrl:
             user.keybd_event(0x11, 0, 0, 0)
         user.keybd_event(code, 0, 0, 0)
@@ -158,6 +209,8 @@ def main():
         time.sleep(0.25)
 
     def capture(hwnd, path):
+        if user.GetForegroundWindow() != hwnd:
+            raise RuntimeError("test window lost foreground; stopping GUI capture")
         rect = wt.RECT()
         user.GetClientRect(hwnd, ct.byref(rect))
         width, height = rect.right, rect.bottom
@@ -194,15 +247,26 @@ def main():
         vector = re.search(r"vector: intrinsic=(\d+)x(\d+)", decode_report)
         if vector:
             expected_size = tuple(map(int, vector.groups()))
+        application_log = output / "JarkViewer.log"
+        log_offset = application_log.stat().st_size if application_log.exists() else 0
+        started = time.monotonic()
         process = subprocess.Popen([str(exe), item["path"]], cwd=root,
+                                   env=dict(os.environ, JARKVIEWER_LOG="1", TEMP=str(output), TMP=str(output)),
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        input_state.track(process.pid)
         try:
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + args.load_timeout
             hwnd = None
+            focused = False
             while time.monotonic() < deadline:
                 if process.poll() is not None:
                     raise RuntimeError(f"app exited before ready: {process.returncode:#x}")
                 hwnd = find_window(process.pid)
+                if hwnd and not focused:
+                    focus(hwnd)
+                    focused = True
+                elif hwnd and user.GetForegroundWindow() != hwnd:
+                    raise RuntimeError("test window lost foreground; stopping GUI input")
                 current_title = title(hwnd) if hwnd else ""
                 # 渐进加载时主页/缩略图也有尺寸，必须等原图尺寸；播放器标题只有文件名。
                 if hwnd and (standalone and Path(item["path"]).name in current_title or
@@ -214,7 +278,7 @@ def main():
                 raise RuntimeError("window missing")
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"original image not ready: {current_title}")
-            focus(hwnd)
+            row["load_seconds"] = round(time.monotonic() - started, 3)
             user.MoveWindow(hwnd, 80, 40, 1200, 900, True)
             time.sleep(0.3)
             initial = capture(hwnd, output / "01-image.png")
@@ -243,6 +307,7 @@ def main():
         except Exception as error:
             row["error"] = str(error)
         finally:
+            input_state.restore()
             if process.poll() is None:
                 close_started = time.monotonic()
                 user.PostMessageW(hwnd, 0x10, 0, 0) if hwnd else None
@@ -260,10 +325,16 @@ def main():
                     row["close_timeout"] = True
                     row["ok"] = False
                     row["error"] = "normal window close timed out while waiting for background work"
+            if application_log.exists():
+                with application_log.open("rb") as log:
+                    log.seek(log_offset)
+                    (output / "application.log").write_bytes(log.read())
             results = [result for result in results if result["index"] != row["index"]]
             results.append(row)
             (destination / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
             print(f'{len(results)}/{len(selected)} {"PASS" if row["ok"] else "FAIL"} {row["file"]}', flush=True)
+        if 'lost foreground' in row.get('error', ''):
+            break
 
     cards = []
     for item in results:

@@ -155,6 +155,15 @@ void SettingWindow::drawGeneralPage() {
     const float scale = jark::ui::UiHost::instance().scale();
 
     if (ImGui::BeginChild("generalContent", { 0, 0 }, ImGuiChildFlags_None)) {
+        // 复用仅允许 TEMP 独立程序副本的测试出口，回归按实际控件矩形点击，避免 DPI/文案变化后误点。
+        const bool traceNavigation = !jark::updateTestDirectory().empty();
+        std::string navigationControls;
+        const auto traceControl = [&](const char* name) {
+            if (!traceNavigation) return;
+            const auto first = ImGui::GetItemRectMin(), last = ImGui::GetItemRectMax();
+            navigationControls += std::format("{}={} {} {} {} {}\n", name,
+                first.x, first.y, last.x, last.y, ImGui::IsItemVisible() ? 1 : 0);
+        };
         // 勾选项排成 2 列（偶数下标在左列）。ImGui 没有等宽列：第二列起点取第一列
         // （偶数下标项）中最长文本的宽度，再补上勾选框本身（框宽 + 框与文本间距）和一个列间距。
         bool reverseWasdPan = parameter.reverseWasdPan != 0;
@@ -187,6 +196,7 @@ void SettingWindow::drawGeneralPage() {
             if (index % 2)
                 ImGui::SameLine(secondColumn);
             ImGui::Checkbox(checkItems[index].label, checkItems[index].value);
+            if (index == 5) traceControl("navigator");
         }
         parameter.reverseWasdPan = reverseWasdPan ? 1u : 0u;
 
@@ -267,6 +277,7 @@ void SettingWindow::drawGeneralPage() {
         ImGui::BeginDisabled(stats.clearState == jark::ClearState::Pending);
         if (ImGui::Button(getUIString(kStrClearCache)))
             thumbnails.clear();
+        traceControl("clear");
         ImGui::EndDisabled();
         if (stats.clearState == jark::ClearState::Pending)
             ImGui::TextDisabled("%s", getUIString(kStrClearingCache));
@@ -276,6 +287,12 @@ void SettingWindow::drawGeneralPage() {
             ImGui::TextWrapped("%s", getUIString(kStrClearCacheFailed));
         else if (!stats.diskAvailable)
             ImGui::TextWrapped("%s", getUIString(kStrMemoryCacheOnly));
+        if (traceNavigation) {
+            navigationControls += std::format("navigator-enabled={}\nclear-version={}\nclear-done={}\n",
+                parameter.showNavigator ? 1 : 0, stats.clearVersion,
+                stats.clearState == jark::ClearState::Done ? 1 : 0);
+            jark::writeUpdateTestFile(L"navigation-controls.txt", navigationControls);
+        }
     }
     ImGui::EndChild();
 

@@ -27,7 +27,23 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def summarize(root):
+def classify_rejection(row, known_incompatible=()):
+    """保留实际退出码，仅单列已确认的非媒体文件与调用者明确指定的格式边界。"""
+    if row["status"] == "pass":
+        return
+    path = Path(row["relative"])
+    ancillary = {".txt", ".csv", ".md", ".lrtemplate", ".db", ".thumbnail", ".exe",
+                 ".sample", ".idx", ".pack", ".rev"}
+    nonmedia = path.suffix.lower() in ancillary or ".git" in path.parts or path.name in {"LICENSE", ".gitattributes"}
+    if "placeholder=unsupported" in row.get("header", "") and nonmedia:
+        row["status"] = "not-media"
+        row["reason"] = "Document, repository metadata, executable or sidecar; actual decoder rejection retained."
+    elif row["relative"] in known_incompatible and row.get("exit") == 1 and "placeholder=decode-failed" in row.get("header", ""):
+        row["status"] = "known-incompatible"
+        row["reason"] = "Caller explicitly accepted this bitstream compatibility boundary; decoding did not pass."
+
+
+def summarize(root, known_incompatible=()):
     """合并独立运行的解码/播放/窗口结果，最后再次核对原图字节与修改时间。"""
     rows = json.loads((root / "results.json").read_text(encoding="utf-8"))
     media = json.loads((root / "playback-results.json").read_text(encoding="utf-8")) if (root / "playback-results.json").exists() else []
@@ -38,12 +54,15 @@ def summarize(root):
         media_map.setdefault(row["file"], []).append(row)
     changed = []
     for row in rows:
+        classify_rejection(row, known_incompatible)
         path = Path(row["path"])
         row["sha256_after"] = file_hash(path) if path.exists() else None
         row["source_unchanged"] = row["sha256_after"] == row["sha256_before"] and path.stat().st_mtime_ns == row["mtime_ns"]
         if not row["source_unchanged"]:
             changed.append(row["relative"])
     summary = {"files": len(rows), "decode_passed": sum(row["status"] == "pass" for row in rows),
+               "not_media": sum(row["status"] == "not-media" for row in rows),
+               "known_incompatible": sum(row["status"] == "known-incompatible" for row in rows),
                "formats": len({row["extension"] for row in rows}), "multi_frame": sum(row.get("frames", 0) > 1 for row in rows),
                "media_files": len(media_map), "playback_checks": len(media), "playback_passed": sum(row["ok"] for row in media),
                "ui_cases": len(ui), "ui_passed": sum(row["ok"] for row in ui), "changed_sources": changed,
@@ -73,14 +92,13 @@ def summarize(root):
             '<style>body{font:15px system-ui;margin:24px}td,th{padding:6px 12px;text-align:left}'
             'table{border-collapse:collapse}tr{border-bottom:1px solid #ddd}input{padding:8px;width:460px}</style>'
             '<h1>JarkViewer 真实图片实测</h1>'
-            f'<p>解码 {summary["decode_passed"]}/{len(rows)}，{summary["formats"]} 种扩展名，'
+            f'<p>解码通过 {summary["decode_passed"]}，非媒体 {summary["not_media"]}，已知不兼容 {summary["known_incompatible"]}，共 {len(rows)} 个文件；{summary["formats"]} 种扩展名，'
             f'多帧 {summary["multi_frame"]}，媒体测试 {summary["playback_passed"]}/{len(media)}，'
             f'窗口冒烟 {summary["ui_passed"]}/{len(ui)}，原文件变化 {len(changed)}。</p>'
             '<p><a href="final-summary.json">完整汇总</a> · <a href="metadata.json">程序哈希/运行配置</a> · '
             '<a href="exports.txt">批量导出结果</a> · <a href="navigation.log">导航交互</a> · '
             '<a href="editor.log">中文文字工具</a></p>'
-            '<p>计时包含诊断输出的 I/O：当前 WP2 静态库带逐符号 trace，写文件会增加耗时；'
-            '可用 test_probe_redirection.py 对照 NUL、管道、文件与实际窗口。界面截图只覆盖代表样本；'
+            '<p>计时包含诊断输出的 I/O。非媒体和已知不兼容均保留实际拒绝结果，不计为解码通过。界面截图只覆盖代表样本；'
             '自动解码通过不代表每张图的视觉效果均与其它渲染器逐像素一致。</p>'
             '<input id="filter" placeholder="按目录、文件名或格式筛选" aria-label="筛选文件">'
             '<table><thead><tr><th>#</th><th>文件</th><th>结果</th><th>秒</th><th>尺寸</th><th>帧</th><th>证据</th>'
@@ -92,7 +110,7 @@ def summarize(root):
     exports = summary.get("export-results", {})
     export_failed = bool(exports) and (exports.get("exit") != 0 or exports.get("inputs") != exports.get("outputs") or bool(exports.get("broken")))
     interaction_failed = any(not check.get("ok", False) for check in summary.get("interaction-results", {}).values())
-    return int(bool(changed) or summary["decode_passed"] != len(rows) or summary["playback_passed"] != len(media) or
+    return int(bool(changed) or any(row["status"] not in {"pass", "not-media", "known-incompatible"} for row in rows) or summary["playback_passed"] != len(media) or
                summary["ui_passed"] != len(ui) or export_failed or interaction_failed)
 
 
@@ -104,9 +122,10 @@ def main():
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--out", type=Path, help="新的输出目录；默认创建独立 TEMP 目录")
+    parser.add_argument("--known-incompatible", nargs="*", default=[], help="明确接受不兼容的相对路径；结果单列，绝不计为解码通过")
     args = parser.parse_args()
     if args.summarize:
-        return summarize(args.summarize.resolve(strict=True))
+        return summarize(args.summarize.resolve(strict=True), args.known_incompatible)
     if not args.corpus:
         parser.error("请指定语料目录，或使用 --summarize <报告目录>")
     corpus = args.corpus.resolve(strict=True)
@@ -159,6 +178,7 @@ def main():
             except OSError as error:
                 row.update(status="error", exit=None, error=str(error))
         row["seconds"] = round(time.monotonic() - started, 3)
+        classify_rejection(row, args.known_incompatible)
         return row
 
     results = []
@@ -203,7 +223,7 @@ def main():
     (root / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"files": len(inventory), "statuses": summary["statuses"], "changed_sources": changed},
                      ensure_ascii=True), flush=True)
-    return int(bool(changed) or any(row["status"] != "pass" for row in results))
+    return int(bool(changed) or any(row["status"] not in {"pass", "not-media", "known-incompatible"} for row in results))
 
 
 if __name__ == "__main__":
