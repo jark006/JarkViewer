@@ -443,7 +443,10 @@ void loadEmbedded(const std::filesystem::path& path, std::vector<SubtitleTrack::
     std::unordered_map<int, size_t> trackByStream;
     for (unsigned streamIndex = 0; streamIndex < format->nb_streams; ++streamIndex) {
         AVStream* stream = format->streams[streamIndex];
-        if (!stream || !stream->codecpar || stream->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE) continue;
+        if (!stream || !stream->codecpar) continue;
+        // 解复用器支持时跳过音视频负载，其它容器仍逐包扫描以保持字幕完整。
+        stream->discard = AVDISCARD_ALL;
+        if (stream->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE) continue;
         const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
         if (!codec) continue;
         std::unique_ptr<AVCodecContext, CodecContextDeleter> context(avcodec_alloc_context3(codec));
@@ -453,6 +456,7 @@ void loadEmbedded(const std::filesystem::path& path, std::vector<SubtitleTrack::
         context->pkt_timebase = stream->time_base;
         if (avcodec_open2(context.get(), codec, nullptr) < 0)
             continue;
+        stream->discard = AVDISCARD_DEFAULT;
         EmbeddedTrack entry;
         entry.streamIndex = static_cast<int>(streamIndex);
         entry.codec = std::move(context);
@@ -617,6 +621,15 @@ bool SubtitleTrack::parseFile(const std::filesystem::path& path, Track& track) {
 std::vector<SubtitleTrack::Track> SubtitleTrack::tracks() const {
     std::lock_guard lock(mutex_);
     return tracks_;
+}
+
+std::vector<SubtitleTrack::TrackSummary> SubtitleTrack::trackSummaries() const {
+    std::lock_guard lock(mutex_);
+    std::vector<TrackSummary> summaries;
+    summaries.reserve(tracks_.size());
+    for (const auto& track : tracks_)
+        summaries.push_back({ track.name, track.format, track.external, track.cues.size() });
+    return summaries;
 }
 
 int SubtitleTrack::selected() const {

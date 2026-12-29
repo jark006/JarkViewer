@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-30",
+  "vcpkg": "7bb3f12895112cfcffa4c6a723a096d669e25573",
+  "opencv": {
+    "version": "5.1.0",
+    "commit": "e4f78fbcf1a773fbed69e14500e8b734963eb585",
+    "contrib": "b67a855188a3d683813731010f6d39ac614733a4"
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "commit": "74e4393595cf2b5857f0da925c4e0dd74ea306e5"
+  },
+  "imgui": {
+    "version": "1.93.1-docking",
+    "commit": "144727fad6ded3055d388dadc4072c9c25ee1891"
+  },
+  "tinyxml2": {
+    "version": "11.0.0",
+    "commit": "9148bdf719e997d1f474be6bcc7943881046dba1"
+  },
+  "stb": {
+    "commit": "21866938dc8288aec83f31bb02e655a0d3847cd7"
+  },
+  "qoi": {
+    "commit": "ffb2d2cb74a1de60819b21b939f7209aa53e91c1"
+  },
+  "psd-sdk-latest": {
+    "commit": "bfa117317e8bb15bfc9f76bad5800da603fddd1d"
+  },
+  "webp2-latest": {
+    "commit": "e6df9b079d6a54f8f97226a40de78d57f18b7293"
+  },
+  "lepton-latest": {
+    "commit": "156dced45c8959c577cb7d421a32f26df82950c1",
+    "crate-version": "0.5.9",
+    "lock-sha256": "8fd20cb66d28230c72119493aa4448abdc5921b4d894696c2fd6b2fa004947cb"
+  }
+}

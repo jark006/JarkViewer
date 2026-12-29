@@ -116,6 +116,12 @@ static constexpr uint32_t WP2Log2Ceil_k(uint64_t n) {
   return (n <= 1) ? 0 : (1 + WP2Log2Floor_k(n - 1));
 }
 
+namespace WP2 {
+// Computes the Shannon entropy of a histogram.
+typedef float (*ShannonEntropyFunc)(const uint32_t* histo, uint32_t length);
+extern ShannonEntropyFunc ShannonEntropy;
+}  // namespace WP2
+
 // Only use for small values, smaller than 0xffff.
 typedef int32_t (*WP2InnerProductFunc)(const int16_t* const a,
                                        const int16_t* const b, size_t size);
@@ -186,8 +192,9 @@ inline T ChangePrecision(T v, uint32_t from, uint32_t to) {
 }
 
 // Returns ceil(a / b).
-static constexpr uint32_t DivCeil(uint32_t a, uint32_t b) {
-  return (a == 0u) ? 0u : (a - 1u) / b + 1u;
+template <typename T>
+static constexpr T DivCeil(T a, T b) {
+  return (a == 0) ? 0 : (a - 1) / b + 1;
 }
 
 // Returns round(a / b).
@@ -264,7 +271,7 @@ static inline uint32_t DivBy255(uint32_t v) {
 // Make sure 'v^2' fits in T. Slow func, use sparingly or optimize it.
 template <typename T>
 T SqrtFloor(T v) {
-  static_assert(std::is_integral<T>::value, "SqrtFloor() is only for integers");
+  static_assert(std::is_integral_v<T>, "SqrtFloor() is only for integers");
   T lo = std::max((T)0, std::numeric_limits<T>::min()), hi = v;
   while (lo < hi) {
     const auto mid = (lo + hi + 1) / 2;
@@ -277,12 +284,8 @@ T SqrtFloor(T v) {
   return lo;
 }
 
-}  // namespace WP2
-
 //------------------------------------------------------------------------------
 // Random generator
-
-namespace WP2 {
 
 class PseudoRNG {
  public:

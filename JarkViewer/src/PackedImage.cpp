@@ -68,17 +68,26 @@ std::shared_ptr<PackedImage> PackedImage::compress(const cv::Mat& image) {
     const int chunkCount = (tileCount - 1) / kTilesPerChunk + 1;
     result->chunks_.resize(chunkCount);
     cv::parallel_for_(cv::Range(0, chunkCount), [&](const cv::Range& range) {
-        std::vector<char> raw(maxTileBytes), encoded(encodedCapacity);
-        const auto scratch = std::make_unique_for_overwrite<uint8_t[]>(maxTileBytes * kTilesPerChunk);
+        std::vector<char> raw(maxTileBytes);
+        const auto scratch = std::make_unique_for_overwrite<uint8_t[]>(maxTileBytes * kTilesPerChunk + encodedCapacity);
         for (int chunkIndex = range.start; chunkIndex < range.end; ++chunkIndex) {
             const int firstTile = chunkIndex * kTilesPerChunk;
             const int count = (std::min)(kTilesPerChunk, tileCount - firstTile);
             uint32_t offset = 0;
             for (int index = firstTile; index < firstTile + count; ++index) {
-                size_t rawBytes = 0;
-                const auto length = static_cast<uint32_t>(packTile(index, raw, encoded, rawBytes));
+                const int x = index % columns * kTileWidth;
+                const int y = index / columns * kTileHeight;
+                const int height = (std::min)(kTileHeight, image.rows - y);
+                const size_t stride = (std::min)(kTileWidth, image.cols - x) * kChannels;
+                const size_t rawBytes = stride * height;
+                for (int row = 0; row < height; ++row)
+                    std::memcpy(raw.data() + row * stride, image.ptr(y + row) + size_t(x) * kChannels, stride);
+                size_t encodedBytes = encodedCapacity;
+                const int status = snappy_compress(raw.data(), rawBytes,
+                    reinterpret_cast<char*>(scratch.get() + offset), &encodedBytes);
+                const auto length = static_cast<uint32_t>(status == kSnappyOk && encodedBytes < rawBytes ? encodedBytes : rawBytes);
+                if (length == rawBytes) std::memcpy(scratch.get() + offset, raw.data(), rawBytes);
                 result->tiles_[index] = { offset, length };
-                std::memcpy(scratch.get() + offset, length < rawBytes ? encoded.data() : raw.data(), length);
                 offset += length;
             }
             // 每组一次分配，避免巨图为数万块小缓冲竞争进程堆。

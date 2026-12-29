@@ -15,8 +15,23 @@ enum class Blend { Normal, Multiply, Screen, Overlay, Darken, Lighten, Dodge, Bu
     HslColor, LegacySoftLight };
 
 inline double clampUnit(double x) noexcept { return std::isfinite(x) ? std::clamp(x, 0.0, 1.0) : 0.0; }
-inline double linear(double x) { x = clampUnit(x); return x <= .04045 ? x / 12.92 : std::pow((x + .055) / 1.055, 2.4); }
-inline double nonlinear(double x) { x = clampUnit(x); return x <= .0031308 ? x * 12.92 : 1.055 * std::pow(x, 1 / 2.4) - .055; }
+inline double transferLookup(double x, bool inverse) {
+    static const auto tables = [] {
+        std::array<std::array<double, 4097>, 2> values{};
+        for (size_t i = 0; i <= 4096; ++i) {
+            const double v = i / 4096.0;
+            values[0][i] = v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4);
+            values[1][i] = v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - .055;
+        }
+        return values;
+    }();
+    const double position = clampUnit(x) * 4096;
+    const size_t index = (std::min)(size_t(position), size_t(4095));
+    const auto& values = tables[inverse ? 1 : 0];
+    return std::lerp(values[index], values[index + 1], position - index);
+}
+inline double linear(double x) { return transferLookup(x, false); }
+inline double nonlinear(double x) { return transferLookup(x, true); }
 inline uint8_t byte(double x) { return uint8_t(std::lround(clampUnit(x) * 255)); }
 
 using Color = std::array<double, 3>;
@@ -125,6 +140,15 @@ inline Color blend(Color b, Color s, Blend mode) {
 
 inline void compositePixel(uint8_t* dst, const uint8_t* src, double opacity, Blend mode,
     bool linearBlend = false, bool linearComposite = false, int compositeMode = 1, const ToneTransfer* tone = nullptr) {
+    if (mode == Blend::Normal && opacity == 1.0 && !linearBlend && !linearComposite && compositeMode == 1) {
+        const uint32_t sa = src[3], da = dst[3], inverse = 255 - sa;
+        const uint32_t alpha = sa * 255 + da * inverse;
+        if (!sa) return;
+        for (int channel = 0; channel < 3; ++channel)
+            dst[channel] = static_cast<uint8_t>((src[channel] * sa * 255 + dst[channel] * da * inverse + alpha / 2) / alpha);
+        dst[3] = static_cast<uint8_t>((alpha + 127) / 255);
+        return;
+    }
     double sa = src[3] / 255.0 * opacity, da = dst[3] / 255.0;
     if (!sa && (compositeMode == 1 || compositeMode == 2)) return;
     Color s{ src[2] / 255.0, src[1] / 255.0, src[0] / 255.0 }, d{ dst[2] / 255.0, dst[1] / 255.0, dst[0] / 255.0 };
@@ -132,7 +156,10 @@ inline void compositePixel(uint8_t* dst, const uint8_t* src, double opacity, Ble
     if (linearBlend) for (int i = 0; i < 3; ++i) { sb[i] = decodeTone(tone, i, s[i]); db[i] = decodeTone(tone, i, d[i]); }
     auto b = blend(db, sb, mode);
     if (linearBlend != linearComposite) for (int i = 0; i < 3; ++i) b[i] = linearComposite ? decodeTone(tone, i, b[i]) : encodeTone(tone, i, b[i]);
-    if (linearComposite) for (int i = 0; i < 3; ++i) { s[i] = decodeTone(tone, i, s[i]); d[i] = decodeTone(tone, i, d[i]); }
+    if (linearComposite) {
+        if (linearBlend) { s = sb; d = db; }
+        else for (int i = 0; i < 3; ++i) { s[i] = decodeTone(tone, i, s[i]); d[i] = decodeTone(tone, i, d[i]); }
+    }
     double alpha = compositeMode == 2 ? da : compositeMode == 3 ? sa : compositeMode == 4 ? da * sa : sa + da - sa * da;
     for (int i = 0; i < 3; ++i) {
         double value = 0;

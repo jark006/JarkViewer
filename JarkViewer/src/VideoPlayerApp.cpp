@@ -402,8 +402,10 @@ void VideoPlayerApp::drawFitFrame() {
         placeholderDirty_ = true;
         return;
     }
-    // 软解帧只准备显示矩形，避免 4K BGR→BGRA、整帧上传/mip 成为 UI 线程瓶颈。
-    // 解码与暂停保留原始分辨率，缩放规则仍按原视图决定，显示块最终只做 1:1 采样。
+    // 软件解码器已直接输出 BGRA，GPU 按原始视图缩放，避免 UI 再做 resize/cvtColor。
+    if (PresentImage(frame_.image, view_, frameToken_))
+        return;
+    // 超出设备纹理上限或 GPU 不可用时保留按显示矩形准备 CPU 位图的兜底。
     const auto geometry = jark::imageGeometry(view_, { winWidth, winHeight }, frame_.size());
     const cv::Size size((std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.width))),
         (std::max)(1, static_cast<int>(std::llround(geometry.renderedSize.height))));
@@ -492,8 +494,15 @@ void VideoPlayerApp::DrawScene() {
             endHandled_ = false;
         else if (!endHandled_) {
             endHandled_ = true;
-            pendingAutoIndex_ = automaticNextPlaylistIndex();
-            pendingAutoAttempts_ = pendingAutoIndex_ >= 0 ? static_cast<int>(playlist_.size()) : 0;
+            const int next = automaticNextPlaylistIndex();
+            if (next == playlistCurrent_ && playlistMode_ == PlaylistMode::Loop) {
+                playback_.seekTo(playback_.startTimeMs());
+                playback_.resume();
+            }
+            else {
+                pendingAutoIndex_ = next;
+                pendingAutoAttempts_ = next >= 0 ? static_cast<int>(playlist_.size()) : 0;
+            }
             markPresentRequested();
         }
 
@@ -1062,6 +1071,8 @@ void VideoPlayerApp::rebuildPlaylist(const std::wstring& path, bool refreshing) 
     const auto directory = std::filesystem::path(current).parent_path();
     for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
         const auto candidate = it->path().native();
+        if (!(audio ? jark::isAudioFile(candidate) : jark::isVideoFile(candidate)))
+            continue;
         const DWORD attributes = GetFileAttributesW(candidate.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES ||
             (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
@@ -1088,6 +1099,7 @@ void VideoPlayerApp::rebuildPlaylist(const std::wstring& path, bool refreshing) 
     }
     playlist_ = std::move(files);
     playlistNames_.clear();
+    playlistLabels_.clear();
     playlistFailed_.assign(playlist_.size(), false);
     for (const auto& file : playlist_)
         playlistNames_.push_back(jarkUtils::wstringToUtf8(std::filesystem::path(file).filename().native()));
@@ -1429,15 +1441,25 @@ void VideoPlayerApp::drawPlaylist() {
         }
         const auto& name = playlistNames_[index];
         const float available = rect.width - static_cast<float>(dp(40));
-        std::string label = name;
-        if (ImGui::CalcTextSize(label.c_str()).x > available) {
-            while (!label.empty() && ImGui::CalcTextSize((label + "...").c_str()).x > available) {
-                size_t end = label.size() - 1;
-                while (end && (static_cast<unsigned char>(label[end]) & 0xc0) == 0x80)
-                    --end;
-                label.resize(end); // 按 UTF-8 字符裁短，不能拆开中文或表情编码。
+        if (playlistLabels_.size() != playlistNames_.size() || playlistLabelWidth_ != available ||
+            playlistLabelFontSize_ != ImGui::GetFontSize() || playlistLabelFont_ != ImGui::GetFont()) {
+            playlistLabels_.assign(playlistNames_.size(), {});
+            playlistLabelWidth_ = available;
+            playlistLabelFontSize_ = ImGui::GetFontSize();
+            playlistLabelFont_ = ImGui::GetFont();
+        }
+        auto& label = playlistLabels_[index];
+        if (label.empty()) {
+            label = name;
+            if (ImGui::CalcTextSize(label.c_str()).x > available) {
+                while (!label.empty() && ImGui::CalcTextSize((label + "...").c_str()).x > available) {
+                    size_t end = label.size() - 1;
+                    while (end && (static_cast<unsigned char>(label[end]) & 0xc0) == 0x80)
+                        --end;
+                    label.resize(end); // 按 UTF-8 字符裁短，不能拆开中文或表情编码。
+                }
+                label += "...";
             }
-            label += "...";
         }
         draw->AddText(pos(rect.x + static_cast<float>(dp(26)), y + (row - ImGui::GetFontSize()) / 2), text, label.c_str());
     }
@@ -1655,7 +1677,7 @@ void VideoPlayerApp::drawPlayerContextMenu() {
         }
         ImGui::EndMenu();
     }
-    const auto& subtitleTracks = playback_.subtitles().tracks();
+    const auto& subtitleTracks = playback_.subtitles().trackSummaries();
     // 纯音频播放界面不渲染视频字幕，仅在存在视频轨时显示字幕菜单。
     if (playback_.hasVideo() && ImGui::BeginMenu("字幕 / Subtitles", playback_.isOpen())) {
         if (ImGui::MenuItem("关闭 / Off", nullptr, playback_.subtitles().selected() < 0)) {

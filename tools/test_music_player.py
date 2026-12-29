@@ -210,9 +210,21 @@ def main():
                         click(session, close_x, close_y)
                         panel_closed = session.shot("media-information-closed")
                         panel_region = np.s_[:height-bar, :max(1, panel_width)]
+                        panel_change = np.abs(panel_open[panel_region].astype(float)-panel_closed[panel_region].astype(float))
+                        closed_difference = np.abs(paused[panel_region].astype(float)-panel_closed[panel_region].astype(float)).mean()
+                        icon_difference = np.abs(paused[icon].astype(float)-panel_closed[icon].astype(float)).mean()
+                        changed_pixels = int((panel_change.max(axis=2) > 20).sum())
+                        # The closed panel must restore the paused canvas. Averaging its
+                        # sparse text over the entire panel depends on metadata length.
                         check(f"{case}: media information close button closes panel without toggling playback",
-                              np.abs(panel_open[panel_region].astype(float)-panel_closed[panel_region].astype(float)).mean() > 5 and
-                              np.abs(paused[icon].astype(float)-panel_closed[icon].astype(float)).mean() < 5)
+                              changed_pixels > 100 * scale * scale and closed_difference < 1 and icon_difference < 5,
+                              changed_pixels=changed_pixels, closed_difference=float(closed_difference),
+                              icon_difference=float(icon_difference), scale=float(scale))
+                        first_line = panel_change[round(20*scale):round(34*scale)]
+                        columns = np.flatnonzero((first_line.max(axis=2) > 40).any(axis=0))
+                        text_span = int(columns[-1]-columns[0]) if columns.size else 0
+                        check(f"{case}: information text wraps across the available width",
+                              text_span > 32 * scale, first_line_span=text_span)
                         check(f"{case}: progress remains visible away from controls",
                               np.linalg.norm(left - right) > 12)
                     else:

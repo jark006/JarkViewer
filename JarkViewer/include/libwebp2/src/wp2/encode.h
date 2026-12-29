@@ -23,6 +23,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 #include "./base.h"
 #include "./debug.h"
@@ -123,6 +124,9 @@ struct EncoderConfig {
   } UVMode;
   UVMode uv_mode = UVModeAuto;  // Default sub-sampling mode for U/V planes.
 
+  WP2L::EncodingAlgorithm lossless_algorithm =
+      WP2L::EncodingAlgorithm::kDefault;
+
   int preprocessing = 0;           // Preprocessing filter.
   int preprocessing_strength = 0;  // Range: [0 .. 100]
 
@@ -130,9 +134,6 @@ struct EncoderConfig {
   bool store_grain = false;        // Experimental: store grain info
 
   bool tune_perceptual = false;  // Experimental: tune for SSIM
-
-  // Parameters related to lossless compression only:
-  bool use_delta_palette = false;  // Reserved for future lossless feature.
 
   // 0 to disable multi-threading. Any other value represents the maximum number
   // of simultaneous extra threads (can be as large as 2^31 - 1).
@@ -157,6 +158,9 @@ struct EncoderConfig {
   ProgressHook* progress_hook = nullptr;
 
   EncoderInfo* info = nullptr;  // If not null, report internal stats and info.
+
+  struct LosslessCrunchConfig;
+  std::shared_ptr<LosslessCrunchConfig> lossless_config;
 };
 
 //------------------------------------------------------------------------------
@@ -259,5 +263,24 @@ class AnimationEncoder {
 };
 
 }  // namespace WP2
+
+//------------------------------------------------------------------------------
+// Simple signatures for language interoperability
+
+// Encodes the image of 'width' by 'height' 'rgb' pixels in WP2_RGB_24 format.
+// 'stride' is the number of samples to go from one row to the next.
+// 'effort' has the same meaning as in WP2::EncoderConfig.
+// Remember to call WP2Release() on the returned 'encoded_bytes' pointer after
+// using or copying it.
+// Returns the value corresponding to the WP2Status enum.
+int WP2EncodeLosslessRgb8(uint32_t width, uint32_t height, const uint8_t* rgb,
+                          uint32_t stride, int effort, uint8_t*& encoded_bytes,
+                          size_t& num_encoded_bytes);
+// Same but for the WP2_RGBA_32 format (unmultiplied).
+int WP2EncodeLosslessRgba8(uint32_t width, uint32_t height, const uint8_t* rgba,
+                           uint32_t stride, int effort, uint8_t*& encoded_bytes,
+                           size_t& num_encoded_bytes);
+
+void WP2Release(uint8_t* encoded_bytes);
 
 #endif /* WP2_WP2_ENCODE_H_ */

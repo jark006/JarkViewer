@@ -203,7 +203,7 @@ python -I tools/test_tagged_wave.py --exe x64/Release/JarkViewer.exe --real-file
 
 `test_rotation_save.py` 在 TEMP 生成 JPEG 并使用隔离程序副本，硬件/WARP 下分别验证切图和退出时的应用、放弃与取消；核对文件哈希、EXIF Orientation 和重开后的尺寸。`--rotation-save-test` 使用内存编码的 JPEG/PNG/WebP 与 HEVC 静态 HEIF 样本，检查方向合成、重复旋转、已有 Make 标签保留、像素不变、HEIF 已有 Orientation 原位更新与重开方向、无方向标签和含 irot HEIF 的拒绝保护。
 
-`test_background.py` 使用 `JARKVIEWER_BACKGROUND_TEST_DIRECTORY` 将生成背景与系统调用请求写入 TEMP，后台在该变量非空时绝不调用 Windows 设置接口；覆盖路径超出进程 TEMP 时失败，不回退真实设置。它通过系统原生菜单点击桌面/锁屏，核对完整图像、旋转、EXIF 方向、透明、GIF 首帧、LIVP 静态图、SVG、重复设置不同文件名和损坏输入置灰。`JARKVIEWER_BACKGROUND_TEST_DENIED=1` 仅在该模式内模拟系统拒绝，检查错误提示与本次输出清理。`--background-test` 另外验证 16 位 alpha、不可覆盖已有目标、取消/回收/重启，以及系统接口只读激活；所有自动回归不修改真实桌面、锁屏或组织策略。
+`test_background.py` 使用 `JARKVIEWER_BACKGROUND_TEST_DIRECTORY` 将生成背景与系统调用请求写入 TEMP，后台在该变量非空时绝不调用 Windows 设置接口；覆盖路径超出进程 TEMP 时失败，不回退真实设置。它验证应用内右键菜单显示，再按源码中的 ContextMenu 编号分派菜单项使用的同一 WM_COMMAND，核对完整图像、旋转、EXIF 方向、透明、GIF 首帧、LIVP 静态图、SVG、重复设置不同文件名和损坏输入置灰。`JARKVIEWER_BACKGROUND_TEST_DENIED=1` 仅在该模式内模拟系统拒绝，检查错误提示与本次输出清理。`--background-test` 另外验证 16 位 alpha、不可覆盖已有目标、取消/回收/重启，以及系统接口只读激活；所有自动回归不修改真实桌面、锁屏或组织策略。
 
 `test_music_player.py` 在 TEMP 生成带非方形 JPEG/PNG 封面的 MP3/FLAC/M4A、无封面 WAV，以及同时有普通视频轨和封面的 MP4。GPU/WARP 窗口回归检查音乐条带常驻、视频条带自动隐藏、音量提示的扬声器图标、光标静置 3 秒隐藏并在移动后恢复、暂停/播放中跳转保留状态、以松手坐标精确定位、取消按钮手势、频谱与圆形封面旋转、暂停冻结及小窗口布局。拖动用松手前的屏幕像素验证填充位置和时间字形变化，不能依靠截图消息或松手后的刷新补救。所有输入前验证前台 HWND；受影响的媒体状态机与频谱另跑 `--video-test <上述媒体...> --out <TEMP报告>` 和 `--spectrum-test --out <TEMP报告>`。
 
@@ -302,3 +302,11 @@ python -I tools/test_real_corpus.py --summarize <报告目录>
 ```
 
 `report.html` 提供逐文件结果与截图链接；`inventory.json`、`results.json`、`metadata.json` 保存哈希、程序版本与运行配置。最终汇总会再次核对原图。全量解码成功不等于与其它渲染器逐像素一致；SVG 能力边界仍以当前库为准。
+
+## 优化审计回归
+
+`python -I tools/test_optimization_audit.py` 使用 TEMP 的 exe/DLL 副本，执行标注历史、缓存、频谱、压缩位图、排序、缩略图、打印、SVG、ICC 和重采样自检，并直接调用本轮 Shell DLL 验证棋盘格 AREA 平均与透明预乘边缘。退出码与生成目录中的 report.json 都要检查。标注自检覆盖超出 100 步后保留内容与完整重做像素；缓存自检用可控的最后引用析构核对锁外释放。
+
+依赖升级后追加 test_low_audit.py、test_icon_decode.py、test_additional_formats.py、test_psd_decode.py，并运行媒体/硬解/播放/音频/时间轴探针。界面串行选择 test_gpu_rendering.py、test_music_player.py、test_player_playlist.py、test_native_modal_windows.py、test_print_preview.py 和编辑文字回归；均保留隔离目录、报告和实际窗口像素。性能对照在所有构建完成后进行，避免编译负载污染计时。
+
+音乐信息面板回归按窗口实际 DPI 检查首行文字跨度，并验证点击关闭后面板区域恢复为暂停画布、播放按钮保持不变；报告保留变化像素数和差值。不能用整个稀疏文字面板的平均变化量判断是否关闭，它会随元数据长度变化。

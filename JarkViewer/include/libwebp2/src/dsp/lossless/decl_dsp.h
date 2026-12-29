@@ -20,6 +20,7 @@
 #ifndef WP2_DSP_LOSSLESS_DECL_DSP_H_
 #define WP2_DSP_LOSSLESS_DECL_DSP_H_
 
+#include <array>
 #include <cstdint>
 
 #include "src/dsp/lossless/dspl.h"
@@ -33,34 +34,51 @@ typedef void (*PredictorNonClampedAddFunc)(const int16_t* in, bool has_alpha,
                                            const int16_t* upper,
                                            uint32_t num_pixels, int16_t* out,
                                            int16_t* predicted);
-extern PredictorNonClampedAddFunc
-    PredictorsNonClampedAdd[kNumPredictorsNonClamped];
+extern std::array<PredictorNonClampedAddFunc, kNumPredictorsNonClamped>
+    PredictorsNonClampedAdd;
+extern std::array<PredictorNonClampedAddFunc, kNumPredictorsNonClamped>
+    PredictorsNonClampedAdd_C;
 
 typedef void (*PredictorClampedAddFunc)(const int16_t* in, bool has_alpha,
                                         const int16_t* upper,
                                         uint32_t num_pixels,
-                                        const int16_t min_value[4],
-                                        const int16_t max_values[4],
+                                        const int32_t min_value[4],
+                                        const int32_t max_values[4],
                                         int16_t* out, int16_t* predicted);
-extern PredictorClampedAddFunc PredictorsClampedAdd[kNumPredictorsClamped];
+extern std::array<PredictorClampedAddFunc, kNumPredictorsClamped>
+    PredictorsClampedAdd;
+extern std::array<PredictorClampedAddFunc, kNumPredictorsClamped>
+    PredictorsClampedAdd_C;
 
 // 'delta' is an integer in [-3, 3].
 typedef void (*PredictorAngleAddFunc)(int delta, const int16_t* in,
                                       bool has_alpha, const int16_t* upper,
                                       uint32_t num_pixels, int16_t* out,
                                       int16_t* predicted);
-extern PredictorAngleAddFunc PredictorsAngleAdd[kNumPredictorsAngle];
+extern std::array<PredictorAngleAddFunc, kNumPredictorsAngle>
+    PredictorsAngleAdd;
+extern std::array<PredictorAngleAddFunc, kNumPredictorsAngle>
+    PredictorsAngleAdd_C;
 
 typedef void (*SimpleColorSpaceInverseFunc)(const int16_t* src,
                                             uint32_t num_pixels, int16_t* dst);
 extern SimpleColorSpaceInverseFunc AddGreenToBlueAndRed;
-extern SimpleColorSpaceInverseFunc YCoCgRToRGB;
+void AddGreenToBlueAndRed_C(const int16_t* src, uint32_t num_pixels,
+                            int16_t* dst);
+typedef void (*CrossColorGlobalInverseFunc)(const int16_t* src,
+                                            uint32_t num_pixels,
+                                            uint32_t y_index, uint32_t uv_index,
+                                            int16_t* dst);
+extern CrossColorGlobalInverseFunc CrossColorGlobalInverse;
 
 typedef void (*TransformColorInverseFunc)(const Multipliers& m,
                                           const int16_t* src,
                                           uint32_t num_pixels, int16_t* dst,
                                           int16_t* predicted);
 extern TransformColorInverseFunc TransformColorInverse;
+void TransformColorInverse_C(const Multipliers& m, const int16_t* src,
+                             uint32_t num_pixels, int16_t* dst,
+                             int16_t* predicted);
 
 class Transform;  // Defined in dec/lossless/losslessi_dec.h.
 
@@ -70,8 +88,8 @@ class Transform;  // Defined in dec/lossless/losslessi_dec.h.
 // corresponding to the intermediate row (row_start).
 // If 'predicted' is not null, it will contain the predicted samples on return.
 void InverseTransform(const Transform* transform, uint32_t row_start,
-                      uint32_t row_end, const int16_t min_values[4],
-                      const int16_t max_values[4], const int16_t* in,
+                      uint32_t row_end, const int32_t min_values[4],
+                      const int32_t max_values[4], const int16_t* in,
                       bool has_alpha, int16_t* out,
                       int16_t* predicted = nullptr);
 

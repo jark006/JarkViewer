@@ -40,10 +40,7 @@
 #define NOMB
 #define NOMEMMGR
 #define NOMETAFILE
-// [JarkViewer 本地修改] 本工程在工程属性里已全局定义 NOMINMAX，这里无条件重定义会报 C4005
-#ifndef NOMINMAX
-#	define NOMINMAX
-#endif
+#define NOMINMAX
 #define NOMSG
 #define NOOPENFILE
 #define NOSCROLL
@@ -62,8 +59,8 @@
 #define NOMCX
 
 
-#if PSD_USE_MSVC
-// the main Windows header
+// On Windows we always need <Windows.h>, regardless of compiler frontend
+#if defined(_WIN32)
 PSD_PUSH_WARNING_LEVEL(0)
 	#include <Windows.h>
 PSD_POP_WARNING_LEVEL

@@ -148,3 +148,11 @@ UserComment 的字符集前缀与正文分别处理。UTF-16 先认 BOM，无 BO
 `TextRenderer` 用系统字体与 stb_truetype 绘制图像中的文字，按真实字形度量排版并缓存字形；字体数据按路径在进程内共享，实例仍为界面线程专用。ImGui 负责 UI 文字，不把其职责重新塞进 TextRenderer。
 
 PCX 头部允许坐标原点处的单像素图。PFM 两端均识别 LF/CRLF 头部，大小端仅影响浮点字节序，扫描线恒为自底向上；scale 必须有限且非零，专用校验失败不再交给通用解码器重新接受。SVG 嗅探在 64 KiB 内跳过 XML 声明、注释和 DOCTYPE，核对真实 svg 根元素边界。单层 3D DDS 交付静态图。HEIF ICC 限 16 MiB；XMP、IPTC 文本各限 16 MiB，并跳过超大单值。PNG 文本只接受规范中的压缩标志和方法。
+
+## 大图释放与像素处理
+
+ImageAssetCache 的替换、淘汰和清空把最后的资产引用移出锁区，待 preload/cache 锁释放后再析构；条数、字节预算、外部持有判断和条件变量通知沿用原规则。
+
+GPU 的透明预乘按行并行，全不透明 BGRA 复用原图；该路径不改变 CPU 的 CV_8UC4 金字塔策略。PackedImage 直接把压缩结果写入 chunk 工作区，减少瓦片副本；压缩触发仍按总像素数判断。JPEG 的 Motion Photo/HDR 标记只在首个 SOS 前的元数据与有界厂商尾块中查找。
+
+常规图层合成使用整数 Normal 快速路径，色调转换使用插值查表，并复用已经解码的颜色。KRA/ORA 优先读首个 stored mimetype，兼容包仍回退中央目录，正式提取继续校验 CRC。Aseprite gamma 使用 256 项 LUT，同一动画的灰度 ICC 变换只创建一次；BLP 减少 split/merge 和逐像素行地址计算。EXIF 的 UTF-16 先在字节视图比较端序，再解码一次；PNG 提示词提取在 Exiv2 对象销毁并解锁后执行。

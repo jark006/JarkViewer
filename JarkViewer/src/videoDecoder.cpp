@@ -13,7 +13,8 @@ std::vector<cv::Mat> DecodeVideoFrames(const uint8_t* videoBuffer, size_t size, 
     }
 
     // 实际的解码、缩放与旋转都在 MediaDecoder 中完成（实时播放复用同一实现）
-    auto decoder = jark::MediaDecoder::open(std::span<const uint8_t>(videoBuffer, size));
+    auto decoder = jark::MediaDecoder::open(std::span<const uint8_t>(videoBuffer, size),
+        jark::MediaDecoder::StreamFilter::VideoOnly);
     if (!decoder) {
         JARK_LOG("Cannot open video buffer ({} bytes)", size);
         return frames;

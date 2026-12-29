@@ -20,8 +20,10 @@
 #ifndef WP2_WP2_FORMAT_CONSTANTS_H_
 #define WP2_WP2_FORMAT_CONSTANTS_H_
 
+#include <array>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 namespace WP2 {
 
@@ -192,7 +194,7 @@ static constexpr uint32_t kMaxBlockSize = (kMaxBlockSizePix / kMinBlockSizePix);
 static constexpr uint32_t kMaxBlockSize2 = (kMaxBlockSize * kMaxBlockSize);
 
 // Tile sizes.
-static constexpr uint32_t kTileShapeBits = 2;
+static constexpr uint32_t kTileShapeBits = 3;
 static constexpr uint32_t kMaxTilePixels = 512 * 512;
 static constexpr uint32_t kMaxTileSize =
     kMaxTilePixels / (2 * kMaxBlockSizePix);
@@ -213,8 +215,11 @@ typedef enum {
   // As wide as possible (with a max of kMaxTileSize) and height set so that
   // it has at most kMaxTilePixels.
   TILE_SHAPE_WIDE,
-  TILE_SHAPE_AUTO,
+  // he whole image is a tile. Only valid for lossless.
+  TILE_SHAPE_FULL,
   NUM_TILE_SHAPES,
+  // Only valid for encoding.
+  TILE_SHAPE_AUTO,
 } TileShape;
 
 // max coded level. number of prefix bits for the dictionaries.
@@ -359,47 +364,96 @@ static constexpr uint32_t kRedToBlueMax = 63;
 static constexpr uint32_t kGreenToBlueMax = 127;
 static constexpr uint32_t kGreenToRedMax = 127;
 
+enum class EncodingAlgorithm {
+  kWebP,
+  kGroup4,
+  kLZW,
+  // Self-correcting predictor.
+  kSCP,
+  kCALIC,
+  kNum,
+  kDefault = kNum
+};
+
+// Taken from Table VII in "Multiplierless reversible colour transforms
+// and their automatic selection for image data compression" by Tilo Strutz.
+constexpr std::array<std::pair<uint8_t, uint8_t>, 6> kCommonCrossColorIndices =
+    {{{7, 10}, {4, 10}, {3, 10}, {7, 4}, /*YUVr*/ {7, 1}, /*YCoCg-R*/ {7, 11}}};
+
 enum class TransformType {
   kPredictor,
   kPredictorWSub,  // predictors with sub-modes (unused)
   kCrossColor,
-  kYCoCgR,  // reversible YCoCg (unused)
+  // Reversible color space transform, includes YUVr and YCoCg-R.
+  kCrossColorGlobal,
   kSubtractGreen,
   kColorIndexing,
-  kGroup4,
-  kLZW,
+  kNormalizeChannels,  // maps the channels to a range of [0, num_colors-1]
   kNum
 };
 // Possible image transform combinations that can be applied.
 // Must be filled with TransformType::kNum after the last transform.
 static constexpr uint32_t kPossibleTransformCombinationSize = 3;
-static constexpr TransformType
-    kPossibleTransformCombinations[][kPossibleTransformCombinationSize] = {
-        // No transform.
-        {TransformType::kNum, TransformType::kNum, TransformType::kNum},
-        // Only one.
-        {TransformType::kGroup4, TransformType::kNum, TransformType::kNum},
-        {TransformType::kLZW, TransformType::kNum, TransformType::kNum},
-        {TransformType::kSubtractGreen, TransformType::kNum,
-         TransformType::kNum},
-        {TransformType::kColorIndexing, TransformType::kNum,
-         TransformType::kNum},
-        {TransformType::kPredictor, TransformType::kNum, TransformType::kNum},
-        {TransformType::kCrossColor, TransformType::kNum, TransformType::kNum},
-        // Allowed pairs.
-        {TransformType::kSubtractGreen, TransformType::kPredictor,
-         TransformType::kNum},
-        {TransformType::kSubtractGreen, TransformType::kCrossColor,
-         TransformType::kNum},
-        {TransformType::kColorIndexing, TransformType::kPredictor,
-         TransformType::kNum},
-        {TransformType::kPredictor, TransformType::kCrossColor,
-         TransformType::kNum},
-        // Triplet.
-        {TransformType::kSubtractGreen, TransformType::kPredictor,
-         TransformType::kCrossColor}};
-static constexpr uint32_t kPossibleTransformCombinationsNum =
-    std::extent<decltype(kPossibleTransformCombinations), 0>::value;
+
+struct EncodingRecipe {
+  EncodingAlgorithm algorithm;
+  TransformType transforms[kPossibleTransformCombinationSize];
+};
+
+static constexpr EncodingRecipe kPossibleEncodingRecipes[] = {
+    // No transform.
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kNum, TransformType::kNum, TransformType::kNum}},
+    {EncodingAlgorithm::kLZW,
+     {TransformType::kNum, TransformType::kNum, TransformType::kNum}},
+    {EncodingAlgorithm::kCALIC,
+     {TransformType::kCrossColorGlobal, TransformType::kNormalizeChannels,
+      TransformType::kNum}},
+    {EncodingAlgorithm::kCALIC,
+     {TransformType::kNormalizeChannels, TransformType::kNum,
+      TransformType::kNum}},
+    {EncodingAlgorithm::kSCP,
+     {TransformType::kNormalizeChannels, TransformType::kNum,
+      TransformType::kNum}},
+    {EncodingAlgorithm::kSCP,
+     {TransformType::kCrossColorGlobal, TransformType::kNormalizeChannels,
+      TransformType::kNum}},
+    // Only one.
+    {EncodingAlgorithm::kGroup4,
+     {TransformType::kColorIndexing, TransformType::kNum, TransformType::kNum}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kSubtractGreen, TransformType::kNum, TransformType::kNum}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kColorIndexing, TransformType::kNum, TransformType::kNum}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kPredictor, TransformType::kNum, TransformType::kNum}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kCrossColor, TransformType::kNum, TransformType::kNum}},
+    // Allowed pairs.
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kSubtractGreen, TransformType::kPredictor,
+      TransformType::kNum}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kSubtractGreen, TransformType::kCrossColor,
+      TransformType::kNum}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kColorIndexing, TransformType::kPredictor,
+      TransformType::kNum}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kNormalizeChannels, TransformType::kPredictor,
+      TransformType::kNum}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kPredictor, TransformType::kCrossColor,
+      TransformType::kNum}},
+    // Triplet.
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kSubtractGreen, TransformType::kPredictor,
+      TransformType::kCrossColor}},
+    {EncodingAlgorithm::kWebP,
+     {TransformType::kSubtractGreen, TransformType::kPredictor,
+      TransformType::kCrossColorGlobal}}};
+static constexpr uint32_t kPossibleEncodingRecipesNum =
+    std::extent_v<decltype(kPossibleEncodingRecipes), 0>;
 
 }  // namespace WP2L
 

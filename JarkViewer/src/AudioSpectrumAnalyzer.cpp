@@ -64,9 +64,13 @@ AudioSpectrumAnalyzer::AudioSpectrumAnalyzer(int sampleRate, int bandCount)
     history_.assign(static_cast<size_t>(kHistoryFrames) * bandCount_, 0.0f);
     historyPtsMs_.assign(kHistoryFrames, 0);
     pending_.reserve(kFftSize * 4);
+    fftInput_.create(1, kFftSize, CV_32FC1);
+    fftSpectrum_.create(1, kFftSize, CV_32FC2);
+    levels_.resize(bandCount_);
 }
 
 void AudioSpectrumAnalyzer::reset() {
+    std::lock_guard processingLock(processingMutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     pending_.clear();
     pendingOffset_ = 0;
@@ -75,6 +79,7 @@ void AudioSpectrumAnalyzer::reset() {
     hasPendingPts_ = false;
     historyWrite_ = 0;
     historyCount_ = 0;
+    historyOrdered_ = true;
     dcPrevIn_ = 0.0f;
     dcPrevOut_ = 0.0f;
     std::fill(previous_.begin(), previous_.end(), 0.0f);
@@ -84,7 +89,7 @@ void AudioSpectrumAnalyzer::push(std::span<const int16_t> samples, int64_t ptsMs
     if (samples.empty())
         return;
 
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard processingLock(processingMutex_);
 
     const auto samplesToMs = [this](int64_t sampleDelta) -> int64_t {
         if (sampleDelta >= 0)
@@ -139,14 +144,14 @@ void AudioSpectrumAnalyzer::push(std::span<const int16_t> samples, int64_t ptsMs
 }
 
 void AudioSpectrumAnalyzer::analyzeFrame(std::span<const float> frame, int64_t ptsMs) {
-    cv::Mat input(1, kFftSize, CV_32FC1);
+    cv::Mat& input = fftInput_;
     for (int i = 0; i < kFftSize; ++i)
         input.at<float>(0, i) = frame[i] * window_[i];
 
-    cv::Mat spectrum;
+    cv::Mat& spectrum = fftSpectrum_;
     cv::dft(input, spectrum, cv::DFT_COMPLEX_OUTPUT); // 未归一化：|X[k]| = A·N/2（正弦）
 
-    std::vector<float> levels(static_cast<size_t>(bandCount_));
+    auto& levels = levels_;
     for (int band = 0; band < bandCount_; ++band) {
         double peak = 0.0;
         for (int bin = bandLowBin_[band]; bin <= bandHighBin_[band]; ++bin) {
@@ -168,6 +173,9 @@ void AudioSpectrumAnalyzer::analyzeFrame(std::span<const float> frame, int64_t p
 }
 
 void AudioSpectrumAnalyzer::storeFrame(const float* levels, int64_t ptsMs) {
+    std::lock_guard lock(mutex_);
+    if (historyCount_ && ptsMs < historyPtsMs_[(historyWrite_ + kHistoryFrames - 1) % kHistoryFrames])
+        historyOrdered_ = false;
     float* slot = history_.data() + static_cast<size_t>(historyWrite_) * bandCount_;
     std::copy_n(levels, bandCount_, slot);
     historyPtsMs_[historyWrite_] = ptsMs;
@@ -191,11 +199,13 @@ bool AudioSpectrumAnalyzer::readAt(int64_t positionMs, std::span<float> out) con
     int oldest = -1;
     int64_t oldestPts = 0;
     for (int i = 0; i < historyCount_; ++i) {
-        const int index = (historyWrite_ - historyCount_ + i + kHistoryFrames * 2) % kHistoryFrames;
+        const int index = (historyWrite_ - 1 - i + kHistoryFrames * 2) % kHistoryFrames;
         const int64_t pts = historyPtsMs_[index];
         if (pts <= positionMs && (best < 0 || pts > bestPts)) {
             best = index;
             bestPts = pts;
+            if (historyOrdered_)
+                break;
         }
         if (oldest < 0 || pts < oldestPts) {
             oldest = index;

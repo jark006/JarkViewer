@@ -11,6 +11,9 @@
 #ifndef INCLUDE_LIBYUV_CONVERT_H_
 #define INCLUDE_LIBYUV_CONVERT_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "libyuv/basic_types.h"
 
 #include "libyuv/rotate.h"  // For enum RotationMode.
@@ -25,7 +28,30 @@ namespace libyuv {
 extern "C" {
 #endif
 
+struct ArgbConstants;
+
+// Convert I444 to I422.
+#define J444ToJ422 I444ToI422
+#define H444ToH422 I444ToI422
+LIBYUV_API
+int I444ToI422(const uint8_t* src_y,
+               int src_stride_y,
+               const uint8_t* src_u,
+               int src_stride_u,
+               const uint8_t* src_v,
+               int src_stride_v,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
 // Convert I444 to I420.
+#define J444ToJ420 I444ToI420
+#define H444ToH420 I444ToI420
 LIBYUV_API
 int I444ToI420(const uint8_t* src_y,
                int src_stride_y,
@@ -73,6 +99,8 @@ int I444ToNV21(const uint8_t* src_y,
                int height);
 
 // Convert I422 to I420.
+#define J422ToJ420 I422ToI420
+#define H422ToH420 I422ToI420
 LIBYUV_API
 int I422ToI420(const uint8_t* src_y,
                int src_stride_y,
@@ -174,6 +202,21 @@ int MT2TToP010(const uint8_t* src_y,
                uint16_t* dst_y,
                int dst_stride_y,
                uint16_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
+// Convert I422 to NV12.
+LIBYUV_API
+int I422ToNV12(const uint8_t* src_y,
+               int src_stride_y,
+               const uint8_t* src_u,
+               int src_stride_u,
+               const uint8_t* src_v,
+               int src_stride_v,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_uv,
                int dst_stride_uv,
                int width,
                int height);
@@ -432,6 +475,25 @@ int P010ToNV12(const uint16_t* src_y,
                int width,
                int height);
 
+#define I412ToI212 I410ToI210
+#define H410ToH210 I410ToI210
+#define H412ToH212 I410ToI210
+LIBYUV_API
+int I410ToI210(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_u,
+               int src_stride_u,
+               const uint16_t* src_v,
+               int src_stride_v,
+               uint16_t* dst_y,
+               int dst_stride_y,
+               uint16_t* dst_u,
+               int dst_stride_u,
+               uint16_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
 #define I412ToI012 I410ToI010
 #define H410ToH010 I410ToI010
 #define H412ToH012 I410ToI010
@@ -555,6 +617,21 @@ int I210ToP210(const uint16_t* src_y,
                int width,
                int height);
 
+// Convert I410 to P410
+LIBYUV_API
+int I410ToP410(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_u,
+               int src_stride_u,
+               const uint16_t* src_v,
+               int src_stride_v,
+               uint16_t* dst_y,
+               int dst_stride_y,
+               uint16_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
 // Convert I012 to P012
 LIBYUV_API
 int I012ToP012(const uint16_t* src_y,
@@ -573,6 +650,21 @@ int I012ToP012(const uint16_t* src_y,
 // Convert I212 to P212
 LIBYUV_API
 int I212ToP212(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_u,
+               int src_stride_u,
+               const uint16_t* src_v,
+               int src_stride_v,
+               uint16_t* dst_y,
+               int dst_stride_y,
+               uint16_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
+// Convert I412 to P412
+LIBYUV_API
+int I412ToP412(const uint16_t* src_y,
                int src_stride_y,
                const uint16_t* src_u,
                int src_stride_u,
@@ -658,6 +750,36 @@ int NV21ToI420(const uint8_t* src_y,
                int width,
                int height);
 
+// Convert NV16 to I420.
+LIBYUV_API
+int NV16ToI420(const uint8_t* src_y,
+               int src_stride_y,
+               const uint8_t* src_uv,
+               int src_stride_uv,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// Convert NV24 to I420.
+LIBYUV_API
+int NV24ToI420(const uint8_t* src_y,
+               int src_stride_y,
+               const uint8_t* src_uv,
+               int src_stride_uv,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
 // Convert NV12 to NV24.
 LIBYUV_API
 int NV12ToNV24(const uint8_t* src_y,
@@ -684,6 +806,45 @@ int NV16ToNV24(const uint8_t* src_y,
                int width,
                int height);
 
+// Convert NV24 to NV16.
+LIBYUV_API
+int NV24ToNV16(const uint8_t* src_y,
+               int src_stride_y,
+               const uint8_t* src_uv,
+               int src_stride_uv,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
+// Convert NV16 to NV12.
+LIBYUV_API
+int NV16ToNV12(const uint8_t* src_y,
+               int src_stride_y,
+               const uint8_t* src_uv,
+               int src_stride_uv,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
+// Convert NV24 to NV12.
+LIBYUV_API
+int NV24ToNV12(const uint8_t* src_y,
+               int src_stride_y,
+               const uint8_t* src_uv,
+               int src_stride_uv,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
 // Convert P010 to I010.
 LIBYUV_API
 int P010ToI010(const uint16_t* src_y,
@@ -695,6 +856,81 @@ int P010ToI010(const uint16_t* src_y,
                uint16_t* dst_u,
                int dst_stride_u,
                uint16_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// Convert P210 to I210.
+LIBYUV_API
+int P210ToI210(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_uv,
+               int src_stride_uv,
+               uint16_t* dst_y,
+               int dst_stride_y,
+               uint16_t* dst_u,
+               int dst_stride_u,
+               uint16_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// Convert P410 to I410.
+LIBYUV_API
+int P410ToI410(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_uv,
+               int src_stride_uv,
+               uint16_t* dst_y,
+               int dst_stride_y,
+               uint16_t* dst_u,
+               int dst_stride_u,
+               uint16_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// Convert P010 to I420.
+LIBYUV_API
+int P010ToI420(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_uv,
+               int src_stride_uv,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// Convert P210 to I420.
+LIBYUV_API
+int P210ToI420(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_uv,
+               int src_stride_uv,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// Convert P410 to I420.
+LIBYUV_API
+int P410ToI420(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_uv,
+               int src_stride_uv,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
                int dst_stride_v,
                int width,
                int height);
@@ -751,6 +987,63 @@ int P210ToP410(const uint16_t* src_y,
 
 // Convert P216 to P416.
 #define P216ToP416 P210ToP410
+
+// Convert P410 to P210.
+LIBYUV_API
+int P410ToP210(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_uv,
+               int src_stride_uv,
+               uint16_t* dst_y,
+               int dst_stride_y,
+               uint16_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
+// Convert P412 to P212.
+#define P412ToP212 P410ToP210
+
+// Convert P416 to P216.
+#define P416ToP216 P410ToP210
+
+// Convert P210 to P010.
+LIBYUV_API
+int P210ToP010(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_uv,
+               int src_stride_uv,
+               uint16_t* dst_y,
+               int dst_stride_y,
+               uint16_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
+// Convert P212 to P012.
+#define P212ToP012 P210ToP010
+
+// Convert P216 to P016.
+#define P216ToP016 P210ToP010
+
+// Convert P410 to P010.
+LIBYUV_API
+int P410ToP010(const uint16_t* src_y,
+               int src_stride_y,
+               const uint16_t* src_uv,
+               int src_stride_uv,
+               uint16_t* dst_y,
+               int dst_stride_y,
+               uint16_t* dst_uv,
+               int dst_stride_uv,
+               int width,
+               int height);
+
+// Convert P412 to P012.
+#define P412ToP012 P410ToP010
+
+// Convert P416 to P016.
+#define P416ToP016 P410ToP010
 
 // Convert YUY2 to I420.
 LIBYUV_API
@@ -831,6 +1124,20 @@ int ARGBToI420(const uint8_t* src_argb,
                int width,
                int height);
 
+// RGB to I420 with matrix. See ArgbConstants in convert_from_argb.h for usage.
+LIBYUV_API
+int ARGBToI420Matrix(const uint8_t* src_argb,
+                     int src_stride_argb,
+                     uint8_t* dst_y,
+                     int dst_stride_y,
+                     uint8_t* dst_u,
+                     int dst_stride_u,
+                     uint8_t* dst_v,
+                     int dst_stride_v,
+                     const struct ArgbConstants* argbconstants,
+                     int width,
+                     int height);
+
 // Convert ARGB to I420 with Alpha
 LIBYUV_API
 int ARGBToI420Alpha(const uint8_t* src_argb,
@@ -863,6 +1170,71 @@ int BGRAToI420(const uint8_t* src_bgra,
 LIBYUV_API
 int ABGRToI420(const uint8_t* src_abgr,
                int src_stride_abgr,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// Convert AR30 to I420.
+LIBYUV_API
+int AR30ToI420(const uint8_t* src_ar30,
+               int src_stride_ar30,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// Convert AB30 to I420.
+LIBYUV_API
+int AB30ToI420(const uint8_t* src_ab30,
+               int src_stride_ab30,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// BGRA little endian (argb in memory) to I422.
+LIBYUV_API
+int BGRAToI422(const uint8_t* src_bgra,
+               int src_stride_bgra,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// ABGR little endian (rgba in memory) to I422.
+LIBYUV_API
+int ABGRToI422(const uint8_t* src_abgr,
+               int src_stride_abgr,
+               uint8_t* dst_y,
+               int dst_stride_y,
+               uint8_t* dst_u,
+               int dst_stride_u,
+               uint8_t* dst_v,
+               int dst_stride_v,
+               int width,
+               int height);
+
+// RGBA little endian (abgr in memory) to I422.
+LIBYUV_API
+int RGBAToI422(const uint8_t* src_rgba,
+               int src_stride_rgba,
                uint8_t* dst_y,
                int dst_stride_y,
                uint8_t* dst_u,
@@ -963,7 +1335,7 @@ int RAWToJ444(const uint8_t* src_raw,
               int width,
               int height);
 
-// RGB16 (RGBP fourcc) little endian to I420.
+// RGB16 (RGBP fourcc) little endian to I420. Deprecated.
 LIBYUV_API
 int RGB565ToI420(const uint8_t* src_rgb565,
                  int src_stride_rgb565,
@@ -976,7 +1348,7 @@ int RGB565ToI420(const uint8_t* src_rgb565,
                  int width,
                  int height);
 
-// RGB15 (RGBO fourcc) little endian to I420.
+// RGB15 (RGBO fourcc) little endian to I420. Deprecated.
 LIBYUV_API
 int ARGB1555ToI420(const uint8_t* src_argb1555,
                    int src_stride_argb1555,
@@ -989,7 +1361,7 @@ int ARGB1555ToI420(const uint8_t* src_argb1555,
                    int width,
                    int height);
 
-// RGB12 (R444 fourcc) little endian to I420.
+// RGB12 (R444 fourcc) little endian to I420. Deprecated.
 LIBYUV_API
 int ARGB4444ToI420(const uint8_t* src_argb4444,
                    int src_stride_argb4444,

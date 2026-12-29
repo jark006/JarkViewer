@@ -18,32 +18,45 @@
 namespace jark::formats {
 using namespace detail;
 
-bool normalizeGrayProfile(Bitmap& bitmap) {
-    if (bitmap.iccProfile.empty()) return true;
-    if (bitmap.iccProfile.size() > UINT_MAX) return false;
-    cmsHPROFILE source = cmsOpenProfileFromMem(bitmap.iccProfile.data(), unsigned(bitmap.iccProfile.size()));
-    if (!source) { bitmap.iccProfile.clear(); return true; }
+bool normalizeGrayProfiles(std::span<Bitmap> bitmaps) {
+    if (bitmaps.empty()) return true;
+    const auto profile = bitmaps.front().iccProfile;
+    for (const auto& bitmap : bitmaps) if (bitmap.iccProfile != profile) return false;
+    if (profile.empty()) return true;
+    if (profile.size() > UINT_MAX) return false;
+    cmsHPROFILE source = cmsOpenProfileFromMem(profile.data(), unsigned(profile.size()));
+    if (!source) { for (auto& bitmap : bitmaps) bitmap.iccProfile.clear(); return true; }
     struct CloseProfile { cmsHPROFILE p; ~CloseProfile() { if (p) cmsCloseProfile(p); } } sourceGuard{ source };
     if (cmsGetColorSpace(source) != cmsSigGrayData) return true;
-    const uint64_t count64 = uint64_t(bitmap.width) * uint64_t(bitmap.height);
-    if (count64 == 0 || count64 > UINT_MAX || count64 > bitmap.bgra.size() / 4) return false;
-    const size_t count = static_cast<size_t>(count64);
     cmsHPROFILE srgb = cmsCreate_sRGBProfile(); if (!srgb) return false;
     CloseProfile srgbGuard{ srgb };
     cmsHTRANSFORM transform = cmsCreateTransform(source, TYPE_GRAYA_8, srgb, TYPE_BGRA_8, INTENT_PERCEPTUAL, cmsFLAGS_COPY_ALPHA);
     if (!transform) return false;
     struct CloseTransform { cmsHTRANSFORM t; ~CloseTransform() { cmsDeleteTransform(t); } } transformGuard{ transform };
-    std::vector<uint8_t> gray(count * 2);
-    for (size_t i = 0; i < count; ++i) {
-        auto px = bitmap.bgra.data() + i * 4;
-        if (px[0] != px[1] || px[0] != px[2]) return false;
-        gray[i * 2] = px[0]; gray[i * 2 + 1] = px[3];
+    cmsUInt32Number profileSize = 0;
+    if (!cmsSaveProfileToMem(srgb, nullptr, &profileSize)) return false;
+    std::vector<uint8_t> targetProfile(profileSize);
+    if (!cmsSaveProfileToMem(srgb, targetProfile.data(), &profileSize)) return false;
+    std::array<uint8_t, 8192> gray{};
+    for (auto& bitmap : bitmaps) {
+        const uint64_t count = uint64_t(bitmap.width) * bitmap.height;
+        if (!count || count > UINT_MAX || count > bitmap.bgra.size() / 4) return false;
+        for (size_t start = 0; start < count; start += gray.size() / 2) {
+            const size_t length = (std::min)(size_t(count) - start, gray.size() / 2);
+            for (size_t i = 0; i < length; ++i) {
+                const auto* pixel = bitmap.bgra.data() + (start + i) * 4;
+                if (pixel[0] != pixel[1] || pixel[0] != pixel[2]) return false;
+                gray[i * 2] = pixel[0]; gray[i * 2 + 1] = pixel[3];
+            }
+            cmsDoTransform(transform, gray.data(), bitmap.bgra.data() + start * 4, unsigned(length));
+        }
+        bitmap.iccProfile = targetProfile;
     }
-    cmsDoTransform(transform, gray.data(), bitmap.bgra.data(), unsigned(count));
-    cmsUInt32Number size = 0;
-    if (!cmsSaveProfileToMem(srgb, nullptr, &size)) return false;
-    bitmap.iccProfile.resize(size);
-    return cmsSaveProfileToMem(srgb, bitmap.iccProfile.data(), &size) != 0;
+    return true;
+}
+
+bool normalizeGrayProfile(Bitmap& bitmap) {
+    return normalizeGrayProfiles({ &bitmap, 1 });
 }
 
 namespace detail {
@@ -196,7 +209,21 @@ Kind sniff(std::span<const uint8_t> data) noexcept {
         if (data.size() >= 18 && (magic(data, std::string_view("\xd7\xcd\xc6\x9a", 4)) ||
             ((data[0] == 1 || data[0] == 2) && data[1] == 0 && data[2] == 9 && data[3] == 0))) return Kind::Metafile;
         // 嗅探只识别类型，解码再强制校验 CRC。否则坏 MIME 会落回 LIVP 并误取图层 JPEG。
-        if (magic(data, std::string_view("PK\3\4", 4)) && paintZip(data, zipEntries(data), false)) return Kind::PaintZip;
+        if (magic(data, std::string_view("PK\3\4", 4))) {
+            // KRA/ORA 的首个 stored mimetype 条目无需扫描完整中央目录。
+            Reader local(data); local.skip(6);
+            const auto flags = local.u16(), method = local.u16(); local.skip(8);
+            const auto compressed = local.u32(), size = local.u32();
+            const auto nameSize = local.u16(), extraSize = local.u16();
+            const auto name = local.take(nameSize); local.skip(extraSize);
+            if (!(flags & 9) && method == 0 && size == compressed && size <= 1024 &&
+                std::string_view(reinterpret_cast<const char*>(name.data()), name.size()) == "mimetype") {
+                const auto bytes = local.take(size);
+                const std::string_view mime(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                if (mime == "application/x-krita" || mime == "image/openraster") return Kind::PaintZip;
+            }
+            if (paintZip(data, zipEntries(data), false)) return Kind::PaintZip;
+        }
     }
     catch (...) {} // 嗅探失败不分配像素；损坏包仍交给调用方的失败处理。
     return Kind::None;

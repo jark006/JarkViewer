@@ -30,6 +30,23 @@
 #include "src/wp2/format_constants.h"
 
 //------------------------------------------------------------------------------
+// WP2_RESTRICT
+
+// Declares a pointer with the restrict type qualifier if available.
+// This allows code to hint to the compiler that only this pointer references a
+// particular object or memory region within the scope of the block in which it
+// is declared. This may allow for improved optimizations due to the lack of
+// pointer aliasing. See also:
+// https://en.cppreference.com/w/c/language/restrict
+#if defined(__GNUC__)
+#define WP2_RESTRICT __restrict__
+#elif defined(_MSC_VER)
+#define WP2_RESTRICT __restrict
+#else
+#define WP2_RESTRICT
+#endif
+
+//------------------------------------------------------------------------------
 // CPU detection
 
 // We are inheriting constructors, so we need the following
@@ -756,6 +773,10 @@ extern void (*WP2SumSquaredError3x8u)(const uint8_t* src1, const uint8_t* src2,
                                       uint32_t len, uint64_t result[3]);
 // Accumulate 64b samples channels by channels. result[] is not reset to 0.
 extern void (*WP2SumSquaredError4x16u)(const uint16_t* src1,
+                                       const uint16_t* src2, uint32_t len,
+                                       uint64_t result[4]);
+// Accumulate 48b samples channels by channels. result[] is not reset to 0.
+extern void (*WP2SumSquaredError3x16u)(const uint16_t* src1,
                                        const uint16_t* src2, uint32_t len,
                                        uint64_t result[4]);
 // returns the SSE for a w x h block.

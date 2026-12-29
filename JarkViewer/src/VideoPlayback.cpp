@@ -66,7 +66,7 @@ bool VideoPlayback::open(const std::wstring& path, ID3D11Device* outputDevice,
     hasVideo_ = player_->hasVideo();
     // 只有纯音频画面才需要实时频谱（视频画面被帧占着），别让视频/实况那条路白算 FFT
     player_->setSpectrumEnabled(!hasVideo_);
-    infoText_ = buildInfoText(selectedAudioStreamIndex);
+    infoText_ = buildInfoText();
     atEnd_ = false;
     landingMinPtsMs_ = -1;
     resumeAfterScrub_ = false;
@@ -147,7 +147,7 @@ bool VideoPlayback::reopenPlayer(bool softwareOnly, bool startPaused, int select
     hasAudio_ = player_->hasAudio();
     hasVideo_ = player_->hasVideo();
     player_->setSpectrumEnabled(!hasVideo_);
-    infoText_ = buildInfoText(selectedAudioStreamIndex);
+    infoText_ = buildInfoText();
     atEnd_ = false;
     error_ = Error::None;
     return true;
@@ -429,18 +429,11 @@ bool VideoPlayback::selectAudioStream(int streamIndex) {
     return true;
 }
 
-// 信息面板的文本：用**一次性**的 Both 解码器读一遍容器与两条流的信息
-// （正在播的那两个实例各只解一路，拿不到另一路；Both 只解复用不切换播的那一份）
-std::string VideoPlayback::buildInfoText(int selectedAudioStreamIndex) {
-    if (!mapping_)
+// 复用播放器启动时合并的只读元数据，切音轨后也不额外创建解码器。
+std::string VideoPlayback::buildInfoText() {
+    if (!player_)
         return {};
-
-    auto decoder = MediaDecoder::open(mapping_->view(), MediaDecoder::StreamFilter::Both,
-        MediaDecoder::VideoDecodeMode::SoftwareOnly, nullptr, selectedAudioStreamIndex);
-    if (!decoder)
-        return {};
-
-    const auto& cover = decoder->info().coverImageData;
+    const auto& cover = player_->info().coverImageData;
     if (!hasVideo_ && !cover.empty() && cover.size() <= (32u << 20) && coverImage_.empty()) {
         try {
             coverImage_ = cv::imdecode(cover, cv::IMREAD_COLOR);
@@ -450,7 +443,7 @@ std::string VideoPlayback::buildInfoText(int selectedAudioStreamIndex) {
             JARK_LOG("播放器: 内嵌封面解码失败 {}", error.what());
         }
     }
-    return mediaInfoText(path_, decoder->info());
+    return mediaInfoText(path_, player_->info());
 }
 
 } // namespace jark

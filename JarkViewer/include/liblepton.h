@@ -1,4 +1,5 @@
-#pragma once
+#ifndef LIBLEPTON_H
+#define LIBLEPTON_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -18,4 +19,6 @@ void free_lepton_buffer(uint8_t* jpegData, int jpegSize);
 
 #ifdef __cplusplus
 }
+#endif
+
 #endif

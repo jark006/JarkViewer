@@ -9,6 +9,7 @@
 #include "MediaPlayer.h"
 #include "PackedImage.h"
 #include "jarkUtils.h"
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
@@ -469,6 +470,40 @@ BatchResult runBatch(const std::vector<std::wstring>& files, const BatchOptions&
 }
 
 bool loadImageSize(const std::wstring& path, ImageSize& size) {
+    // WIC 只读取容器与帧元数据，不做 ICC、位深转换或整图复制；专有格式沿用原解码路由。
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    struct Apartment { HRESULT result; ~Apartment() { if (SUCCEEDED(result)) CoUninitialize(); } } apartment{ initialized };
+    if (SUCCEEDED(initialized) || initialized == RPC_E_CHANGED_MODE) {
+        Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+        Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+        Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+            SUCCEEDED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) &&
+            SUCCEEDED(decoder->GetFrame(0, &frame))) {
+            GUID container{};
+            const bool simpleRaster = SUCCEEDED(decoder->GetContainerFormat(&container)) &&
+                (container == GUID_ContainerFormatJpeg || container == GUID_ContainerFormatPng ||
+                    container == GUID_ContainerFormatBmp || container == GUID_ContainerFormatTiff);
+            UINT width = 0, height = 0;
+            if (simpleRaster && SUCCEEDED(frame->GetSize(&width, &height)) && width && height && width <= INT_MAX && height <= INT_MAX) {
+                Microsoft::WRL::ComPtr<IWICMetadataQueryReader> metadata;
+                if (SUCCEEDED(frame->GetMetadataQueryReader(&metadata))) {
+                    for (const wchar_t* query : { L"/app1/ifd/{ushort=274}", L"/ifd/{ushort=274}", L"/eXIf/ifd/{ushort=274}" }) {
+                        PROPVARIANT value{};
+                        const HRESULT found = metadata->GetMetadataByName(query, &value);
+                        const unsigned orientation = value.vt == VT_UI2 ? value.uiVal : value.vt == VT_UI4 ? value.ulVal : 1;
+                        PropVariantClear(&value);
+                        if (SUCCEEDED(found)) {
+                            if (orientation >= 5 && orientation <= 8) std::swap(width, height);
+                            break;
+                        }
+                    }
+                }
+                size = { static_cast<int>(width), static_cast<int>(height) };
+                return true;
+            }
+        }
+    }
     auto imageAsset = batchDecoder().myLoader(path);
     if (ImageDatabase::isDecodeFailed(imageAsset))
         return false;

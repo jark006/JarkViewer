@@ -1231,7 +1231,8 @@ void jarkUtils::sortImageFileList(std::vector<std::wstring>& files, uint32_t sor
         ? files[currentIndex] : std::wstring();
 
     const auto fileName = [](const std::wstring& path) {
-        return std::filesystem::path(path).filename().wstring();
+        const size_t separator = path.find_last_of(L"\\/");
+        return path.c_str() + (separator == std::wstring::npos ? 0 : separator + 1);
     };
 
     switch (std::clamp<uint32_t>(sortMode, 0, 2)) {
@@ -1253,7 +1254,7 @@ void jarkUtils::sortImageFileList(std::vector<std::wstring>& files, uint32_t sor
         std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
             if (stamps[a] != stamps[b])
                 return stamps[a] > stamps[b];
-            return StrCmpLogicalW(fileName(files[a]).c_str(), fileName(files[b]).c_str()) < 0;
+            return StrCmpLogicalW(fileName(files[a]), fileName(files[b])) < 0;
         });
         std::vector<std::wstring> sorted;
         sorted.reserve(files.size());
@@ -1277,7 +1278,7 @@ void jarkUtils::sortImageFileList(std::vector<std::wstring>& files, uint32_t sor
         std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
             if (sizes[a] != sizes[b])
                 return sizes[a] > sizes[b];
-            return StrCmpLogicalW(fileName(files[a]).c_str(), fileName(files[b]).c_str()) < 0;
+            return StrCmpLogicalW(fileName(files[a]), fileName(files[b])) < 0;
         });
         std::vector<std::wstring> sorted;
         sorted.reserve(files.size());
@@ -1287,7 +1288,7 @@ void jarkUtils::sortImageFileList(std::vector<std::wstring>& files, uint32_t sor
 
     default: // 名称：数字感知的自然排序（资源管理器习惯）
         std::sort(files.begin(), files.end(), [&](const std::wstring& a, const std::wstring& b) {
-            return StrCmpLogicalW(fileName(a).c_str(), fileName(b).c_str()) < 0;
+            return StrCmpLogicalW(fileName(a), fileName(b)) < 0;
         });
         break;
     }

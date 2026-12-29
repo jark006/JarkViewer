@@ -20,9 +20,10 @@
 #ifndef WP2_ENC_LOSSLESS_LOSSLESSI_ENC_H_
 #define WP2_ENC_LOSSLESS_LOSSLESSI_ENC_H_
 
+#include <array>
 #include <cstdint>
 
-#include "src/common/constants.h"
+#include "src/common/lossless/transforms.h"
 #include "src/common/progress_watcher.h"
 #include "src/common/symbols.h"
 #include "src/enc/lossless/backward_references_enc.h"
@@ -61,7 +62,7 @@ struct Buffer_s16 {
   uint32_t channel_bits;  // number of bits per non-alpha channel
 };
 struct EncodeInfo;
-struct CrunchConfig;
+using CrunchConfig = WP2::EncoderConfig::LosslessCrunchConfig;
 
 class Encoder {
  public:
@@ -75,10 +76,10 @@ class Encoder {
   // first transforms of 'config' and are skipped: they are not applied and they
   // are stored in  'enc' by copying them from cached data (that was cached from
   // a previous call with 'cache_data' set to true).
-  WP2Status ApplyAndWriteTransforms(const CrunchConfig& config,
-                                    const CrunchConfig* config_prev,
+  WP2Status ApplyAndWriteTransforms(const CrunchConfig* config_prev,
                                     bool cache_data,
                                     WP2::ProgressRange progress,
+                                    CrunchConfig* config,
                                     LosslessSymbolsInfo* symbols_info,
                                     WP2::ANSEnc* enc,
                                     WP2::ANSDictionaries* dicts);
@@ -113,27 +114,30 @@ class Encoder {
   // Applies and writes the transforms one by one and nothing else.
   // If 'config_prev' is not nullptr, its transforms are supposed to be the
   // first transforms of 'config' and are skipped.
-  WP2Status DoApplyAndWriteTransforms(const CrunchConfig& config,
-                                      const CrunchConfig* config_prev,
-                                      WP2::ProgressRange progress,
-                                      LosslessSymbolsInfo* symbols_info,
-                                      WP2::ANSEnc* enc,
-                                      WP2::ANSDictionaries* dicts,
-                                      EncodingAlgorithm* encoding_algorithm);
+  WP2Status ApplyAndWriteTransformsImpl(const CrunchConfig* config_prev,
+                                        WP2::ProgressRange progress,
+                                        CrunchConfig* config,
+                                        LosslessSymbolsInfo* symbols_info,
+                                        WP2::ANSEnc* enc,
+                                        WP2::ANSDictionaries* dicts);
   // Implementations of the different transforms.
-  void ApplyYCoCgR();
   void ApplySubtractGreen();
-  WP2Status ApplyPredictFilter(const int16_t min_values[4],
-                               const int16_t max_values[4],
-                               bool can_use_sub_modes,
-                               const WP2::ProgressRange& progress,
-                               uint32_t pred_bits, WP2::ANSEnc* enc,
-                               WP2::ANSDictionaries* dicts);
-  WP2Status ApplyCrossColorFilter(const WP2::ProgressRange& progress,
-                                  uint32_t ccolor_transform_bits,
-                                  WP2::ANSEnc* enc,
-                                  WP2::ANSDictionaries* dicts);
-  WP2Status MapImageFromPalette(const CrunchConfig& config);
+  WP2Status ApplyPredictor(const std::array<int32_t, 4>& min_values,
+                           const std::array<int32_t, 4>& max_values,
+                           bool can_use_sub_modes,
+                           const WP2::ProgressRange& progress,
+                           uint32_t pred_bits, WP2::ANSEnc* enc,
+                           WP2::ANSDictionaries* dicts);
+  WP2Status ApplyCrossColor(const WP2::ProgressRange& progress,
+                            uint32_t ccolor_transform_bits, WP2::ANSEnc* enc,
+                            WP2::ANSDictionaries* dicts);
+  WP2Status ApplyCrossColorGlobal(const WP2::ProgressRange& progress,
+                                  uint32_t y_index, uint32_t uv_index,
+                                  WP2::ANSEnc* enc);
+  WP2Status ApplyColorIndexing(const CrunchConfig& config);
+  WP2Status ApplyNormalizeChannels(const std::array<int32_t, 4>& minima_range,
+                                   const std::array<int32_t, 4>& maxima_range,
+                                   TransformHeader& header, WP2::ANSEnc& enc);
   // Copy the original pic_ when need.
   WP2Status MakeInputImageCopy(const CrunchConfig& config);
 
@@ -162,6 +166,10 @@ WP2Status EncodeHelperImage(WP2::ANSEncBase* enc, WP2::ANSDictionaries* dicts,
                             uint32_t height,
                             const LosslessSymbolsInfo& symbols_info, int effort,
                             const WP2::ProgressRange& progress);
+
+// Finds the corresponding recipe in the reference table.
+// Returns an error code if the combination is not found.
+WP2Status FindEncodingRecipe(const CrunchConfig& config, uint32_t& index);
 
 // Optional extra info that can be exported by EncodeImage.
 // Callers should allocate themselves the vectors that they wish filled in.
@@ -230,9 +238,9 @@ WP2Status WriteSubModes(const int16_t* modes, bool needs_shift,
 // and should be tried to find the best predictors.
 // If sub-modes are used, 'sub_modes' is not empty and contains the sub-modes.
 WP2Status CreateResidualImage(uint32_t bits, bool exact, bool can_use_sub_modes,
-                              const int16_t min_values[4],
-                              const int16_t max_values[4], int effort,
-                              const WP2::ProgressRange& progress,
+                              const std::array<int32_t, 4>& min_values,
+                              const std::array<int32_t, 4>& max_values,
+                              int effort, const WP2::ProgressRange& progress,
                               Buffer_s16* buffer, int16_t* argb_scratch,
                               int16_t* modes, WP2::Vector_s8* sub_modes);
 
@@ -243,12 +251,16 @@ WP2Status ColorSpaceTransform(uint32_t bits, int effort, Buffer_s16* buffer,
 
 // Set of parameters to be used in each iteration of the cruncher.
 static constexpr uint32_t kCrunchLZ77Max = 2;
-struct CrunchConfig {
-  uint32_t lz77s_types_to_try[kCrunchLZ77Max];
+}  // namespace WP2L
+
+namespace WP2 {
+struct EncoderConfig::LosslessCrunchConfig {
+  uint32_t lz77s_types_to_try[WP2L::kCrunchLZ77Max];
   uint32_t lz77s_types_to_try_size;
+  WP2L::EncodingAlgorithm algorithm;
   // Image transforms to apply in order. Each transform is only used once.
-  // It is a pointer into the reference list of transform combinations.
-  const TransformType* transforms = nullptr;
+  std::array<WP2L::TransformHeader, WP2L::kPossibleTransformCombinationSize>
+      transforms;
   uint32_t GetNumTransforms() const;
   // whether pixels should be encoded premultiplied with the alpha value
   bool use_premultiplied;
@@ -258,11 +270,15 @@ struct CrunchConfig {
   uint32_t transform_bits;
   // Use a MoveToFrontCache in group4 to signal new colors.
   bool group4_use_move_to_front;
-  Palette::Sorting palette_sorting_type;
+  // How to sort the palette.
+  WP2L::Palette::Sorting palette_sorting_type;
+  // Whether the config can be skipped if one has already been found to be
+  // valid.
+  bool is_skippable = false;
   // Returns whether one of the transforms is kPredictorWSub.
   bool HasSubModes() const {
-    for (uint32_t i = 0; i < kPossibleTransformCombinationSize; ++i) {
-      if (transforms[i] == TransformType::kPredictorWSub) {
+    for (uint32_t i = 0; i < WP2L::kPossibleTransformCombinationSize; ++i) {
+      if (transforms[i].type == WP2L::TransformType::kPredictorWSub) {
         return true;
       }
     }
@@ -270,9 +286,12 @@ struct CrunchConfig {
   }
 
   // Return true if caching the current CrunchConfig results will help 'config'.
-  bool ShouldBeCachedFor(const CrunchConfig& config) const;
+  bool ShouldBeCachedFor(
+      const EncoderConfig::LosslessCrunchConfig& config) const;
 };
+}  // namespace WP2
 
+namespace WP2L {
 WP2Status EncoderAnalyze(const WP2::ProgressRange& progress, Encoder* encoder,
                          WP2::Vector<CrunchConfig>* configs);
 
@@ -291,6 +310,32 @@ WP2Status Group4Encode(const Buffer_s16& buffer, uint32_t num_colors,
 // The 'palette' is the set of all unique colors from the 'input_buffer'.
 WP2Status LZWEncode(const Buffer_s16& input_buffer, const Palette& palette,
                     int effort, WP2::ANSEncBase* enc, EncodeInfo* encode_info);
+
+//------------------------------------------------------------------------------
+// Self-correcting predictor.
+
+WP2Status ScpEncode(const Buffer_s16& img, int effort,
+                    const std::array<int32_t, 4>& minima_range,
+                    const std::array<int32_t, 4>& maxima_range,
+                    WP2::ANSEnc& enc, EncodeInfo* encode_info);
+
+//------------------------------------------------------------------------------
+// CALIC.
+
+WP2Status CalicEncode(const Buffer_s16& img, int effort,
+                      const std::array<int32_t, 4>& minima_range,
+                      const std::array<int32_t, 4>& maxima_range,
+                      WP2::ANSEnc& enc, EncodeInfo* encode_info);
+
+//------------------------------------------------------------------------------
+// Public for testing only.
+
+// use_opposite_error: whether to use -(v-p) instead of (v-p) to compute the
+// distance.
+int16_t CalcDistanceFromPredictionAndTPV(int16_t prediction,
+                                         bool use_opposite_error,
+                                         int16_t true_pixel_value, int16_t min,
+                                         int16_t max);
 
 }  // namespace WP2L
 

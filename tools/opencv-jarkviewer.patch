@@ -1,5 +1,5 @@
 JarkViewer 对 OpenCV 源码的两处改动（README「静态库」一节有说明）。
-适用 OpenCV 4.13.0 / 4.14.0（两版这段代码完全一致，行号相同），在源码根目录 `git apply -p1`。
+适用 OpenCV 4.13.0 / 4.14.0 / 5.1.0（补丁行为保持不变），在源码根目录 `git apply -p1`。
 
 1. modules/imgcodecs/src/loadsave.cpp #67-79：去掉图像分辨率限制。
    OpenCV 默认把 imread 的宽/高限制在 1<<20、总像素限制在 1<<30（超过就抛

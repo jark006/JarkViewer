@@ -39,6 +39,29 @@ namespace {
             std::wstring(name) + L".png");
     }
 
+    void pruneBackgrounds(const std::filesystem::path& directory, const std::filesystem::path& current,
+        BackgroundTarget target) {
+        const std::wstring prefix = target == BackgroundTarget::Desktop ? L"desktop-" : L"lock-";
+        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> old;
+        std::error_code error;
+        for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+            const auto path = it->path();
+            if (path == current || path.extension() != L".png") continue;
+            const auto stem = path.stem().wstring();
+            if (!stem.starts_with(prefix)) continue;
+            GUID id{};
+            if (FAILED(CLSIDFromString(stem.c_str() + prefix.size(), &id))) continue;
+            const auto time = it->last_write_time(error);
+            if (!error) old.emplace_back(time, path);
+        }
+        std::sort(old.begin(), old.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        // 只在系统成功接管新图后清理本程序生成的同类旧图，保留当前与最近两张。
+        for (size_t i = 2; i < old.size(); ++i) {
+            error.clear();
+            std::filesystem::remove(old[i].second, error);
+        }
+    }
+
     long applyBackground(const std::filesystem::path& image, BackgroundTarget target) {
         if (target == BackgroundTarget::Desktop) {
             Microsoft::WRL::ComPtr<IDesktopWallpaper> wallpaper;
@@ -105,6 +128,10 @@ namespace {
             }
             else {
                 result.error = applyBackground(result.image, target);
+                if (SUCCEEDED(result.error)) {
+                    try { pruneBackgrounds(directory, result.image, target); }
+                    catch (const std::exception& error) { JARK_LOG("background cleanup: {}", error.what()); }
+                }
             }
             result.succeeded = SUCCEEDED(result.error);
         }
@@ -270,6 +297,23 @@ bool runBackgroundTests(std::ostream& output, const std::filesystem::path& testD
     check(FAILED(prepareBackgroundImage(source.wstring(), 0, directory / L"absent" / L"image.png")),
         "missing destination reports write failure");
     check(read(source) == input, "source bytes remain unchanged");
+    std::vector<std::filesystem::path> backgrounds;
+    for (int i = 0; i < 5; ++i) {
+        const auto path = uniqueImage(directory, BackgroundTarget::Desktop);
+        std::filesystem::copy_file(source, path);
+        std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::seconds(10 - i));
+        backgrounds.push_back(path);
+    }
+    const auto lockBackground = uniqueImage(directory, BackgroundTarget::LockScreen);
+    const auto userNamed = directory / L"desktop-user.png";
+    std::filesystem::copy_file(source, lockBackground);
+    std::filesystem::copy_file(source, userNamed);
+    pruneBackgrounds(directory, backgrounds.back(), BackgroundTarget::Desktop);
+    check(!std::filesystem::exists(backgrounds[0]) && !std::filesystem::exists(backgrounds[1]) &&
+        std::filesystem::exists(backgrounds[2]) && std::filesystem::exists(backgrounds[3]) && std::filesystem::exists(backgrounds[4]),
+        "background cleanup keeps current image and two newest predecessors");
+    check(std::filesystem::exists(lockBackground) && std::filesystem::exists(userNamed) && read(source) == input,
+        "background cleanup preserves another target and non-GUID user files");
 
     // 自检只在调用者提供的临时目录内使用请求记录，不调用系统的设置接口。
     // 保留并恢复原进程变量，不能让失败自检影响同进程的后续检查。

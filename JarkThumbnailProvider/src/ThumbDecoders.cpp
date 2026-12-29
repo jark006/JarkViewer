@@ -1,3 +1,5 @@
+#include "PcxDecoder.h"
+#include <opencv2/imgproc.hpp>
 #include "IconContainers.h"
 #include "opencv2/imgcodecs.hpp"
 #include "ThumbDecoders.h"
@@ -813,26 +815,6 @@ bool decodeLep(std::span<const uint8_t> data, ThumbBitmap& out) {
 }
 
 #pragma pack(push, 1)
-struct PcxHeader {
-    uint8_t manufacturer;
-    uint8_t version;
-    uint8_t encoding;
-    uint8_t bitsPerPixel;
-    uint16_t xMin;
-    uint16_t yMin;
-    uint16_t xMax;
-    uint16_t yMax;
-    uint16_t hDpi;
-    uint16_t vDpi;
-    uint8_t colormap[48];
-    uint8_t reserved;
-    uint8_t numPlanes;
-    uint16_t bytesPerLine;
-    uint16_t paletteInfo;
-    uint16_t hScreenSize;
-    uint16_t vScreenSize;
-    uint8_t filler[54];
-};
 
 struct Blp1Header {
     uint32_t magic;
@@ -860,7 +842,6 @@ struct Blp2Header {
 };
 #pragma pack(pop)
 
-static_assert(sizeof(PcxHeader) == 128);
 static_assert(sizeof(Blp1Header) == 156);
 static_assert(sizeof(Blp2Header) == 148);
 
@@ -875,157 +856,18 @@ uint32_t readLe32(const uint8_t* p) noexcept {
         (static_cast<uint32_t>(p[3]) << 24);
 }
 
-std::vector<uint8_t> decodePcxRle(const uint8_t* data, size_t dataSize, size_t expectedSize) {
-    std::vector<uint8_t> decoded;
-    decoded.reserve(expectedSize);
-
-    size_t pos = 0;
-    while (pos < dataSize && decoded.size() < expectedSize) {
-        const uint8_t byte = data[pos++];
-        if ((byte & 0xC0) == 0xC0) {
-            const uint8_t count = byte & 0x3F;
-            if (pos >= dataSize) {
-                break;
-            }
-            const uint8_t value = data[pos++];
-            for (uint8_t i = 0; i < count && decoded.size() < expectedSize; ++i) {
-                decoded.push_back(value);
-            }
-        }
-        else {
-            decoded.push_back(byte);
-        }
-    }
-
-    return decoded;
-}
-
 bool decodePcx(std::span<const uint8_t> data, ThumbBitmap& out) {
-    if (data.size() < sizeof(PcxHeader)) {
-        return false;
-    }
-
-    PcxHeader header{};
-    std::memcpy(&header, data.data(), sizeof(header));
-    if (header.manufacturer != 0x0A || header.encoding != 1) {
-        return false;
-    }
-
-    const int width = static_cast<int>(header.xMax) - static_cast<int>(header.xMin) + 1;
-    const int height = static_cast<int>(header.yMax) - static_cast<int>(header.yMin) + 1;
-    if (width <= 0 || height <= 0 || !checkedDimensions(static_cast<uint32_t>(width), static_cast<uint32_t>(height)) ||
-        header.bytesPerLine == 0 || header.numPlanes == 0) {
-        return false;
-    }
-
-    // 先校验支持的 (bitsPerPixel, numPlanes) 与行字节数，防止后续像素读取越界
-    size_t minBytesPerLine = 0;
-    if (header.bitsPerPixel == 8 && (header.numPlanes == 1 || header.numPlanes == 3 || header.numPlanes == 4)) {
-        minBytesPerLine = static_cast<size_t>(width);
-    }
-    else if (header.bitsPerPixel == 1 && header.numPlanes == 1) {
-        minBytesPerLine = (static_cast<size_t>(width) + 7u) / 8u;
-    }
-    else {
-        return false;
-    }
-    if (static_cast<size_t>(header.bytesPerLine) < minBytesPerLine) {
-        return false;
-    }
-
-    const uint8_t* imageData = data.data() + sizeof(PcxHeader);
-    size_t imageDataSize = data.size() - sizeof(PcxHeader);
-
-    std::array<std::array<uint8_t, 3>, 256> palette{};
-    bool hasPalette = false;
-    // 必须校验 imageDataSize >= 769，避免 769..896 字节输入导致无符号下溢与堆越界读
-    if (header.bitsPerPixel == 8 && header.numPlanes == 1 && imageDataSize >= 769 && data[data.size() - 769] == 0x0C) {
-        hasPalette = true;
-        imageDataSize -= 769;
-        const uint8_t* paletteData = data.data() + data.size() - 768;
-        for (size_t i = 0; i < palette.size(); ++i) {
-            palette[i] = { paletteData[i * 3 + 0], paletteData[i * 3 + 1], paletteData[i * 3 + 2] };
-        }
-    }
-
-    constexpr uint64_t kMaxPcxDecodedBytes = 64ULL * 1024ULL * 1024ULL;
-    const size_t bytesPerScanline = static_cast<size_t>(header.bytesPerLine) * header.numPlanes;
-    const uint64_t expectedSize64 = static_cast<uint64_t>(bytesPerScanline) * static_cast<uint64_t>(height);
-    if (expectedSize64 == 0 || expectedSize64 > kMaxPcxDecodedBytes ||
-        imageDataSize == 0 || (expectedSize64 + 62ULL) / 63ULL > imageDataSize) {
-        return false;
-    }
-    const size_t expectedSize = static_cast<size_t>(expectedSize64);
-    const auto decoded = decodePcxRle(imageData, imageDataSize, expectedSize);
-    if (decoded.size() < expectedSize) {
-        return false;
-    }
-
-    out.width = static_cast<uint32_t>(width);
-    out.height = static_cast<uint32_t>(height);
-    out.hasAlpha = header.bitsPerPixel == 8 && header.numPlanes == 4;
-    out.bgra.assign(static_cast<size_t>(width) * height * 4ULL, 255);
-
-    bool observedAlpha = false;
-    if (header.bitsPerPixel == 8 && header.numPlanes == 1) {
-        for (int y = 0; y < height; ++y) {
-            for (int x = 0; x < width; ++x) {
-                const uint8_t index = decoded[static_cast<size_t>(y) * header.bytesPerLine + x];
-                const size_t dst = (static_cast<size_t>(y) * width + x) * 4ULL;
-                if (hasPalette) {
-                    out.bgra[dst + 0] = palette[index][2];
-                    out.bgra[dst + 1] = palette[index][1];
-                    out.bgra[dst + 2] = palette[index][0];
-                }
-                else {
-                    out.bgra[dst + 0] = index;
-                    out.bgra[dst + 1] = index;
-                    out.bgra[dst + 2] = index;
-                }
-            }
-        }
-        return true;
-    }
-
-    if (header.bitsPerPixel == 8 && (header.numPlanes == 3 || header.numPlanes == 4)) {
-        for (int y = 0; y < height; ++y) {
-            const size_t rowOffset = static_cast<size_t>(y) * bytesPerScanline;
-            for (int x = 0; x < width; ++x) {
-                const uint8_t r = decoded[rowOffset + x];
-                const uint8_t g = decoded[rowOffset + header.bytesPerLine + x];
-                const uint8_t b = decoded[rowOffset + static_cast<size_t>(header.bytesPerLine) * 2ULL + x];
-                const size_t dst = (static_cast<size_t>(y) * width + x) * 4ULL;
-                out.bgra[dst + 0] = b;
-                out.bgra[dst + 1] = g;
-                out.bgra[dst + 2] = r;
-                if (header.numPlanes == 4) {
-                    const uint8_t a = decoded[rowOffset + static_cast<size_t>(header.bytesPerLine) * 3ULL + x];
-                    out.bgra[dst + 3] = a;
-                    observedAlpha = observedAlpha || a != 255;
-                }
-            }
-        }
-        out.hasAlpha = observedAlpha;
-        return true;
-    }
-
-    if (header.bitsPerPixel == 1 && header.numPlanes == 1) {
-        for (int y = 0; y < height; ++y) {
-            for (int x = 0; x < width; ++x) {
-                const size_t byteIndex = static_cast<size_t>(y) * header.bytesPerLine + (x / 8);
-                const int bitIndex = 7 - (x % 8);
-                const uint8_t value = ((decoded[byteIndex] >> bitIndex) & 1) ? 255 : 0;
-                const size_t dst = (static_cast<size_t>(y) * width + x) * 4ULL;
-                out.bgra[dst + 0] = value;
-                out.bgra[dst + 1] = value;
-                out.bgra[dst + 2] = value;
-            }
-        }
-        return true;
-    }
-
-    out = {};
-    return false;
+    cv::Mat image = jark::decodePcx(data, size_t(64) << 20, kMaxThumbPixels);
+    if (image.empty()) return false;
+    cv::Mat bgra;
+    if (image.channels() == 4) bgra = image;
+    else cv::cvtColor(image, bgra, image.channels() == 3 ? cv::COLOR_BGR2BGRA : cv::COLOR_GRAY2BGRA);
+    out.width = bgra.cols; out.height = bgra.rows;
+    out.bgra.assign(bgra.data, bgra.data + bgra.total() * 4);
+    out.hasAlpha = false;
+    for (size_t i = 3; i < out.bgra.size(); i += 4)
+        if (out.bgra[i] != 255) { out.hasAlpha = true; break; }
+    return true;
 }
 
 uint8_t expand5(uint8_t value) noexcept {

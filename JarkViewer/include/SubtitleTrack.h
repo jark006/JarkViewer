@@ -29,6 +29,12 @@ public:
     };
 
     ~SubtitleTrack();
+    struct TrackSummary {
+        std::string name;
+        std::string format;
+        bool external = false;
+        size_t cueCount = 0;
+    };
     SubtitleTrack() = default;
     SubtitleTrack(const SubtitleTrack&) = delete;
     SubtitleTrack& operator=(const SubtitleTrack&) = delete;
@@ -38,6 +44,7 @@ public:
     void clear();
     bool isLoading() const noexcept { return loading_.load(std::memory_order_acquire); }
     std::vector<Track> tracks() const;
+    std::vector<TrackSummary> trackSummaries() const;
     int selected() const;
     void select(int index);
     std::optional<Cue> cueAt(int64_t positionMs) const;

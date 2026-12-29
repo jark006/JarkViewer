@@ -861,50 +861,25 @@ float jark::ui::drawWrappedText(ImDrawList* drawList, ImVec2 origin, float left,
     const auto at = [&](float x, float y) { return ImVec2(origin.x + x, origin.y + y); };
 
     float y = top;
-    size_t index = 0;
-    std::string line;
-
-    const auto flushLine = [&](const std::string& value) {
-        if (value.empty())
-            return;
-        if (draw && y + lineHeight >= clipTop && y <= clipBottom)
-            drawList->AddText(at(left, y), color, value.c_str());
+    const char* cursor = text.data();
+    const char* end = cursor + text.size();
+    ImFont* font = ImGui::GetFont();
+    const float fontSize = ImGui::GetFontSize();
+    while (cursor < end) {
+        const char* newline = std::find(cursor, end, '\n');
+        // 1.92 起新接口接收字号；旧 A 接口接收倍率，会把字号再乘一次。
+        const char* lineEnd = font->CalcWordWrapPosition(fontSize, cursor, newline, wrapWidth);
+        if (lineEnd <= cursor && cursor < newline) {
+            lineEnd = cursor + 1;
+            while (lineEnd < newline && (static_cast<unsigned char>(*lineEnd) & 0xC0) == 0x80) ++lineEnd;
+        }
+        if (draw && y + lineHeight >= clipTop && y <= clipBottom && cursor != lineEnd)
+            drawList->AddText(font, fontSize, at(left, y), color, cursor, lineEnd);
         y += lineHeight;
-    };
-
-    while (index < text.size()) {
-        const size_t charStart = index;
-        const unsigned char byte = static_cast<unsigned char>(text[index]);
-
-        size_t charLength = 1;
-        if ((byte & 0xE0) == 0xC0) charLength = 2;
-        else if ((byte & 0xF0) == 0xE0) charLength = 3;
-        else if ((byte & 0xF8) == 0xF0) charLength = 4;
-        charLength = (std::min)(charLength, text.size() - index);
-
-        const std::string character = text.substr(charStart, charLength);
-        const int codePoint = charLength == 1 ? byte : -1;
-
-        if (codePoint == '\n') {
-            flushLine(line);
-            line.clear();
-            index += charLength;
-            continue;
-        }
-
-        line += character;
-
-        if (ImGui::CalcTextSize(line.c_str()).x > wrapWidth) {
-            // 超宽：退掉最后一个字符，输出当前行，把它挪到下一行
-            line.resize(line.size() - character.size());
-            flushLine(line);
-            line = character;
-        }
-
-        index += charLength;
+        cursor = lineEnd;
+        if (cursor == newline && cursor < end) ++cursor;
+        else while (cursor < newline && (*cursor == ' ' || *cursor == '\t')) ++cursor;
     }
-
-    flushLine(line);
     return y - top;
 }
 

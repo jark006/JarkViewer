@@ -10,6 +10,7 @@
 #include <semaphore>
 #include <string>
 #include <vector>
+#include <queue>
 #include <array>
 #include <set>
 #include <map>
@@ -531,7 +532,7 @@ public:
 
     // 设置窗口图标
     static void setWindowIcon(HWND hWnd, WORD wIconId);
-    
+
     // 禁止窗口调整尺寸
     static void disableWindowResize(HWND hwnd);
 

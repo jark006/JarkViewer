@@ -51,6 +51,7 @@ public:
     bool getVideoSize(int& width, int& height) const noexcept;
 
     bool hasAudio() const noexcept;
+    const MediaInfo& info() const noexcept;
     const std::vector<MediaInfo::AudioStream>& audioStreams() const noexcept;
     int selectedAudioStreamIndex() const noexcept;
 

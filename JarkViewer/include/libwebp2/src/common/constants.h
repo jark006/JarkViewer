@@ -102,6 +102,8 @@ static inline uint32_t TileWidth(TileShape tile_shape, uint32_t frame_width,
     case TILE_SHAPE_WIDE:
       (void)frame_height;
       return std::min(Pad(frame_width, kMinBlockSizePix), kMaxTileSize);
+    case TILE_SHAPE_FULL:
+      return frame_width;
     default:
       assert(false);
       return 0;
@@ -119,6 +121,8 @@ static inline uint32_t TileHeight(TileShape tile_shape, uint32_t frame_width,
       // Should this be smaller than width?
       return std::min(Pad(kMaxTilePixels / tile_width, kMinBlockSizePix),
                       kMaxTileSize);
+    case TILE_SHAPE_FULL:
+      return frame_height;
     default:
       assert(false);
       return 0;
@@ -136,9 +140,6 @@ namespace WP2L {
 // of a segment, horizontal mode is about defining the next two segments,
 // vertical is about defining a segment with respect to the line above.
 enum class Group4Mode { kVertical, kHorizontal, kPass };
-
-// Different encoding algorithms used for image compression.
-enum class EncodingAlgorithm { kClassical, kGroup4, kLZW };
 
 // TODO(mouradfelipe): change location of LZW capacity definition.
 // For now, it is defined as a value taken from the gifsicle GIF optimizer.

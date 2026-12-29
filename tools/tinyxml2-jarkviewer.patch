@@ -1,0 +1,855 @@
+--- a/tinyxml2.h
++++ b/tinyxml2.h
+@@ -109,7 +109,8 @@
+ // system, and the capacity of the stack. On the other hand, it's a trivial
+ // attack that can result from ill, malicious, or even correctly formed XML,
+ // so there needs to be a limit in place.
+-static const int TINYXML2_MAX_ELEMENT_DEPTH = 500;
++// JarkViewer: preserve the existing 128-level parsing budget.
++static const int TINYXML2_MAX_ELEMENT_DEPTH = 128;
+ 
+ namespace tinyxml2
+ {
+@@ -735,18 +736,18 @@
+     int ChildElementCount() const;
+ 
+     /** The meaning of 'value' changes for the specific type.
+-    	@verbatim
+-    	Document:	empty (NULL is returned, not an empty string)
+-    	Element:	name of the element
+-    	Comment:	the comment text
+-    	Unknown:	the tag contents
+-    	Text:		the text string
+-    	@endverbatim
++	@verbatim
++	Document:	empty (NULL is returned, not an empty string)
++	Element:	name of the element
++	Comment:	the comment text
++	Unknown:	the tag contents
++	Text:		the text string
++	@endverbatim
+     */
+     const char* Value() const;
+ 
+     /** Set the Value of an XML node.
+-    	@sa Value()
++	@sa Value()
+     */
+     void SetValue( const char* val, bool staticMem=false );
+ 
+@@ -836,7 +837,7 @@
+     }
+ 
+     /**
+-    	Add a child node as the last (right) child.
++	Add a child node as the last (right) child.
+ 		If the child node is already part of the document,
+ 		it is moved from its old location to the new location.
+ 		Returns the addThis argument or 0 if the node does not
+@@ -848,7 +849,7 @@
+         return InsertEndChild( addThis );
+     }
+     /**
+-    	Add a child node as the first (left) child.
++	Add a child node as the first (left) child.
+ 		If the child node is already part of the document,
+ 		it is moved from its old location to the new location.
+ 		Returns the addThis argument or 0 if the node does not
+@@ -856,7 +857,7 @@
+     */
+     XMLNode* InsertFirstChild( XMLNode* addThis );
+     /**
+-    	Add a node after the specified child node.
++	Add a node after the specified child node.
+ 		If the child node is already part of the document,
+ 		it is moved from its old location to the new location.
+ 		Returns the addThis argument or 0 if the afterThis node
+@@ -866,23 +867,23 @@
+     XMLNode* InsertAfterChild( XMLNode* afterThis, XMLNode* addThis );
+ 
+     /**
+-    	Delete all the children of this node.
++	Delete all the children of this node.
+     */
+     void DeleteChildren();
+ 
+     /**
+-    	Delete a child of this node.
++	Delete a child of this node.
+     */
+     void DeleteChild( XMLNode* node );
+ 
+     /**
+-    	Make a copy of this node, but not its children.
+-    	You may pass in a Document pointer that will be
+-    	the owner of the new Node. If the 'document' is
+-    	null, then the node returned will be allocated
+-    	from the current Document. (this->GetDocument())
+-
+-    	Note: if called on a XMLDocument, this will return null.
++	Make a copy of this node, but not its children.
++	You may pass in a Document pointer that will be
++	the owner of the new Node. If the 'document' is
++	null, then the node returned will be allocated
++	from the current Document. (this->GetDocument())
++
++	Note: if called on a XMLDocument, this will return null.
+     */
+     virtual XMLNode* ShallowClone( XMLDocument* document ) const = 0;
+ 
+@@ -902,34 +903,34 @@
+ 	XMLNode* DeepClone( XMLDocument* target ) const;
+ 
+     /**
+-    	Test if 2 nodes are the same, but don't test children.
+-    	The 2 nodes do not need to be in the same Document.
+-
+-    	Note: if called on a XMLDocument, this will return false.
++	Test if 2 nodes are the same, but don't test children.
++	The 2 nodes do not need to be in the same Document.
++
++	Note: if called on a XMLDocument, this will return false.
+     */
+     virtual bool ShallowEqual( const XMLNode* compare ) const = 0;
+ 
+     /** Accept a hierarchical visit of the nodes in the TinyXML-2 DOM. Every node in the
+-    	XML tree will be conditionally visited and the host will be called back
+-    	via the XMLVisitor interface.
+-
+-    	This is essentially a SAX interface for TinyXML-2. (Note however it doesn't re-parse
+-    	the XML for the callbacks, so the performance of TinyXML-2 is unchanged by using this
+-    	interface versus any other.)
+-
+-    	The interface has been based on ideas from:
+-
+-    	- http://www.saxproject.org/
+-    	- http://c2.com/cgi/wiki?HierarchicalVisitorPattern
+-
+-    	Which are both good references for "visiting".
+-
+-    	An example of using Accept():
+-    	@verbatim
+-    	XMLPrinter printer;
+-    	tinyxmlDoc.Accept( &printer );
+-    	const char* xmlcstr = printer.CStr();
+-    	@endverbatim
++	XML tree will be conditionally visited and the host will be called back
++	via the XMLVisitor interface.
++
++	This is essentially a SAX interface for TinyXML-2. (Note however it doesn't re-parse
++	the XML for the callbacks, so the performance of TinyXML-2 is unchanged by using this
++	interface versus any other.)
++
++	The interface has been based on ideas from:
++
++	- http://www.saxproject.org/
++	- http://c2.com/cgi/wiki?HierarchicalVisitorPattern
++
++	Which are both good references for "visiting".
++
++	An example of using Accept():
++	@verbatim
++	XMLPrinter printer;
++	tinyxmlDoc.Accept( &printer );
++	const char* xmlcstr = printer.CStr();
++	@endverbatim
+     */
+     virtual bool Accept( XMLVisitor* visitor ) const = 0;
+ 
+@@ -1159,7 +1160,7 @@
+ 
+     /** IntValue interprets the attribute as an integer, and returns the value.
+         If the value isn't an integer, 0 will be returned. There is no error checking;
+-    	use QueryIntValue() if you need error checking.
++	use QueryIntValue() if you need error checking.
+     */
+ 	int	IntValue() const {
+ 		int i = 0;
+@@ -1205,8 +1206,8 @@
+     }
+ 
+     /** QueryIntValue interprets the attribute as an integer, and returns the value
+-    	in the provided parameter. The function will return XML_SUCCESS on success,
+-    	and XML_WRONG_ATTRIBUTE_TYPE if the conversion is not successful.
++	in the provided parameter. The function will return XML_SUCCESS on success,
++	and XML_WRONG_ATTRIBUTE_TYPE if the conversion is not successful.
+     */
+     XMLError QueryIntValue( int* value ) const;
+     /// See QueryIntValue
+@@ -1285,35 +1286,35 @@
+     virtual bool Accept( XMLVisitor* visitor ) const override;
+ 
+     /** Given an attribute name, Attribute() returns the value
+-    	for the attribute of that name, or null if none
+-    	exists. For example:
+-
+-    	@verbatim
+-    	const char* value = ele->Attribute( "foo" );
+-    	@endverbatim
+-
+-    	The 'value' parameter is normally null. However, if specified,
+-    	the attribute will only be returned if the 'name' and 'value'
+-    	match. This allow you to write code:
+-
+-    	@verbatim
+-    	if ( ele->Attribute( "foo", "bar" ) ) callFooIsBar();
+-    	@endverbatim
+-
+-    	rather than:
+-    	@verbatim
+-    	if ( ele->Attribute( "foo" ) ) {
+-    		if ( strcmp( ele->Attribute( "foo" ), "bar" ) == 0 ) callFooIsBar();
+-    	}
+-    	@endverbatim
++	for the attribute of that name, or null if none
++	exists. For example:
++
++	@verbatim
++	const char* value = ele->Attribute( "foo" );
++	@endverbatim
++
++	The 'value' parameter is normally null. However, if specified,
++	the attribute will only be returned if the 'name' and 'value'
++	match. This allow you to write code:
++
++	@verbatim
++	if ( ele->Attribute( "foo", "bar" ) ) callFooIsBar();
++	@endverbatim
++
++	rather than:
++	@verbatim
++	if ( ele->Attribute( "foo" ) ) {
++		if ( strcmp( ele->Attribute( "foo" ), "bar" ) == 0 ) callFooIsBar();
++	}
++	@endverbatim
+     */
+     const char* Attribute( const char* name, const char* value=0 ) const;
+ 
+     /** Given an attribute name, IntAttribute() returns the value
+-    	of the attribute interpreted as an integer. The default
++	of the attribute interpreted as an integer. The default
+         value will be returned if the attribute isn't present,
+         or if there is an error. (For a method with error
+-    	checking, see QueryIntAttribute()).
++	checking, see QueryIntAttribute()).
+     */
+ 	int IntAttribute(const char* name, int defaultValue = 0) const;
+     /// See IntAttribute()
+@@ -1330,17 +1331,17 @@
+ 	float FloatAttribute(const char* name, float defaultValue = 0) const;
+ 
+     /** Given an attribute name, QueryIntAttribute() returns
+-    	XML_SUCCESS, XML_WRONG_ATTRIBUTE_TYPE if the conversion
+-    	can't be performed, or XML_NO_ATTRIBUTE if the attribute
+-    	doesn't exist. If successful, the result of the conversion
+-    	will be written to 'value'. If not successful, nothing will
+-    	be written to 'value'. This allows you to provide default
+-    	value:
+-
+-    	@verbatim
+-    	int value = 10;
+-    	QueryIntAttribute( "foo", &value );		// if "foo" isn't found, value will still be 10
+-    	@endverbatim
++	XML_SUCCESS, XML_WRONG_ATTRIBUTE_TYPE if the conversion
++	can't be performed, or XML_NO_ATTRIBUTE if the attribute
++	doesn't exist. If successful, the result of the conversion
++	will be written to 'value'. If not successful, nothing will
++	be written to 'value'. This allows you to provide default
++	value:
++
++	@verbatim
++	int value = 10;
++	QueryIntAttribute( "foo", &value );		// if "foo" isn't found, value will still be 10
++	@endverbatim
+     */
+     XMLError QueryIntAttribute( const char* name, int* value ) const				{
+         const XMLAttribute* a = FindAttribute( name );
+@@ -1415,21 +1416,21 @@
+ 
+ 
+     /** Given an attribute name, QueryAttribute() returns
+-    	XML_SUCCESS, XML_WRONG_ATTRIBUTE_TYPE if the conversion
+-    	can't be performed, or XML_NO_ATTRIBUTE if the attribute
+-    	doesn't exist. It is overloaded for the primitive types,
++	XML_SUCCESS, XML_WRONG_ATTRIBUTE_TYPE if the conversion
++	can't be performed, or XML_NO_ATTRIBUTE if the attribute
++	doesn't exist. It is overloaded for the primitive types,
+ 		and is a generally more convenient replacement of
+ 		QueryIntAttribute() and related functions.
+ 
+ 		If successful, the result of the conversion
+-    	will be written to 'value'. If not successful, nothing will
+-    	be written to 'value'. This allows you to provide default
+-    	value:
+-
+-    	@verbatim
+-    	int value = 10;
+-    	QueryAttribute( "foo", &value );		// if "foo" isn't found, value will still be 10
+-    	@endverbatim
++	will be written to 'value'. If not successful, nothing will
++	be written to 'value'. This allows you to provide default
++	value:
++
++	@verbatim
++	int value = 10;
++	QueryAttribute( "foo", &value );		// if "foo" isn't found, value will still be 10
++	@endverbatim
+     */
+ 	XMLError QueryAttribute( const char* name, int* value ) const {
+ 		return QueryIntAttribute( name, value );
+@@ -1508,7 +1509,7 @@
+     }
+ 
+     /**
+-    	Delete an attribute.
++	Delete an attribute.
+     */
+     void DeleteAttribute( const char* name );
+ 
+@@ -1520,68 +1521,68 @@
+     const XMLAttribute* FindAttribute( const char* name ) const;
+ 
+     /** Convenience function for easy access to the text inside an element. Although easy
+-    	and concise, GetText() is limited compared to getting the XMLText child
+-    	and accessing it directly.
+-
+-    	If the first child of 'this' is a XMLText, the GetText()
+-    	returns the character string of the Text node, else null is returned.
+-
+-    	This is a convenient method for getting the text of simple contained text:
+-    	@verbatim
+-    	<foo>This is text</foo>
+-    		const char* str = fooElement->GetText();
+-    	@endverbatim
+-
+-    	'str' will be a pointer to "This is text".
+-
+-    	Note that this function can be misleading. If the element foo was created from
+-    	this XML:
+-    	@verbatim
+-    		<foo><b>This is text</b></foo>
+-    	@endverbatim
+-
+-    	then the value of str would be null. The first child node isn't a text node, it is
+-    	another element. From this XML:
+-    	@verbatim
+-    		<foo>This is <b>text</b></foo>
+-    	@endverbatim
+-    	GetText() will return "This is ".
++	and concise, GetText() is limited compared to getting the XMLText child
++	and accessing it directly.
++
++	If the first child of 'this' is a XMLText, the GetText()
++	returns the character string of the Text node, else null is returned.
++
++	This is a convenient method for getting the text of simple contained text:
++	@verbatim
++	<foo>This is text</foo>
++		const char* str = fooElement->GetText();
++	@endverbatim
++
++	'str' will be a pointer to "This is text".
++
++	Note that this function can be misleading. If the element foo was created from
++	this XML:
++	@verbatim
++		<foo><b>This is text</b></foo>
++	@endverbatim
++
++	then the value of str would be null. The first child node isn't a text node, it is
++	another element. From this XML:
++	@verbatim
++		<foo>This is <b>text</b></foo>
++	@endverbatim
++	GetText() will return "This is ".
+     */
+     const char* GetText() const;
+ 
+     /** Convenience function for easy access to the text inside an element. Although easy
+-    	and concise, SetText() is limited compared to creating an XMLText child
+-    	and mutating it directly.
+-
+-    	If the first child of 'this' is a XMLText, SetText() sets its value to
++	and concise, SetText() is limited compared to creating an XMLText child
++	and mutating it directly.
++
++	If the first child of 'this' is a XMLText, SetText() sets its value to
+ 		the given string, otherwise it will create a first child that is an XMLText.
+ 
+-    	This is a convenient method for setting the text of simple contained text:
+-    	@verbatim
+-    	<foo>This is text</foo>
+-    		fooElement->SetText( "Hullaballoo!" );
+-     	<foo>Hullaballoo!</foo>
++	This is a convenient method for setting the text of simple contained text:
++	@verbatim
++	<foo>This is text</foo>
++		fooElement->SetText( "Hullaballoo!" );
++	<foo>Hullaballoo!</foo>
+ 		@endverbatim
+ 
+-    	Note that this function can be misleading. If the element foo was created from
+-    	this XML:
+-    	@verbatim
+-    		<foo><b>This is text</b></foo>
+-    	@endverbatim
+-
+-    	then it will not change "This is text", but rather prefix it with a text element:
+-    	@verbatim
+-    		<foo>Hullaballoo!<b>This is text</b></foo>
+-    	@endverbatim
++	Note that this function can be misleading. If the element foo was created from
++	this XML:
++	@verbatim
++		<foo><b>This is text</b></foo>
++	@endverbatim
++
++	then it will not change "This is text", but rather prefix it with a text element:
++	@verbatim
++		<foo>Hullaballoo!<b>This is text</b></foo>
++	@endverbatim
+ 
+ 		For this XML:
+-    	@verbatim
+-    		<foo />
+-    	@endverbatim
+-    	SetText() will generate
+-    	@verbatim
+-    		<foo>Hullaballoo!</foo>
+-    	@endverbatim
++	@verbatim
++		<foo />
++	@endverbatim
++	SetText() will generate
++	@verbatim
++		<foo>Hullaballoo!</foo>
++	@endverbatim
+     */
+ 	void SetText( const char* inText );
+     /// Convenience method for setting text inside an element. See SetText() for important limitations.
+@@ -1600,29 +1601,29 @@
+     void SetText( float value );
+ 
+     /**
+-    	Convenience method to query the value of a child text node. This is probably best
+-    	shown by example. Given you have a document is this form:
+-    	@verbatim
+-    		<point>
+-    			<x>1</x>
+-    			<y>1.4</y>
+-    		</point>
+-    	@endverbatim
+-
+-    	The QueryIntText() and similar functions provide a safe and easier way to get to the
+-    	"value" of x and y.
+-
+-    	@verbatim
+-    		int x = 0;
+-    		float y = 0;	// types of x and y are contrived for example
+-    		const XMLElement* xElement = pointElement->FirstChildElement( "x" );
+-    		const XMLElement* yElement = pointElement->FirstChildElement( "y" );
+-    		xElement->QueryIntText( &x );
+-    		yElement->QueryFloatText( &y );
+-    	@endverbatim
+-
+-    	@returns XML_SUCCESS (0) on success, XML_CAN_NOT_CONVERT_TEXT if the text cannot be converted
+-    			 to the requested type, and XML_NO_TEXT_NODE if there is no child text to query.
++	Convenience method to query the value of a child text node. This is probably best
++	shown by example. Given you have a document is this form:
++	@verbatim
++		<point>
++			<x>1</x>
++			<y>1.4</y>
++		</point>
++	@endverbatim
++
++	The QueryIntText() and similar functions provide a safe and easier way to get to the
++	"value" of x and y.
++
++	@verbatim
++		int x = 0;
++		float y = 0;	// types of x and y are contrived for example
++		const XMLElement* xElement = pointElement->FirstChildElement( "x" );
++		const XMLElement* yElement = pointElement->FirstChildElement( "y" );
++		xElement->QueryIntText( &x );
++		yElement->QueryFloatText( &y );
++	@endverbatim
++
++	@returns XML_SUCCESS (0) on success, XML_CAN_NOT_CONVERT_TEXT if the text cannot be converted
++			 to the requested type, and XML_NO_TEXT_NODE if there is no child text to query.
+ 
+     */
+     XMLError QueryIntText( int* ival ) const;
+@@ -1741,50 +1742,50 @@
+     }
+ 
+     /**
+-    	Parse an XML file from a character string.
+-    	Returns XML_SUCCESS (0) on success, or
+-    	an errorID.
+-
+-    	You may optionally pass in the 'nBytes', which is
+-    	the number of bytes which will be parsed. If not
+-    	specified, TinyXML-2 will assume 'xml' points to a
+-    	null terminated string.
++	Parse an XML file from a character string.
++	Returns XML_SUCCESS (0) on success, or
++	an errorID.
++
++	You may optionally pass in the 'nBytes', which is
++	the number of bytes which will be parsed. If not
++	specified, TinyXML-2 will assume 'xml' points to a
++	null terminated string.
+     */
+     XMLError Parse( const char* xml, size_t nBytes=static_cast<size_t>(-1) );
+ 
+     /**
+-    	Load an XML file from disk.
+-    	Returns XML_SUCCESS (0) on success, or
+-    	an errorID.
++	Load an XML file from disk.
++	Returns XML_SUCCESS (0) on success, or
++	an errorID.
+     */
+     XMLError LoadFile( const char* filename );
+ 
+     /**
+-    	Load an XML file from disk. You are responsible
+-    	for providing and closing the FILE*.
++	Load an XML file from disk. You are responsible
++	for providing and closing the FILE*.
+ 
+         NOTE: The file should be opened as binary ("rb")
+         not text in order for TinyXML-2 to correctly
+         do newline normalization.
+ 
+-    	Returns XML_SUCCESS (0) on success, or
+-    	an errorID.
++	Returns XML_SUCCESS (0) on success, or
++	an errorID.
+     */
+     XMLError LoadFile( FILE* );
+ 
+     /**
+-    	Save the XML file to disk.
+-    	Returns XML_SUCCESS (0) on success, or
+-    	an errorID.
++	Save the XML file to disk.
++	Returns XML_SUCCESS (0) on success, or
++	an errorID.
+     */
+     XMLError SaveFile( const char* filename, bool compact = false );
+ 
+     /**
+-    	Save the XML file to disk. You are responsible
+-    	for providing and closing the FILE*.
+-
+-    	Returns XML_SUCCESS (0) on success, or
+-    	an errorID.
++	Save the XML file to disk. You are responsible
++	for providing and closing the FILE*.
++
++	Returns XML_SUCCESS (0) on success, or
++	an errorID.
+     */
+     XMLError SaveFile( FILE* fp, bool compact = false );
+ 
+@@ -1796,7 +1797,7 @@
+     }
+ 
+     /**
+-    	Returns true if this document has a leading Byte Order Mark of UTF8.
++	Returns true if this document has a leading Byte Order Mark of UTF8.
+     */
+     bool HasBOM() const {
+         return _writeBOM;
+@@ -1819,61 +1820,61 @@
+ 
+     /** Print the Document. If the Printer is not provided, it will
+         print to stdout. If you provide Printer, this can print to a file:
+-    	@verbatim
+-    	XMLPrinter printer( fp );
+-    	doc.Print( &printer );
+-    	@endverbatim
+-
+-    	Or you can use a printer to print to memory:
+-    	@verbatim
+-    	XMLPrinter printer;
+-    	doc.Print( &printer );
+-    	// printer.CStr() has a const char* to the XML
+-    	@endverbatim
++	@verbatim
++	XMLPrinter printer( fp );
++	doc.Print( &printer );
++	@endverbatim
++
++	Or you can use a printer to print to memory:
++	@verbatim
++	XMLPrinter printer;
++	doc.Print( &printer );
++	// printer.CStr() has a const char* to the XML
++	@endverbatim
+     */
+     void Print( XMLPrinter* streamer=0 ) const;
+     virtual bool Accept( XMLVisitor* visitor ) const override;
+ 
+     /**
+-    	Create a new Element associated with
+-    	this Document. The memory for the Element
+-    	is managed by the Document.
++	Create a new Element associated with
++	this Document. The memory for the Element
++	is managed by the Document.
+     */
+     XMLElement* NewElement( const char* name );
+     /**
+-    	Create a new Comment associated with
+-    	this Document. The memory for the Comment
+-    	is managed by the Document.
++	Create a new Comment associated with
++	this Document. The memory for the Comment
++	is managed by the Document.
+     */
+     XMLComment* NewComment( const char* comment );
+     /**
+-    	Create a new Text associated with
+-    	this Document. The memory for the Text
+-    	is managed by the Document.
++	Create a new Text associated with
++	this Document. The memory for the Text
++	is managed by the Document.
+     */
+     XMLText* NewText( const char* text );
+     /**
+-    	Create a new Declaration associated with
+-    	this Document. The memory for the object
+-    	is managed by the Document.
+-
+-    	If the 'text' param is null, the standard
+-    	declaration is used.:
+-    	@verbatim
+-    		<?xml version="1.0" encoding="UTF-8"?>
+-    	@endverbatim
++	Create a new Declaration associated with
++	this Document. The memory for the object
++	is managed by the Document.
++
++	If the 'text' param is null, the standard
++	declaration is used.:
++	@verbatim
++		<?xml version="1.0" encoding="UTF-8"?>
++	@endverbatim
+     */
+     XMLDeclaration* NewDeclaration( const char* text=0 );
+     /**
+-    	Create a new Unknown associated with
+-    	this Document. The memory for the object
+-    	is managed by the Document.
++	Create a new Unknown associated with
++	this Document. The memory for the object
++	is managed by the Document.
+     */
+     XMLUnknown* NewUnknown( const char* text );
+ 
+     /**
+-    	Delete a node associated with this document.
+-    	It will be unlinked from the DOM.
++	Delete a node associated with this document.
++	It will be unlinked from the DOM.
+     */
+     void DeleteNode( XMLNode* node );
+ 
+@@ -2241,10 +2242,10 @@
+ {
+ public:
+     /** Construct the printer. If the FILE* is specified,
+-    	this will print to the FILE. Else it will print
+-    	to memory, and the result is available in CStr().
+-    	If 'compact' is set to true, then output is created
+-    	with only required whitespace and newlines.
++	this will print to the FILE. Else it will print
++	to memory, and the result is available in CStr().
++	If 'compact' is set to true, then output is created
++	with only required whitespace and newlines.
+     */
+     XMLPrinter( FILE* file=0, bool compact = false, int depth = 0 );
+     virtual ~XMLPrinter()	{}
+@@ -2303,23 +2304,23 @@
+     virtual bool Visit( const XMLUnknown& unknown ) override;
+ 
+     /**
+-    	If in print to memory mode, return a pointer to
+-    	the XML file in memory.
++	If in print to memory mode, return a pointer to
++	the XML file in memory.
+     */
+     const char* CStr() const {
+         return _buffer.Mem();
+     }
+     /**
+-    	If in print to memory mode, return the size
+-    	of the XML file in memory. (Note the size returned
+-    	includes the terminating null.)
++	If in print to memory mode, return the size
++	of the XML file in memory. (Note the size returned
++	includes the terminating null.)
+     */
+     size_t CStrSize() const {
+         return _buffer.Size();
+     }
+     /**
+-    	If in print to memory mode, reset the buffer to the
+-    	beginning.
++	If in print to memory mode, reset the buffer to the
++	beginning.
+     */
+     void ClearBuffer( bool resetToFirstElement = true ) {
+         _buffer.Clear();
+@@ -2381,3 +2382,6 @@
+ #endif
+ 
+ #endif // TINYXML2_INCLUDED
++
++// 与 OpenCV 内置解析器隔离 ABI，同时保留已有调用方的命名空间。
++namespace cv { namespace tinyxml2 = ::tinyxml2; }
+--- a/tinyxml2.cpp
++++ b/tinyxml2.cpp
+@@ -353,7 +353,8 @@
+                             }
+                         }
+                         if ( !entityFound ) {
+-                            // fixme: treat as error?
++                            // 未知名称实体保持原样，包括前面已有缩短替换的情况。
++                            *q = *p;
+                             ++p;
+                             ++q;
+                         }
+@@ -469,91 +470,30 @@
+ 
+ const char* XMLUtil::GetCharacterRef(const char* p, char* value, int* length)
+ {
+-    // Assume an entity, and pull it out.
+     *length = 0;
+-
+-    static const uint32_t MAX_CODE_POINT = 0x10FFFF;
+-
+-    if (*(p + 1) == '#' && *(p + 2)) {
+-        uint32_t ucs = 0;
+-        ptrdiff_t delta = 0;
+-        uint32_t mult = 1;
+-        static const char SEMICOLON = ';';
+-
+-        bool hex = false;
+-        uint32_t radix = 10;
+-        const char* q = 0;
+-        char terminator = '#';
+-
+-        if (*(p + 2) == 'x') {
+-            // Hexadecimal.
+-            hex = true;
+-            radix = 16;
+-            terminator = 'x';
+-
+-            q = p + 3;
+-        }
+-        else {
+-            // Decimal.
+-            q = p + 2;
+-        }
+-        if (!(*q)) {
+-            return 0;
+-        }
+-
+-        q = strchr(q, SEMICOLON);
+-        if (!q) {
+-            return 0;
+-        }
+-        TIXMLASSERT(*q == SEMICOLON);
+-
+-        delta = q - p;
+-        --q;
+-
+-        while (*q != terminator) {
+-            uint32_t digit = 0;
+-
+-            if (*q >= '0' && *q <= '9') {
+-                digit = *q - '0';
+-            }
+-            else if (hex && (*q >= 'a' && *q <= 'f')) {
+-                digit = *q - 'a' + 10;
+-            }
+-            else if (hex && (*q >= 'A' && *q <= 'F')) {
+-                digit = *q - 'A' + 10;
+-            }
+-            else {
+-                return 0;
+-            }
+-            TIXMLASSERT(digit < radix);
+-
+-            const unsigned int digitScaled = mult * digit;
+-            ucs += digitScaled;
+-            mult *= radix;       
+-            
+-            // Security check: could a value exist that is out of range?
+-            // Easily; limit to the MAX_CODE_POINT, which also allows for a
+-            // bunch of leading zeroes.
+-            if (mult > MAX_CODE_POINT) {
+-                mult = MAX_CODE_POINT;
+-            }
+-            --q;
+-        }
+-        // Out of range:
+-        if (ucs > MAX_CODE_POINT) {
+-            return 0;
+-        }
+-        // convert the UCS to UTF-8
+-        ConvertUTF32ToUTF8(ucs, value, length);
+-		if (length == 0) {
+-            // If length is 0, there was an error. (Security? Bad input?)
+-            // Fail safely.
+-			return 0;
+-		}
+-        return p + delta + 1;
+-    }
+-    return p + 1;
+-}
++    if (*(p + 1) != '#' || !*(p + 2)) return p + 1;
++    const char* cursor = p + 2;
++    const uint32_t radix = *cursor == 'x' ? (++cursor, 16u) : 10u;
++    uint32_t codePoint = 0;
++    bool hasDigit = false;
++    while (*cursor && *cursor != ';') {
++        uint32_t digit = 0;
++        if (*cursor >= '0' && *cursor <= '9') digit = *cursor - '0';
++        else if (radix == 16 && *cursor >= 'a' && *cursor <= 'f') digit = *cursor - 'a' + 10;
++        else if (radix == 16 && *cursor >= 'A' && *cursor <= 'F') digit = *cursor - 'A' + 10;
++        else return 0;
++        if (codePoint > (0x10FFFFu - digit) / radix) return 0;
++        codePoint = codePoint * radix + digit;
++        hasDigit = true;
++        ++cursor;
++    }
++    // 保留旧安全回移：非法实体保持原文本，不能注入 NUL 或 UTF-16 代理项截断后续内容。
++    if (!hasDigit || *cursor != ';' || codePoint == 0 ||
++        (codePoint >= 0xD800u && codePoint <= 0xDFFFu)) return 0;
++    ConvertUTF32ToUTF8(codePoint, value, length);
++    return *length > 0 ? cursor + 1 : 0;
++}
++
+ 
+ void XMLUtil::ToStr( int v, char* buffer, int bufferSize )
+ {
+@@ -1120,10 +1060,10 @@
+             // Declarations are only allowed at document level
+             //
+             // Multiple declarations are allowed but all declarations
+-            // must occur before anything else. 
++            // must occur before anything else.
+             //
+-            // Optimized due to a security test case. If the first node is 
+-            // a declaration, and the last node is a declaration, then only 
++            // Optimized due to a security test case. If the first node is
++            // a declaration, and the last node is a declaration, then only
+             // declarations have so far been added.
+             bool wellLocated = false;
+ 

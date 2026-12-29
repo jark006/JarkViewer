@@ -2,22 +2,22 @@
 #ifndef JXL_THREADS_EXPORT_H
 #define JXL_THREADS_EXPORT_H
 
-#ifdef JXL_THREADS_STATIC_DEFINE
+#if 1
 #  define JXL_THREADS_EXPORT
 #  define JXL_THREADS_NO_EXPORT
 #else
 #  ifndef JXL_THREADS_EXPORT
 #    ifdef JXL_THREADS_INTERNAL_LIBRARY_BUILD
         /* We are building this library */
-#      define JXL_THREADS_EXPORT 
+#      define JXL_THREADS_EXPORT
 #    else
         /* We are using this library */
-#      define JXL_THREADS_EXPORT 
+#      define JXL_THREADS_EXPORT
 #    endif
 #  endif
 
 #  ifndef JXL_THREADS_NO_EXPORT
-#    define JXL_THREADS_NO_EXPORT 
+#    define JXL_THREADS_NO_EXPORT
 #  endif
 #endif
 

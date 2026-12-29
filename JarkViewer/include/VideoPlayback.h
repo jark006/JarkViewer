@@ -54,7 +54,7 @@ public:
     const std::wstring& filePath() const noexcept { return path_; }
 
     // —— 信息面板（界面按 I / Tab 打开）——
-    // 打开文件时就用一个一次性解码器把容器/流信息读出来，纯文本交给界面画；
+    // 打开文件时复用播放器的容器/流信息，纯文本交给界面画；
     // 打不开时为空串（失败占位画面没有信息可给）
     const std::string& infoText() const noexcept { return infoText_; }
     const cv::Mat& coverImage() const noexcept { return coverImage_; }
@@ -133,7 +133,7 @@ private:
     void updateAtEnd();
     bool finishFrameUpdate(bool updated);
     bool reopenPlayer(bool softwareOnly, bool startPaused, int selectedAudioStreamIndex);
-    std::string buildInfoText(int selectedAudioStreamIndex);
+    std::string buildInfoText();
 
     std::wstring path_;
     std::wstring fileName_;

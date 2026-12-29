@@ -16,6 +16,7 @@
 #include "FormatSniffer.h"
 #include "PackedImage.h"
 
+#include <map>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -123,13 +124,15 @@ uint64_t freshEpoch() {
 }
 
 uint32_t crc32(const unsigned char* data, size_t length) {
-    // 使用局部查表，不让自持生命周期的工作线程依赖静态对象析构顺序。
-    std::array<uint32_t, 256> table{};
-    for (uint32_t i = 0; i < table.size(); ++i) {
-        uint32_t v = i;
-        for (int b = 0; b < 8; ++b) v = (v >> 1) ^ (0xedb88320u & (0u - (v & 1)));
-        table[i] = v;
-    }
+    static constexpr auto table = [] {
+        std::array<uint32_t, 256> result{};
+        for (uint32_t i = 0; i < result.size(); ++i) {
+            uint32_t value = i;
+            for (int bit = 0; bit < 8; ++bit) value = (value >> 1) ^ (0xedb88320u & (0u - (value & 1)));
+            result[i] = value;
+        }
+        return result;
+    }();
     uint32_t c = ~0u;
     for (size_t i = 0; i < length; ++i) c = table[(c ^ data[i]) & 255] ^ (c >> 8);
     return ~c;
@@ -392,6 +395,12 @@ private:
     NamedMutex mutex_;
     CacheLimits limits_;
     std::array<Record, kSlots> records_{};
+    std::unordered_map<std::string, int> slotsByKey_;
+    void rebuildKeyIndex() {
+        slotsByKey_.clear();
+        for (size_t i = 0; i < records_.size(); ++i)
+            if (records_[i].valid()) slotsByKey_.emplace(records_[i].key, static_cast<int>(i));
+    }
     uint64_t epoch_ = 0, generation_ = 0, nextUse_ = 1, fileBytes_ = 0, compactions_ = 0;
     bool loaded_ = false;
 
@@ -480,7 +489,9 @@ private:
         Bytes index(kSlots * kIndexBytes);
         file.read(kHeaderBytes, index.data(), index.size());
         std::unordered_set<std::string> keys;
-        std::vector<std::pair<uint64_t, uint64_t>> ranges;
+        std::map<uint64_t, uint64_t> ranges;
+        MappedFileReader mapped(path_.wstring());
+        const auto mappedBytes = mapped.view();
         for (uint32_t i = 0; i < kSlots; ++i) {
             const auto* p = index.data() + size_t(i) * kIndexBytes;
             Record r;
@@ -496,15 +507,17 @@ private:
                 || r.offset < kDataStart || r.offset > bytes || r.length > bytes - r.offset
                 || !r.lastUse || r.lastUse >= nextUse) continue;
             // 多个索引不能重叠引用同一段数据，否则容量统计可能下溢。
-            if (std::any_of(ranges.begin(), ranges.end(), [&](const auto& range) {
-                return r.offset < range.second && range.first < r.offset + r.length;
-            })) continue;
+            const auto next = ranges.lower_bound(r.offset);
+            if ((next != ranges.end() && next->first < r.offset + r.length) ||
+                (next != ranges.begin() && std::prev(next)->second > r.offset)) continue;
             r.key.resize(r.pathBytes);
-            file.read(r.offset, r.key.data(), r.key.size());
+            if (mappedBytes.size() < bytes || !safeMappedCopy(r.key.data(), mappedBytes.data() + r.offset, r.key.size()))
+                file.read(r.offset, r.key.data(), r.key.size());
             if (r.key.find('\0') != r.key.npos || !keys.insert(r.key).second) continue;
-            ranges.emplace_back(r.offset, r.offset + r.length);
+            ranges.emplace(r.offset, r.offset + r.length);
             records_[i] = std::move(r);
         }
+        rebuildKeyIndex();
         loaded_ = true;
     }
     void writeIndex(File& file, int slot, const Record& record) {
@@ -520,6 +533,7 @@ private:
         file.write(kHeaderBytes + uint64_t(slot) * kIndexBytes, data.data(), data.size());
     }
     void commitHeader(File& file) {
+        rebuildKeyIndex();
         ++generation_;
         const auto data = header(epoch_, generation_, nextUse_);
         file.write(0, data.data(), data.size());
@@ -531,10 +545,10 @@ private:
         commitHeader(file);
     }
     int find(const std::string& key) const {
-        for (size_t i = 0; i < records_.size(); ++i)
-            if (records_[i].valid() && records_[i].key == key) return static_cast<int>(i);
-        return -1;
+        const auto found = slotsByKey_.find(key);
+        return found == slotsByKey_.end() ? -1 : found->second;
     }
+
     int freeSlot() const {
         for (size_t i = 0; i < records_.size(); ++i) if (!records_[i].valid()) return static_cast<int>(i);
         return -1;
@@ -1074,8 +1088,8 @@ void processRequest(const std::shared_ptr<ServiceState>& state, DiskCache& disk,
             found->second.use = ++state->memoryUse;
             memory = found->second;
             memoryHit = true;
-            state->confirmed.insert(request.key);
-            state->publishLocked();
+            if (state->confirmed.insert(request.key).second)
+                state->publishLocked();
         } else if (found != state->memory.end()) {
             state->memory.erase(found);
             state->confirmed.erase(request.key);
@@ -1274,11 +1288,17 @@ void ThumbnailService::updateRequests(const std::vector<std::wstring>& visible,
     state->requeueLocked(); // 可见列表为空时取消旧请求及预取。
     state->publishLocked();
 }
+std::wstring ThumbnailService::makePathKey(const std::wstring& path) {
+    return pathKey(path);
+}
 Thumbnail ThumbnailService::get(const std::wstring& path) const {
+    return getByKey(pathKey(path));
+}
+Thumbnail ThumbnailService::getByKey(const std::wstring& key) const {
     auto state = impl_->state.load();
     if (!state) return {};
     const auto snapshot = state->published.load();
-    const auto found = snapshot->find(pathKey(path));
+    const auto found = snapshot->find(key);
     return found == snapshot->end() ? Thumbnail{} : found->second;
 }
 bool ThumbnailService::provideDecodedThumbnail(const std::wstring& path, const cv::Mat& smallImage) {

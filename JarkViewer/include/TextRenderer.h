@@ -88,7 +88,7 @@ private:
     // 按宽度折行；maxWidth <= 0 时只在 '\n' 处断行
     std::vector<std::string> wrapText(const char* utf8, int maxWidth) const;
 
-    void drawLine(cv::Mat& image, int x, int y, const std::string& line,
+    int drawLine(cv::Mat& image, int x, int y, const std::string& line,
         const intUnion& color, bool adaptiveContrast) const;
 
     static void blendGlyph(cv::Mat& image, int x, int y, const Glyph& glyph,

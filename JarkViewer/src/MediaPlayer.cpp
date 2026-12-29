@@ -72,6 +72,8 @@ namespace {
 // 定位到关键帧；谁负责时钟由"有没有声卡"决定（有就由音频线程重设基线，因为时钟就是
 // 声卡的已播样本数），这样时钟永远只有一个写者。
 struct MediaPlayer::Impl {
+    MediaInfo mediaInfo;
+    std::vector<int16_t> silenceBuffer;
     std::unique_ptr<MediaDecoder> videoDecoder;   // 只解视频
     std::unique_ptr<MediaDecoder> audioDecoder;   // 只解音频（无音轨时为空）
     std::unique_ptr<AudioOutput> audio;
@@ -289,11 +291,11 @@ struct MediaPlayer::Impl {
     }
 
     SubmitResult submitSilence(int64_t frames, std::stop_token stopToken) {
-        const std::vector<int16_t> silence(static_cast<size_t>(frames) * MediaDecoder::kOutputChannels, 0);
-        const SubmitResult result = submitAudio(silence, stopToken);
+        silenceBuffer.resize(static_cast<size_t>(frames) * MediaDecoder::kOutputChannels, 0);
+        const SubmitResult result = submitAudio(silenceBuffer, stopToken);
         if (result == SubmitResult::Ok) {
             if (spectrum && spectrumEnabled.load())
-                spectrum->push(silence, submittedAudioFrames / kAudioFramesPerMs);
+                spectrum->push(silenceBuffer, submittedAudioFrames / kAudioFramesPerMs);
             submittedAudioFrames += frames;
         }
         return result;
@@ -596,6 +598,18 @@ bool MediaPlayer::start(std::span<const uint8_t> data, float volume,
     // 时长/帧率取现有那一路：纯音频的 frameRate 是 0，单帧时长保持默认（只用于 seek 上界
     // 与时钟余量，音频没有帧可言）
     const MediaInfo& info = impl_->videoDecoder ? impl_->videoDecoder->info() : impl_->audioDecoder->info();
+    // 元数据在线程启动前合并，此后只读，信息面板无需另开 Both 解码器。
+    impl_->mediaInfo = info;
+    if (impl_->audioDecoder) {
+        const auto& audioInfo = impl_->audioDecoder->info();
+        impl_->mediaInfo.hasAudio = audioInfo.hasAudio;
+        impl_->mediaInfo.audioSampleRate = audioInfo.audioSampleRate;
+        impl_->mediaInfo.audioChannels = audioInfo.audioChannels;
+        impl_->mediaInfo.audioCodec = audioInfo.audioCodec;
+        impl_->mediaInfo.audioBitRate = audioInfo.audioBitRate;
+        impl_->mediaInfo.selectedAudioStreamIndex = audioInfo.selectedAudioStreamIndex;
+        impl_->mediaInfo.coverImageData = audioInfo.coverImageData;
+    }
     impl_->hasAudio = impl_->audioDecoder != nullptr;
     impl_->mediaDurationMs = info.durationMs;
     impl_->mediaStartMs = info.startTimeMs;
@@ -771,6 +785,10 @@ const std::vector<MediaInfo::AudioStream>& MediaPlayer::audioStreams() const noe
     return empty;
 }
 
+const MediaInfo& MediaPlayer::info() const noexcept {
+    return impl_->mediaInfo;
+}
+
 int MediaPlayer::selectedAudioStreamIndex() const noexcept {
     return impl_->audioDecoder ? impl_->audioDecoder->info().selectedAudioStreamIndex : -1;
 }
@@ -799,7 +817,12 @@ bool MediaPlayer::acquireFrame(VideoFrame& frame) {
 
         // seek 落点：只取"覆盖目标时刻"的那一帧。取多帧的话，暂停态下会一路弹到
         // 队列里最新的一帧（目标之后一两百毫秒），画面就落在松手位置的后面了。
-        const bool landingOnly = impl_->landingPending.load();
+        const bool landingOnly = impl_->landingPending.load() ||
+            (impl_->paused.load() && impl_->currentFrame.empty());
+        // 暂停落位只交一帧；后续帧不能借 20ms 的播放前瞻再次推进画面。
+        // startPaused 的首次画面仍允许从空 currentFrame 取出。
+        if (impl_->paused.load() && !landingOnly && !impl_->currentFrame.empty())
+            return false;
 
         // 暂停态 seek/步进/拖完进度条时时钟已冻结，队列头就是 videoLoop 过滤后的真实落点帧；
         // 播放态 seek 且音频被短暂挂起等待视频落位时，同样直接交付首落点帧并同步唤醒音频。

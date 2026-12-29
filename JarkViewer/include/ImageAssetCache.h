@@ -109,6 +109,7 @@ private:
     // 预读取工作线程函数
     void preloadWorker() {
         while (true) {
+            std::vector<ValuePtr> retired; // 图像析构在两把锁释放后执行
             std::unique_lock<std::mutex> lock(preload_mutex);
             preload_cv.wait(lock, [this] { return !preload_queue.empty() || stop_preload.load(); });
 
@@ -137,7 +138,7 @@ private:
             lock.lock();
             if (!stop_preload && isPendingLocked(task)) {
                 std::unique_lock<std::shared_mutex> cache_lock(cache_mutex);
-                putInternal(task.key, value_ptr);
+                putInternal(task.key, value_ptr, retired);
             }
             erasePendingLocked(task);
             ++ready_epoch;
@@ -151,7 +152,8 @@ private:
     }
 
     // 踢掉一条（条数上限与字节预算两条路径共用），计数记在 evictions_ 上
-    void eraseLocked(ListIterator it) {
+    void eraseLocked(ListIterator it, std::vector<ValuePtr>& retired) {
+        retired.push_back(std::move(it->value));
         bytesTotal -= it->bytes;
         cache_map.erase(it->key);
         cache_list.erase(it);
@@ -170,7 +172,7 @@ private:
 
     // 按预算回收：从最久未用的那头开始踢，但跳过外部还持有引用的条目（踢了也不省内存），
     // 且不把缓存踢到 minEntries 之下。一圈都有人持有时直接放弃，不空转。
-    void trimLocked() {
+    void trimLocked(std::vector<ValuePtr>& retired) {
         size_t evicted = 0;
         const size_t before = bytesTotal;
         while (bytesTotal > byteBudget && cache_map.size() > minEntries) {
@@ -181,7 +183,7 @@ private:
                     cache_map.size(), mb(before), mb(byteBudget));
                 break; // 剩下的都被外面持有：没得回收
             }
-            eraseLocked(victim);
+            eraseLocked(victim, retired);
             ++evicted;
         }
         if (evicted > 0)
@@ -190,12 +192,13 @@ private:
     }
 
     // 内部put函数，不加锁版本
-    void putInternal(const Key& key, ValuePtr value_ptr) {
+    void putInternal(const Key& key, ValuePtr value_ptr, std::vector<ValuePtr>& retired) {
         const size_t bytes = value_ptr->memoryBytes();
         auto it = cache_map.find(key);
         if (it != cache_map.end()) {
             bytesTotal += bytes - it->second->bytes;
             it->second->bytes = bytes;
+            retired.push_back(std::move(it->second->value));
             it->second->value = value_ptr;
             cache_list.splice(cache_list.begin(), cache_list, it->second);
         }
@@ -208,13 +211,13 @@ private:
                 }
                 JARK_LOG("图像缓存按条数上限淘汰 1 条（上限 {} 条，这条 {:.1f} MB）",
                     CAPACITY, mb(victim->bytes));
-                eraseLocked(victim);
+                eraseLocked(victim, retired);
             }
             cache_list.push_front(Node{ key, value_ptr, bytes });
             cache_map[key] = cache_list.begin();
             bytesTotal += bytes;
         }
-        trimLocked();
+        trimLocked(retired);
     }
 
 public:
@@ -282,11 +285,12 @@ public:
                 preload_pending.erase(key);
                 preload_lock.unlock();
                 auto value_ptr = safeLoad(key);
+                std::vector<ValuePtr> retired;
                 ++decodes_;
                 {
                     std::lock_guard lock(preload_mutex);
                     std::unique_lock<std::shared_mutex> cache_lock(cache_mutex);
-                    putInternal(key, value_ptr);
+                    putInternal(key, value_ptr, retired);
                     ++ready_epoch;
                 }
                 ready_cv.notify_all();
@@ -380,11 +384,12 @@ public:
     }
 
     void put(const Key& key, ImageAsset&& value) {
+        std::vector<ValuePtr> retired;
         auto value_ptr = std::make_shared<ImageAsset>(std::move(value));
         {
             std::lock_guard<std::mutex> preload_lock(preload_mutex);
             std::unique_lock<std::shared_mutex> lock(cache_mutex);
-            putInternal(key, value_ptr);
+            putInternal(key, value_ptr, retired);
             ++ready_epoch;
         }
         ready_cv.notify_all();
@@ -393,6 +398,7 @@ public:
     // 磁盘改名成功后只迁移索引，保留像素、LRU 位置与邻图任务。源条目若已淘汰，
     // 可用界面仍持有的真图补入；加载中不能传上一张图或渐进预览作替代。
     bool renameKey(const Key& oldKey, const Key& newKey, ValuePtr loaded = {}) {
+        std::vector<ValuePtr> retired;
         bool result = false;
         {
             std::lock_guard preload_lock(preload_mutex);
@@ -405,7 +411,7 @@ public:
             preload_pending.erase(newKey);
             ++ready_epoch;
             if (const auto target = cache_map.find(newKey); target != cache_map.end())
-                eraseLocked(target->second);
+                eraseLocked(target->second, retired);
 
             auto node = cache_map.extract(oldKey);
             const auto& asset = node.empty() ? loaded : node.mapped()->value;
@@ -418,7 +424,7 @@ public:
                     result = false;
                 }
                 else {
-                    putInternal(newKey, std::move(loaded));
+                    putInternal(newKey, std::move(loaded), retired);
                     result = true;
                 }
             }
@@ -437,6 +443,7 @@ public:
     }
 
     void clear() {
+        decltype(cache_list) retired;
         {
             std::lock_guard<std::mutex> preload_lock(preload_mutex);
             std::unique_lock<std::shared_mutex> cache_lock(cache_mutex);
@@ -445,7 +452,7 @@ public:
             ++ready_epoch;
 
             cache_map.clear();
-            cache_list.clear();
+            cache_list.swap(retired);
             bytesTotal = 0;
 
             std::queue<PreloadTask> empty_queue;
@@ -474,13 +481,15 @@ public:
     // 总字节上限（0 视为不限）。调小会立刻回收一次；已经超预算但"没得回收"时保持超着
     // （剩下的都被外面持有，或者已经只剩 minEntries 条）。
     void setByteBudget(size_t budget) {
+        std::vector<ValuePtr> retired;
         std::unique_lock<std::shared_mutex> lock(cache_mutex);
         byteBudget = budget == 0 ? SIZE_MAX : budget;
-        trimLocked();
+        trimLocked(retired);
     }
 
     // 外部原地升级位图（如矢量光栅升级/高清块分配与释放）后同步刷新该条目字节计数并按预算回收。
     void refreshBytes(const Key& key) {
+        std::vector<ValuePtr> retired;
         std::unique_lock<std::shared_mutex> lock(cache_mutex);
         auto it = cache_map.find(key);
         if (it == cache_map.end() || !it->second->value)
@@ -488,10 +497,11 @@ public:
         const size_t nextBytes = it->second->value->memoryBytes();
         bytesTotal += nextBytes - it->second->bytes;
         it->second->bytes = nextBytes;
-        trimLocked();
+        trimLocked(retired);
     }
 
     void setCapacity(size_t capacity) {
+        std::vector<ValuePtr> retired;
         capacity = std::clamp<size_t>(capacity, 3, 4096);
 
         std::unique_lock<std::shared_mutex> lock(cache_mutex);
@@ -503,7 +513,7 @@ public:
                 ++gaveUp_;
                 break;
             }
-            eraseLocked(victim);
+            eraseLocked(victim, retired);
         }
     }
 

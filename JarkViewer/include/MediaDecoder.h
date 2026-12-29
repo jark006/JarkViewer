@@ -48,7 +48,7 @@ struct MediaInfo {
     int64_t audioBitRate = 0;    // 音轨码率（bit/s，0 = 未知）
     std::vector<AudioStream> audioStreams;
     int selectedAudioStreamIndex = -1;
-    // 内嵌封面属于元数据，不是可播放的视频轨；只在 Both 信息探测时复制一次。
+    // 内嵌封面属于元数据，不是可播放的视频轨；由纯音频实例提取。
     std::vector<uint8_t> coverImageData;
 
     // CPU 帧已旋转，GPU 帧携带旋转元数据；播放端的显示尺寸均需换轴。

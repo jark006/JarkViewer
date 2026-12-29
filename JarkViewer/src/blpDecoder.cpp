@@ -217,39 +217,42 @@ cv::Mat blpDecoder::decodePalette(const uint8_t* indices,
 
     cv::Mat result(static_cast<int>(height), static_cast<int>(width), CV_8UC4);
 
-    for (size_t i = 0; i < pixelCount; ++i) {
-        const uint32_t entry = palette[indices[i]];
+    for (uint32_t y = 0; y < height; ++y) {
+        uint8_t* row = result.ptr<uint8_t>(static_cast<int>(y));
+        for (uint32_t x = 0; x < width; ++x) {
+            const size_t i = static_cast<size_t>(y) * width + x;
+            const uint32_t entry = palette[indices[i]];
 
-        const uint8_t bOut = entry & 0xFF;
-        const uint8_t gOut = (entry >> 8) & 0xFF;
-        const uint8_t rOut = (entry >> 16) & 0xFF;
-        uint8_t       aOut = 0xFF;
+            const uint8_t bOut = entry & 0xFF;
+            const uint8_t gOut = (entry >> 8) & 0xFF;
+            const uint8_t rOut = (entry >> 16) & 0xFF;
+            uint8_t       aOut = 0xFF;
 
-        if (alphaDepth == 1 && alphaData && alphaSize > 0) {
-            const size_t byteIdx = i / 8;
-            if (byteIdx < alphaSize)
-                aOut = ((alphaData[byteIdx] >> (i % 8)) & 1) ? 0xFF : 0x00;
-        }
-        else if (alphaDepth == 4 && alphaData && alphaSize > 0) {
-            const size_t byteIdx = i / 2;
-            if (byteIdx < alphaSize) {
-                const uint8_t nibble = (i % 2 == 0)
-                    ? (alphaData[byteIdx] & 0x0F)
-                    : ((alphaData[byteIdx] >> 4) & 0x0F);
-                aOut = static_cast<uint8_t>(nibble * 17);
+            if (alphaDepth == 1 && alphaData && alphaSize > 0) {
+                const size_t byteIdx = i / 8;
+                if (byteIdx < alphaSize)
+                    aOut = ((alphaData[byteIdx] >> (i % 8)) & 1) ? 0xFF : 0x00;
             }
-        }
-        else if (alphaDepth == 8 && alphaData && alphaSize > 0) {
-            if (i < alphaSize) aOut = alphaData[i];
-        }
-        // alphaDepth == 0 → aOut stays 0xFF
+            else if (alphaDepth == 4 && alphaData && alphaSize > 0) {
+                const size_t byteIdx = i / 2;
+                if (byteIdx < alphaSize) {
+                    const uint8_t nibble = (i % 2 == 0)
+                        ? (alphaData[byteIdx] & 0x0F)
+                        : ((alphaData[byteIdx] >> 4) & 0x0F);
+                    aOut = static_cast<uint8_t>(nibble * 17);
+                }
+            }
+            else if (alphaDepth == 8 && alphaData && alphaSize > 0) {
+                if (i < alphaSize) aOut = alphaData[i];
+            }
+            // alphaDepth == 0 → aOut stays 0xFF
 
-        uint8_t* px = result.ptr<uint8_t>(static_cast<int>(i / width))
-            + (i % width) * 4;
-        px[0] = bOut;
-        px[1] = gOut;
-        px[2] = rOut;
-        px[3] = aOut;
+            uint8_t* px = row + static_cast<size_t>(x) * 4;
+            px[0] = bOut;
+            px[1] = gOut;
+            px[2] = rOut;
+            px[3] = aOut;
+        }
     }
     return result;
 }
@@ -292,13 +295,8 @@ cv::Mat blpDecoder::decodeJPEG(const uint8_t* header, size_t headerLen, const ui
         return {};
     }
 
-    // RGBA -> BGRA
-    {
-        std::vector<cv::Mat> ch(4);
-        cv::split(bgra, ch);
-        std::swap(ch[0], ch[2]); // swap B and R
-        cv::merge(ch, bgra);
-    }
+    // BLP JPEG 的 RGB 通道沿用既有交换语义，用原地转换代替 split/merge。
+    cv::cvtColor(bgra, bgra, cv::COLOR_RGBA2BGRA);
 
     return bgra;
 }

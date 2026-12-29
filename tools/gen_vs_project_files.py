@@ -35,7 +35,7 @@ OWN_GROUPS = {
     "App": {"main", "D3D11App", "FramePacer", "UiHost", "DialogService", "InfoScreen", "DecodeProbe", "VideoPlayerApp"},
     "Ui": {"NavigationOverlay", "SettingWindow", "PrintWindow", "BatchWindow",
            "EditorWindow", "RenameWindow"},
-    "Image": {"ImageDatabase", "FormatSniffer", "VectorImage", "SVGPreprocessor",
+    "Image": {"ImageDatabase", "FormatSniffer", "PcxDecoder", "VectorImage", "SVGPreprocessor",
               "CanvasRenderer", "GpuCanvasRenderer", "ImageResampler", "TextRenderer", "ImageAnnotator",
               "ImageAdjust", "ColorManager", "HdrImage", "PackedImage", "PsdDecoder", "blpDecoder", "videoDecoder",
               "AdditionalImageFormats", "ImageBinaryReader", "LayerCompositor", "TextureContainers", "XcfDecoder", "AsepriteDecoder"},
@@ -112,7 +112,8 @@ def classify(relative):
             return None, None
         if len(parts) == 2:  # 单文件头库（stb/qoi/lunasvg/lcms2/zlib/x265/…）
             return "ThirdParty\\single-header", "ClInclude"
-        library = THIRD_PARTY_DIRS.get(parts[1])
+        # 自有头文件保持扁平目录；新增依赖子目录按上游名称进入 ThirdParty。
+        library = THIRD_PARTY_DIRS.get(parts[1], parts[1])
         if library:
             sub = parts[2:-1]
             return "\\".join(["ThirdParty", library] + sub), "ClInclude"

@@ -1,3 +1,4 @@
+#include <thread>
 #include "MediaDecoder.h"
 
 #include "Localization.h"
@@ -52,9 +53,6 @@ namespace {
         return av_make_error_string(buffer, sizeof(buffer), errorCode);
     }
 
-    struct AvMallocDeleter {
-        void operator()(void* ptr) const { av_free(ptr); }
-    };
 
     // avio_alloc_context 接收缓冲区所有权；释放时需先释放其内部缓冲区
     struct AvioContextDeleter {
@@ -360,7 +358,6 @@ struct MediaDecoder::Impl {
 
     FramePtr decodeFrame{ av_frame_alloc() };
     FramePtr cpuFrame{ av_frame_alloc() };           // 硬解帧回读到内存后的落脚处
-    FramePtr rgbFrame{ av_frame_alloc() };
     PacketPtr packet{ av_packet_alloc() };
 
     std::unique_ptr<SwsContext, SwsContextDeleter> swsContext;
@@ -377,7 +374,7 @@ struct MediaDecoder::Impl {
     int swrInputChannels = 0;
     int swrInputFormat = -1;
 
-    std::unique_ptr<uint8_t, AvMallocDeleter> videoBuffer;
+
 
     bool demuxEof = false;
     bool videoFlushSent = false;
@@ -514,7 +511,8 @@ CodecContextPtr MediaDecoder::Impl::openStream(int streamIndex, bool enableHardw
     if (!fillParameters(context.get()))
         return nullptr;
 
-    context->thread_count = 8;
+    context->thread_count = isVideoStream
+        ? static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u)) : 1;
     if (const int opened = avcodec_open2(context.get(), softwareCodec, nullptr); opened < 0) {
         // 别在这里静默失败：帧线程上下文初始化出错时 avcodec_open2 会返回错误，
         // 少了这行日志就只能看到"没有可用的解码器"，看不出原因
@@ -577,7 +575,7 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
 
     auto decoder = std::unique_ptr<MediaDecoder>(new MediaDecoder());
     auto& impl = *decoder->impl_;
-    if (!impl.decodeFrame || !impl.cpuFrame || !impl.rgbFrame || !impl.packet)
+    if (!impl.decodeFrame || !impl.cpuFrame || !impl.packet)
         return nullptr;
     impl.gpuOutput = outputDevice != nullptr;
 
@@ -676,7 +674,7 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
         }
     }
     // 仅无真实视频流（纯音频）时提取封面，并限制体积 <= 32 MiB，防止畸形封面撑爆内存或有视频时白拷。
-    if (filter == StreamFilter::Both && impl.videoStreamIndex < 0) {
+    if (filter != StreamFilter::VideoOnly && impl.videoStreamIndex < 0) {
         constexpr int kMaxCoverBytes = 32 << 20;
         for (unsigned i = 0; i < impl.formatContext->nb_streams; ++i) {
             const AVStream* stream = impl.formatContext->streams[i];
@@ -925,7 +923,8 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                     dstHeight = (std::max)(1, static_cast<int>(std::lround(srcHeight * scale)));
                 }
                 // 防止恶意超宽/高帧在软解路径触发数百 MB ~ GiB 级分配：超预算时按面积等比缩小。
-                const uint64_t bgrBytes = static_cast<uint64_t>(dstWidth) * static_cast<uint64_t>(dstHeight) * 3ULL;
+                const int outputChannels = impl.gpuOutput ? 4 : 3;
+                const uint64_t bgrBytes = static_cast<uint64_t>(dstWidth) * static_cast<uint64_t>(dstHeight) * outputChannels;
                 if (bgrBytes > kMaxVideoFrameBytes) {
                     const double scale = std::sqrt(static_cast<double>(kMaxVideoFrameBytes) / static_cast<double>(bgrBytes));
                     dstWidth = (std::max)(1, static_cast<int>(std::floor(dstWidth * scale)));
@@ -940,7 +939,7 @@ bool MediaDecoder::readNext(Chunk& chunk) {
 
                 if (needNewContext) {
                     impl.swsContext.reset(sws_getContext(srcWidth, srcHeight,
-                        static_cast<AVPixelFormat>(frame->format), dstWidth, dstHeight, AV_PIX_FMT_BGR24,
+                        static_cast<AVPixelFormat>(frame->format), dstWidth, dstHeight, impl.gpuOutput ? AV_PIX_FMT_BGRA : AV_PIX_FMT_BGR24,
                         SWS_BILINEAR, nullptr, nullptr, nullptr));
 
                     // GPU 与 CPU 输出都使用片源的 range/matrix。未声明 matrix 的旧片源
@@ -960,11 +959,6 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                         }
                     }
 
-                    const int bytes = av_image_get_buffer_size(AV_PIX_FMT_BGR24, dstWidth, dstHeight, 1);
-                    if (bytes > 0 && static_cast<size_t>(bytes) <= kMaxVideoFrameBytes)
-                        impl.videoBuffer.reset(static_cast<uint8_t*>(av_malloc(static_cast<size_t>(bytes))));
-                    else
-                        impl.videoBuffer.reset();
 
                     impl.swsSrcWidth = srcWidth;
                     impl.swsSrcHeight = srcHeight;
@@ -975,16 +969,16 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                     impl.swsSrcColorSpace = static_cast<int>(sourceColorSpace);
                 }
 
-                if (impl.swsContext && impl.videoBuffer &&
-                    av_image_fill_arrays(impl.rgbFrame->data, impl.rgbFrame->linesize, impl.videoBuffer.get(),
-                        AV_PIX_FMT_BGR24, dstWidth, dstHeight, 1) >= 0) {
+                if (impl.swsContext && static_cast<size_t>(dstWidth) * dstHeight <= kMaxVideoFrameBytes / outputChannels) {
+                    cv::Mat converted(dstHeight, dstWidth, CV_MAKETYPE(CV_8U, outputChannels));
+                    uint8_t* destination[] = { converted.data };
+                    int destinationStride[] = { static_cast<int>(converted.step) };
                     const int scaledRows = sws_scale(impl.swsContext.get(), frame->data, frame->linesize, 0, srcHeight,
-                        impl.rgbFrame->data, impl.rgbFrame->linesize);
+                        destination, destinationStride);
                     if (scaledRows > 0) {
                         chunk = Chunk{};
                         chunk.type = Chunk::Type::Video;
-                        chunk.video = cv::Mat(dstHeight, dstWidth, CV_8UC3, impl.rgbFrame->data[0],
-                            impl.rgbFrame->linesize[0]).clone();
+                        chunk.video = std::move(converted);
                         chunk.ptsMs = framePtsMs;
                         if (++impl.cpuDeliveredFrames == 1)
                             JARK_LOG("media render: CPU {} {}x{} -> {}x{}",
@@ -1291,7 +1285,8 @@ bool MediaDecoder::seek(int64_t ms) {
     // 部分 D3D11VA HEVC 解码器在向前解到末尾再回跳时，flush 后仍会先交出末尾 DPB 帧，
     // 播放器暂停在目标位置就会一直等不到落点。硬解已实际出帧时重建视频解码器以清空硬件 DPB，
     // 保留解复用器已定位的位置；重建失败则 openStream 会自动退回软件解码。
-    const bool restartHardwareDecoder = impl.videoCodec && impl.hardwareRequested && impl.hardwareDecoding;
+    const bool restartHardwareDecoder = impl.videoCodec && impl.hardwareRequested && impl.hardwareDecoding &&
+        (impl.videoCodec->codec_id == AV_CODEC_ID_HEVC || impl.demuxEof || impl.videoFlushSent);
     if (restartHardwareDecoder) {
         if (impl.decodeFrame) av_frame_unref(impl.decodeFrame.get());
         if (impl.cpuFrame) av_frame_unref(impl.cpuFrame.get());

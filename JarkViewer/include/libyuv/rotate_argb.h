@@ -11,6 +11,8 @@
 #ifndef INCLUDE_LIBYUV_ROTATE_ARGB_H_
 #define INCLUDE_LIBYUV_ROTATE_ARGB_H_
 
+#include <stdint.h>
+
 #include "libyuv/basic_types.h"
 #include "libyuv/rotate.h"  // For RotationMode.
 
@@ -28,6 +30,21 @@ int ARGBRotate(const uint8_t* src_argb,
                int src_width,
                int src_height,
                enum RotationMode mode);
+
+// Rotate other 32 bit formats. Rotation moves whole 4 byte pixels, so the
+// 10 bit AR30 and AB30 formats use the ARGB rotate and mirror row functions.
+#define AR30Rotate ARGBRotate
+#define AB30Rotate ARGBRotate
+
+// Rotate 24 bit RGB frame (RAW, RGB24 or YUV24).
+LIBYUV_API
+int RGBRotate(const uint8_t* src_rgb,
+              int src_stride_rgb,
+              uint8_t* dst_rgb,
+              int dst_stride_rgb,
+              int src_width,
+              int src_height,
+              enum RotationMode mode);
 
 #ifdef __cplusplus
 }  // extern "C"

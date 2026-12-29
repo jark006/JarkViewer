@@ -10,12 +10,13 @@
 // "最新算出来的那一帧"，频谱会比听到的声音早一两秒（音乐上很明显）。所以每一帧按 ptsMs
 // 存进环形缓冲，界面用自己的播放时钟（MediaPlayer::positionMs）去取对应那一帧。
 //
-// 纯计算，不依赖窗口；push 在解码线程、readAt 在界面线程，内部用一把锁护住环形缓冲。
+// 纯计算，不依赖窗口；push 在解码线程、readAt 在界面线程，生产/重置串行，历史环形缓冲独立加锁。
 
 #include <cstdint>
 #include <mutex>
 #include <span>
 #include <vector>
+#include <opencv2/core.hpp>
 
 namespace jark {
 
@@ -65,16 +66,21 @@ private:
     bool hasPendingPts_ = false;
 
     std::vector<float> previous_;    // 上一帧的电平（做衰减用）
+    cv::Mat fftInput_;
+    cv::Mat fftSpectrum_;
+    std::vector<float> levels_;
+    mutable std::mutex processingMutex_; // 生产者/重置串行，FFT 不占用历史读取锁
 
     // 一阶高通（直流阻断）的状态：进/出的上一个样本
     float dcPrevIn_ = 0.0f;
     float dcPrevOut_ = 0.0f;
 
-    mutable std::mutex mutex_;       // 护住下面这块环形缓冲与 pending_
+    mutable std::mutex mutex_;       // 只护住历史环形缓冲
     std::vector<float> history_;     // kHistoryFrames × bandCount_
     std::vector<int64_t> historyPtsMs_;
     int historyWrite_ = 0;
     int historyCount_ = 0;
+    bool historyOrdered_ = true;
 };
 
 } // namespace jark

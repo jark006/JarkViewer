@@ -390,10 +390,15 @@ void AnnotatorDocument::commit() {
         active_.points.front() != active_.points.back();
 
     if (meaningful) {
-        undoStack_.push_back(annotations_);
+        if (undoStack_.size() == 100)
+            undoStack_.erase(undoStack_.begin());
+        undoStack_.push_back(active_);
         redoStack_.clear();
         annotations_.push_back(active_);
-        rebuildCommittedImage();
+        // 外部仍持有 flatten() 快照时保留其像素，正常提交只增量画新标注。
+        if (committedImage_.u && committedImage_.u->refcount > 1)
+            committedImage_ = committedImage_.clone();
+        drawAnnotation(committedImage_, annotations_.back(), textDrawer_);
     }
 
     active_ = {};
@@ -408,8 +413,8 @@ void AnnotatorDocument::undo() {
     if (undoStack_.empty())
         return;
 
-    redoStack_.push_back(annotations_);
-    annotations_ = undoStack_.back();
+    redoStack_.push_back(std::move(undoStack_.back()));
+    annotations_.pop_back();
     undoStack_.pop_back();
     rebuildCommittedImage();
 }
@@ -418,10 +423,12 @@ void AnnotatorDocument::redo() {
     if (redoStack_.empty())
         return;
 
-    undoStack_.push_back(annotations_);
-    annotations_ = redoStack_.back();
+    undoStack_.push_back(std::move(redoStack_.back()));
+    annotations_.push_back(undoStack_.back());
     redoStack_.pop_back();
-    rebuildCommittedImage();
+    if (committedImage_.u && committedImage_.u->refcount > 1)
+        committedImage_ = committedImage_.clone();
+    drawAnnotation(committedImage_, annotations_.back(), textDrawer_);
 }
 
 cv::Mat AnnotatorDocument::flatten() const {

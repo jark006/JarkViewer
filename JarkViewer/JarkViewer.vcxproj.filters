@@ -25,8 +25,26 @@
     <Filter Include="Ui">
       <UniqueIdentifier>{E5053C8F-DBA1-5722-AA9B-BFB2AF143BAA}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\AMF">
+      <UniqueIdentifier>{FDBF40E4-F8B8-5A00-B3C1-28D888BF6452}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\CL">
+      <UniqueIdentifier>{699FB6E3-691F-5664-AEC8-C1373BA89EAF}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\Imath">
+      <UniqueIdentifier>{289614A5-601D-51ED-8E29-461807D63853}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\OpenEXR">
+      <UniqueIdentifier>{AEA37A74-46A9-561A-B5FE-9986D0D70791}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl">
+      <UniqueIdentifier>{B10D3F71-74B8-5FEC-B3DC-C23A652E11A3}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ThirdParty\aom">
       <UniqueIdentifier>{1515F646-1D07-565B-9810-1150EB6EF1EA}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\brotli">
+      <UniqueIdentifier>{D165F132-AEB4-5CD9-B90D-7CA63D40FF15}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\dav1d">
       <UniqueIdentifier>{6C71D85F-009E-59B8-BBD6-CD59A98A7669}</UniqueIdentifier>
@@ -37,8 +55,17 @@
     <Filter Include="ThirdParty\ffmpeg">
       <UniqueIdentifier>{593BE95D-24A7-5466-BF35-58B7F6B6F499}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\ffnvcodec">
+      <UniqueIdentifier>{A0B2E547-91EE-5ECB-9D06-9AA757D93518}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\hwy">
+      <UniqueIdentifier>{34CE84D4-F2B0-5382-BEFC-322C4F5AC978}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ThirdParty\imgui">
       <UniqueIdentifier>{B6686A58-642D-5931-AD68-8768E9E55748}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\jasper">
+      <UniqueIdentifier>{FC34B5CF-6BA1-5F54-9A31-E01ADE5413A7}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\libavif">
       <UniqueIdentifier>{A2157F45-4725-5018-9FCF-45C2BD57870F}</UniqueIdentifier>
@@ -52,20 +79,53 @@
     <Filter Include="ThirdParty\libjxl">
       <UniqueIdentifier>{88D68FF5-6F7D-55D1-B576-9B3151EA392C}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\libmodplug">
+      <UniqueIdentifier>{858CC85A-4F0D-55AB-8412-F4F2633D88AC}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\libopenmpt">
+      <UniqueIdentifier>{554BA9D7-3B74-504D-8918-ADCAC100B30A}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\libpng16">
+      <UniqueIdentifier>{4E6019AA-1322-5294-BF60-BE8EBEF0DFAE}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ThirdParty\libraw">
       <UniqueIdentifier>{076AD885-9220-556E-8232-E085142D3632}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\libwebp2">
       <UniqueIdentifier>{07B647B3-FE64-59ED-BDCF-243E92303599}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\libxml2">
+      <UniqueIdentifier>{9E930C56-DAF8-5412-B303-661513DD320C}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ThirdParty\libyuv">
       <UniqueIdentifier>{72C1A7BE-1D96-5139-BEA8-C6A67A8092F7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\lunasvg">
+      <UniqueIdentifier>{E26A5D13-6D82-5168-ABEB-E80F8D87A7E4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\lzma">
+      <UniqueIdentifier>{3BA8D4DF-00E5-5C9D-8025-A09C0FBF726E}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\minizip">
       <UniqueIdentifier>{02F32858-F177-5F98-B5A2-30A3BAB28226}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\ogg">
+      <UniqueIdentifier>{8838022E-CE35-59D8-B9D4-B28960BBFDBC}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ThirdParty\opencv2">
       <UniqueIdentifier>{8A0F88CF-EFB5-5CB9-A632-C8EAE8F50E49}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\openjpeg-2.5">
+      <UniqueIdentifier>{01110363-0A65-5CF5-A81D-B8292656DBC8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\openjph">
+      <UniqueIdentifier>{26C6B12E-67F6-5F71-8733-5308B5F0C6C7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\opus">
+      <UniqueIdentifier>{06451019-EE3F-5E94-8D5F-F6E1063F4BAD}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\plutovg">
+      <UniqueIdentifier>{6A98BEA3-B937-534C-95FB-413E99E995F7}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\psdsdk">
       <UniqueIdentifier>{BCC053C2-BD40-50E7-84DD-5BE50FADD7FB}</UniqueIdentifier>
@@ -73,17 +133,104 @@
     <Filter Include="ThirdParty\single-header">
       <UniqueIdentifier>{62F0AD1D-50CF-5086-AF75-7E301CDB9653}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\speex">
+      <UniqueIdentifier>{C3C5C873-AD75-5357-BDD5-AE8AD64768D8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\theora">
+      <UniqueIdentifier>{20050BC5-54F7-5770-9B41-0D578BCABF73}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ThirdParty\tinyxml2">
       <UniqueIdentifier>{BB5614B6-C204-53F1-9C6C-EDD780D2FCAD}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\vorbis">
+      <UniqueIdentifier>{81D12C49-F5D4-5821-B90F-EEFE75252817}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\vpl">
+      <UniqueIdentifier>{C8272CC8-9450-5552-850C-29C13153471E}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\vpx">
+      <UniqueIdentifier>{B3DB308C-983C-5D6A-A897-D1099FF1C910}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\webp">
+      <UniqueIdentifier>{31F05A36-7E7C-55E8-AF5E-7366D325A50D}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\wels">
+      <UniqueIdentifier>{0DBEF87D-A652-5C62-9453-4774F193F806}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\AMF\components">
+      <UniqueIdentifier>{737B0100-DD07-578B-9B75-F9B4B95951C3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\AMF\core">
+      <UniqueIdentifier>{0DA81067-7E4E-541C-AEA2-B1A144F57791}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\CL\Utils">
+      <UniqueIdentifier>{D3DC391F-7CCF-584E-B137-F60DBC68AC59}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\algorithm">
+      <UniqueIdentifier>{47E7541F-8272-5DF8-8688-D8309E851E8C}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\base">
+      <UniqueIdentifier>{4B0F2E51-F6FD-58B3-B140-09E04533E54E}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\cleanup">
+      <UniqueIdentifier>{23E72D4F-6677-5312-A2E9-650D7FF2E9B4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\container">
+      <UniqueIdentifier>{88AA1198-5CB3-5A1B-AD1A-98724D800DE1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\crc">
+      <UniqueIdentifier>{09C20C74-8689-50D3-BB4A-BB5A536F3DE7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\debugging">
+      <UniqueIdentifier>{C9F7791D-DFC5-5E4F-8527-6683E80A5D58}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\flags">
+      <UniqueIdentifier>{36C24A39-7706-559B-A9C7-328700E9556B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\functional">
+      <UniqueIdentifier>{79D059F3-4A8D-5B89-936B-1F36636D1C05}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\hash">
+      <UniqueIdentifier>{624D4DF1-38D0-518F-A177-ECBA7D162AEE}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\log">
+      <UniqueIdentifier>{FB4EF027-0ACA-5F13-8929-220D478239CB}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\memory">
+      <UniqueIdentifier>{CFAA7D31-D3B1-57CB-A4B5-EBB9E8124FAA}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\meta">
+      <UniqueIdentifier>{B84A68F9-275B-5474-A2F9-24F38388FD23}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\numeric">
+      <UniqueIdentifier>{2F9BF315-E58E-5E9D-976C-88AF0FC4DFAF}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\profiling">
+      <UniqueIdentifier>{387270B7-2923-512C-8E58-465E6EC376E6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\random">
+      <UniqueIdentifier>{62114C68-296E-54FF-BF62-C654065533F1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\status">
+      <UniqueIdentifier>{DAB41CDE-038C-53D5-B13F-243B27CC2765}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\strings">
+      <UniqueIdentifier>{C8244250-EAE7-5C41-86FC-7060975E4DEC}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\synchronization">
+      <UniqueIdentifier>{C86886D1-C4DE-5017-B974-28D5B215A98B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\time">
+      <UniqueIdentifier>{0C91CBAD-ECAD-51C2-BAEC-5F13DA3DCBD4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\types">
+      <UniqueIdentifier>{3C3A6232-5422-589F-BBF7-CBD7494AEB48}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\utility">
+      <UniqueIdentifier>{5C5CEAED-A438-57A6-AB27-65740CC808B1}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ThirdParty\ffmpeg\libavcodec">
       <UniqueIdentifier>{7EE4CCEE-D260-53B7-8D51-0917E94CF74B}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\ffmpeg\libavdevice">
-      <UniqueIdentifier>{9AF9C719-32A5-5FB5-92DC-4C63E5F89B5B}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\ffmpeg\libavfilter">
-      <UniqueIdentifier>{9879E74B-8877-5DC6-ACE6-41BCA4E7B4D1}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\ffmpeg\libavformat">
       <UniqueIdentifier>{A6D87944-CC5D-508B-861B-7319A2FD306E}</UniqueIdentifier>
@@ -97,6 +244,9 @@
     <Filter Include="ThirdParty\ffmpeg\libswscale">
       <UniqueIdentifier>{41224D9C-A2AC-527B-B376-46704F942881}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\hwy\ops">
+      <UniqueIdentifier>{759CB910-8407-54DA-BD65-762EACDD918C}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ThirdParty\imgui\backends">
       <UniqueIdentifier>{E8E621E1-6883-5CD1-8ECD-F25B28258D22}</UniqueIdentifier>
     </Filter>
@@ -109,35 +259,20 @@
     <Filter Include="ThirdParty\libwebp2\src">
       <UniqueIdentifier>{D7275144-D045-536A-BBCE-8A6C9F4F8F1C}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\bioinspired">
-      <UniqueIdentifier>{2BBCAB39-5110-5B69-85C3-CFCA4A3A1997}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\calib3d">
-      <UniqueIdentifier>{239F689F-AFCE-5653-86C9-9B5368397FE8}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\ccalib">
-      <UniqueIdentifier>{FBA790C5-C0BA-5E3C-AC4A-DC1936384CB2}</UniqueIdentifier>
+    <Filter Include="ThirdParty\libxml2\libxml">
+      <UniqueIdentifier>{4356C73A-8021-5DB8-9306-47D32B83450D}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\opencv2\core">
       <UniqueIdentifier>{EECF154D-DB00-5BED-B2F9-ED495FD3131F}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\features2d">
-      <UniqueIdentifier>{B35B1E8B-B9BB-544E-8C35-63F969D59ED5}</UniqueIdentifier>
-    </Filter>
     <Filter Include="ThirdParty\opencv2\flann">
       <UniqueIdentifier>{6030EF5F-3388-5DFC-87A3-1100AE40ED80}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\fuzzy">
-      <UniqueIdentifier>{4FFA69B6-BF9E-5FC0-A437-A60C3D7E8C22}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi">
-      <UniqueIdentifier>{F4C8E5F8-708D-5D3A-947A-7DCCBF218F4D}</UniqueIdentifier>
+    <Filter Include="ThirdParty\opencv2\geometry">
+      <UniqueIdentifier>{86B4F675-A2D0-5E71-A18F-0AE78A3979A0}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\opencv2\highgui">
       <UniqueIdentifier>{A0572AF5-D247-52A1-AFD3-27C9686B6A62}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\img_hash">
-      <UniqueIdentifier>{85CE185F-E305-5093-90BB-5C6D82826A8C}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\opencv2\imgcodecs">
       <UniqueIdentifier>{A1942638-FAF5-591A-BA1F-0D7AD1F8C865}</UniqueIdentifier>
@@ -145,74 +280,68 @@
     <Filter Include="ThirdParty\opencv2\imgproc">
       <UniqueIdentifier>{C8A61DF3-C11E-527B-A40E-EAF533EF6AFC}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\line_descriptor">
-      <UniqueIdentifier>{5CA4D685-4303-5F6A-9FC8-79B7D66B5F52}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\ml">
-      <UniqueIdentifier>{3598F4E0-BA37-517E-87D4-1815E86C9D2F}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\optflow">
-      <UniqueIdentifier>{7AB81FD8-4CAB-5D0C-BF67-B67E2CC6168C}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\phase_unwrapping">
-      <UniqueIdentifier>{D275A64F-B564-54F3-8558-40668DADB40B}</UniqueIdentifier>
-    </Filter>
     <Filter Include="ThirdParty\opencv2\photo">
       <UniqueIdentifier>{BCBF4371-AB89-5359-A310-B8A8C6A8A207}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\quality">
-      <UniqueIdentifier>{91B82A1F-8D50-5F73-AE02-A80EAA6118A1}</UniqueIdentifier>
+    <Filter Include="ThirdParty\vpl\preview">
+      <UniqueIdentifier>{D23A8987-DA35-591B-A96B-399C3E8B7BB8}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\reg">
-      <UniqueIdentifier>{683C70B7-CE52-5D86-B131-0287D9CB67F4}</UniqueIdentifier>
+    <Filter Include="ThirdParty\webp\sharpyuv">
+      <UniqueIdentifier>{F1E72722-E2E0-575F-B5EE-1CD8F84E29FB}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\rgbd">
-      <UniqueIdentifier>{54AE7C92-5E71-5AF6-8EDB-F944612C2D36}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\base\internal">
+      <UniqueIdentifier>{C726CD20-C52F-5C4B-82A6-A97E81C41072}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\saliency">
-      <UniqueIdentifier>{66360DF6-3291-59EC-A3E3-F2EFF2EFC8E7}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\cleanup\internal">
+      <UniqueIdentifier>{06B3B497-87E7-5F84-884A-468C95D7A110}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\shape">
-      <UniqueIdentifier>{ACC302CE-8670-530A-8817-CF09845B9DFF}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\container\internal">
+      <UniqueIdentifier>{2C5C3107-ABF3-5A84-9566-40CC9FC7F301}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\signal">
-      <UniqueIdentifier>{E6D5D437-393D-50B8-A0B1-B4500319CB51}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\crc\internal">
+      <UniqueIdentifier>{23CC7F2D-9D79-5819-A57A-32C3C0F5D212}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\stereo">
-      <UniqueIdentifier>{A11F7046-5B9D-5D5D-AA4C-751594A0998E}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\debugging\internal">
+      <UniqueIdentifier>{30214A5B-4C3E-583B-A831-62209A115F53}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\stitching">
-      <UniqueIdentifier>{9974F826-9B0B-5CD4-8481-DA2D461CDBF4}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\flags\internal">
+      <UniqueIdentifier>{C02B8750-CBAE-557A-B948-BDCCFFF3035D}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\structured_light">
-      <UniqueIdentifier>{A5152AE1-DBED-5BD6-B665-5DE714DB1544}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\functional\internal">
+      <UniqueIdentifier>{75BFABA2-A260-5E10-90B1-190CA5AB6A06}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\superres">
-      <UniqueIdentifier>{3938D72A-05C4-5886-9133-45C946C12D8A}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\hash\internal">
+      <UniqueIdentifier>{4CD06FE5-0733-54BC-B2BC-62BBBEEF711F}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\surface_matching">
-      <UniqueIdentifier>{61CD3C61-12EA-55CD-9F6E-761F1E38C7E7}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\log\internal">
+      <UniqueIdentifier>{15111282-D029-5A70-A66A-6ED699483C40}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\tracking">
-      <UniqueIdentifier>{5F59CCFF-7436-5E8E-8DD7-190109334408}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\meta\internal">
+      <UniqueIdentifier>{CA7E2A0D-270B-512B-A99A-8E21CE821E58}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\video">
-      <UniqueIdentifier>{36EF751F-B194-539A-BB9E-1AADC92B5CDA}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\numeric\internal">
+      <UniqueIdentifier>{5369AB1E-01AD-5E4A-AFF1-8801A7341A19}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\videoio">
-      <UniqueIdentifier>{AF768960-E083-5F8F-8E79-1C25180D1B05}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\profiling\internal">
+      <UniqueIdentifier>{FA48D5F9-C7DF-588C-9E59-5D6DD6122CD8}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\videostab">
-      <UniqueIdentifier>{49DA4286-AB97-5F07-8B2F-0A6EA22115A8}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\random\internal">
+      <UniqueIdentifier>{61AD99C5-895C-504D-9500-014CDC658AD2}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\xfeatures2d">
-      <UniqueIdentifier>{C191E01F-90AF-537E-A604-2FE191B1605B}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\status\internal">
+      <UniqueIdentifier>{5494DE88-88BB-5CC1-BC7A-E0B8D222C5AF}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\ximgproc">
-      <UniqueIdentifier>{2B7D4068-3E17-575E-9C1E-DB6C42DE31D4}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\strings\internal">
+      <UniqueIdentifier>{768274C1-1E2D-5B57-9271-6BA61A28EC3C}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\xphoto">
-      <UniqueIdentifier>{8DCDE00E-79E2-5277-8410-AAED8AC01493}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\synchronization\internal">
+      <UniqueIdentifier>{2F3E4E83-C46C-5857-A093-8D066CCD9573}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\time\internal">
+      <UniqueIdentifier>{7E093715-BAE4-5261-9319-8191D0ED586C}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\types\internal">
+      <UniqueIdentifier>{7D117E0C-F178-52ED-8821-16E4A309FFEC}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\imgui\misc\cpp">
       <UniqueIdentifier>{3B17A7F0-BBC0-5CEB-B332-37F5F6D5F8F9}</UniqueIdentifier>
@@ -247,56 +376,8 @@
     <Filter Include="ThirdParty\opencv2\core\utils">
       <UniqueIdentifier>{F4F9F283-0E45-5CFB-ACF0-FDA564E9ABCC}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\features2d\hal">
-      <UniqueIdentifier>{81B30DFA-31F1-5EEA-A8E9-C2F6CCFC61FC}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\cpu">
-      <UniqueIdentifier>{4200FFB8-155E-51A9-8E9A-7D0F9397BB44}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\fluid">
-      <UniqueIdentifier>{222FF08F-B592-5999-BF10-0FF036A1613D}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\gpu">
-      <UniqueIdentifier>{C2D7340A-B455-51A0-9F5B-1F7A2BD6C3AA}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\infer">
-      <UniqueIdentifier>{BD9E3D4B-5684-52E4-99A6-ADE8BB6BBC1B}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\oak">
-      <UniqueIdentifier>{F3F5609D-ACB7-579A-9AC4-EC80083277F6}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\ocl">
-      <UniqueIdentifier>{BBDED3C2-7746-58D5-A98D-8325ECCD1AA2}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\own">
-      <UniqueIdentifier>{D2C5C2A6-DA32-500B-B461-F30BEAFB19E5}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\plaidml">
-      <UniqueIdentifier>{CE87B71B-443D-522E-A8F9-5F00DC8E4037}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\pysrc">
-      <UniqueIdentifier>{572F0D56-E387-5E90-8639-809A378800CC}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\python">
-      <UniqueIdentifier>{17DA4F7D-6DF1-55C2-9CE1-DD8DFA5D0BF0}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\render">
-      <UniqueIdentifier>{20C1FB64-9C4C-5135-86A2-F2D91C214424}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\s11n">
-      <UniqueIdentifier>{FEDF2AE9-CDFD-5657-A9CE-36CEB17DEA7F}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\streaming">
-      <UniqueIdentifier>{5A1FFACC-388C-5833-BC97-860A584D93E4}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\util">
-      <UniqueIdentifier>{232D4B5B-3067-5955-8256-D5A92E76EC83}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\imgcodecs\legacy">
-      <UniqueIdentifier>{55644061-96A7-50C3-9FDA-FE0D465D07D8}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\imgproc\detail">
-      <UniqueIdentifier>{7AE7051E-0F1D-5675-8148-C6FA5D565DAE}</UniqueIdentifier>
+    <Filter Include="ThirdParty\opencv2\geometry\detail">
+      <UniqueIdentifier>{DC205077-1AD2-58BD-91F3-259C34A4C753}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\opencv2\imgproc\hal">
       <UniqueIdentifier>{17E3C8FC-DCF3-5E06-A24C-AEDE189C98A3}</UniqueIdentifier>
@@ -304,20 +385,14 @@
     <Filter Include="ThirdParty\opencv2\photo\legacy">
       <UniqueIdentifier>{C3233194-7460-560D-8E70-A4DE410D51D6}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\rgbd\detail">
-      <UniqueIdentifier>{86D6A00B-C11C-520A-BC66-17F32C87A1FA}</UniqueIdentifier>
+    <Filter Include="ThirdParty\vpl\preview\legacy">
+      <UniqueIdentifier>{873DF588-85DF-54D1-B0F5-96AD0F330620}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\stitching\detail">
-      <UniqueIdentifier>{F6239F0A-F6D0-565A-B92E-633677DA6960}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\strings\internal\str_format">
+      <UniqueIdentifier>{C44DE8B2-85F4-53E8-9CB7-EA7A0D08CE27}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\video\detail">
-      <UniqueIdentifier>{E2449D3E-130B-5458-A9E3-9D03938A79B1}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\video\legacy">
-      <UniqueIdentifier>{657AB63E-152D-50C4-8049-CCF381A488A9}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="ThirdParty\opencv2\videoio\legacy">
-      <UniqueIdentifier>{1550E128-A7AA-5878-9ED9-E65E7E17F35A}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\time\internal\cctz">
+      <UniqueIdentifier>{9EC35CD7-E798-5279-A6CD-49B4576DC818}</UniqueIdentifier>
     </Filter>
     <Filter Include="ThirdParty\libwebp2\src\common\filters">
       <UniqueIdentifier>{764E6273-5D47-5BAA-8134-E4FED7967CAE}</UniqueIdentifier>
@@ -364,11 +439,14 @@
     <Filter Include="ThirdParty\opencv2\core\parallel\backend">
       <UniqueIdentifier>{6D55B6E4-14BD-59E3-BA3E-2A9882DA482F}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\streaming\gstreamer">
-      <UniqueIdentifier>{809AB6E9-035D-5E5B-A4C9-783909778AFD}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\time\internal\cctz\include">
+      <UniqueIdentifier>{3B0EC2CC-EF4D-5D2C-9D41-77607CAB74A2}</UniqueIdentifier>
     </Filter>
-    <Filter Include="ThirdParty\opencv2\gapi\streaming\onevpl">
-      <UniqueIdentifier>{B65D668B-2865-53E3-A5F1-830004B66559}</UniqueIdentifier>
+    <Filter Include="ThirdParty\absl\time\internal\cctz\src">
+      <UniqueIdentifier>{8A9471FF-54F3-5CC8-B22F-3DBE753636F2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ThirdParty\absl\time\internal\cctz\include\cctz">
+      <UniqueIdentifier>{7ECA2505-94AD-58A7-9EDE-2A0A43E2AF0C}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
@@ -393,7 +471,19 @@
     <ClCompile Include="src\VideoPlayerApp.cpp">
       <Filter>App</Filter>
     </ClCompile>
+    <ClCompile Include="src\BatchWindow.cpp">
+      <Filter>Ui</Filter>
+    </ClCompile>
+    <ClCompile Include="src\EditorWindow.cpp">
+      <Filter>Ui</Filter>
+    </ClCompile>
     <ClCompile Include="src\NavigationOverlay.cpp">
+      <Filter>Ui</Filter>
+    </ClCompile>
+    <ClCompile Include="src\PrintWindow.cpp">
+      <Filter>Ui</Filter>
+    </ClCompile>
+    <ClCompile Include="src\SettingWindow.cpp">
       <Filter>Ui</Filter>
     </ClCompile>
     <ClCompile Include="src\AdditionalImageFormats.cpp">
@@ -433,6 +523,9 @@
       <Filter>Image</Filter>
     </ClCompile>
     <ClCompile Include="src\PackedImage.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
+    <ClCompile Include="src\PcxDecoder.cpp">
       <Filter>Image</Filter>
     </ClCompile>
     <ClCompile Include="src\PsdDecoder.cpp">
@@ -608,6 +701,9 @@
     <ClInclude Include="include\PackedImage.h">
       <Filter>Image</Filter>
     </ClInclude>
+    <ClInclude Include="include\PcxDecoder.h">
+      <Filter>Image</Filter>
+    </ClInclude>
     <ClInclude Include="include\PsdDecoder.h">
       <Filter>Image</Filter>
     </ClInclude>
@@ -695,6 +791,1326 @@
     <ClInclude Include="include\UpdateService.h">
       <Filter>Core</Filter>
     </ClInclude>
+    <ClInclude Include="include\absl\algorithm\algorithm.h">
+      <Filter>ThirdParty\absl\algorithm</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\algorithm\container.h">
+      <Filter>ThirdParty\absl\algorithm</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\attributes.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\call_once.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\casts.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\config.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\const_init.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\dynamic_annotations.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\fast_type_id.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\atomic_hook.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\atomic_hook_test_helper.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\cpu_detect.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\cycleclock.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\cycleclock_config.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\direct_mmap.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\dynamic_annotations.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\endian.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\errno_saver.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\exception_safety_testing.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\exception_testing.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\hardening.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\hide_ptr.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\iterator_traits.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\iterator_traits_test_helper.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\low_level_alloc.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\low_level_scheduling.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\nullability_traits.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\per_thread_tls.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\poison.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\pretty_function.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\raw_logging.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\scheduling_mode.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\scoped_set_env.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\spinlock.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\spinlock_wait.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\strerror.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\sysinfo.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\thread_identity.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\tracing.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\tsan_mutex_interface.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\unaligned_access.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\unscaledcycleclock.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\internal\unscaledcycleclock_config.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\log_severity.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\macros.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\no_destructor.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\nullability.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\optimization.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\options.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\policy_checks.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\port.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\prefetch.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\thread_annotations.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\base\throw_delegate.h">
+      <Filter>ThirdParty\absl\base</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\cleanup\cleanup.h">
+      <Filter>ThirdParty\absl\cleanup</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\cleanup\internal\cleanup.h">
+      <Filter>ThirdParty\absl\cleanup\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\btree_map.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\btree_set.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\btree_test.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\chunked_queue.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\fixed_array.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\flat_hash_map.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\flat_hash_set.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\hash_container_defaults.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\inlined_vector.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\btree.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\btree_container.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\chunked_queue.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\common.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\common_policy_traits.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\compressed_tuple.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\container_memory.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\hash_function_defaults.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\hash_generator_testing.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\hash_policy_testing.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\hash_policy_traits.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\hashtable_control_bytes.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\hashtable_debug.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\hashtable_debug_hooks.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\hashtablez_sampler.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\heterogeneous_lookup_testing.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\inlined_vector.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\layout.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\node_slot_policy.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\raw_hash_map.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\raw_hash_set.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\raw_hash_set_resize_impl.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\test_allocator.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\test_instance_tracker.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\tracked.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\unordered_map_constructor_test.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\unordered_map_lookup_test.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\unordered_map_members_test.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\unordered_map_modifiers_test.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\unordered_set_constructor_test.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\unordered_set_lookup_test.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\unordered_set_members_test.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\internal\unordered_set_modifiers_test.h">
+      <Filter>ThirdParty\absl\container\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\linked_hash_map.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\linked_hash_set.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\node_hash_map.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\container\node_hash_set.h">
+      <Filter>ThirdParty\absl\container</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\crc32c.h">
+      <Filter>ThirdParty\absl\crc</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\crc.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\crc32_x86_arm_combined_simd.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\crc32c.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\crc32c_inline.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\crc_cord_state.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\crc_internal.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\crc_memcpy.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\non_temporal_arm_intrinsics.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\non_temporal_memcpy.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\failure_signal_handler.h">
+      <Filter>ThirdParty\absl\debugging</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\address_is_readable.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\addresses.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\bounded_utf8_length_sequence.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\decode_rust_punycode.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\demangle.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\demangle_rust.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\elf_mem_image.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\examine_stack.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\stack_consumption.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\stacktrace_config.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\symbolize.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\utf8_for_code_point.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\vdso_support.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\leak_check.h">
+      <Filter>ThirdParty\absl\debugging</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\stacktrace.h">
+      <Filter>ThirdParty\absl\debugging</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\symbolize.h">
+      <Filter>ThirdParty\absl\debugging</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\commandlineflag.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\config.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\declare.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\flag.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\commandlineflag.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\flag.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\parse.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\path_util.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\private_handle_accessor.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\program_name.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\registry.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\sequence_lock.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\internal\usage.h">
+      <Filter>ThirdParty\absl\flags\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\marshalling.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\parse.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\reflection.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\usage.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\flags\usage_config.h">
+      <Filter>ThirdParty\absl\flags</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\any_invocable.h">
+      <Filter>ThirdParty\absl\functional</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\any_invocable_test.h">
+      <Filter>ThirdParty\absl\functional</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\bind_back.h">
+      <Filter>ThirdParty\absl\functional</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\bind_front.h">
+      <Filter>ThirdParty\absl\functional</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\function_ref.h">
+      <Filter>ThirdParty\absl\functional</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\internal\any_invocable.h">
+      <Filter>ThirdParty\absl\functional\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\internal\back_binder.h">
+      <Filter>ThirdParty\absl\functional\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\internal\front_binder.h">
+      <Filter>ThirdParty\absl\functional\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\internal\function_ref.h">
+      <Filter>ThirdParty\absl\functional\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\functional\overload.h">
+      <Filter>ThirdParty\absl\functional</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\hash\hash.h">
+      <Filter>ThirdParty\absl\hash</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\hash\hash_testing.h">
+      <Filter>ThirdParty\absl\hash</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\hash\internal\city.h">
+      <Filter>ThirdParty\absl\hash\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\hash\internal\hash.h">
+      <Filter>ThirdParty\absl\hash\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\hash\internal\hash_test.h">
+      <Filter>ThirdParty\absl\hash\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\hash\internal\spy_hash_state.h">
+      <Filter>ThirdParty\absl\hash\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\hash\internal\weakly_mixed_integer.h">
+      <Filter>ThirdParty\absl\hash\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\absl_check.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\absl_log.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\absl_vlog_is_on.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\check.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\die_if_null.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\flags.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\globals.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\initialize.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\append_truncated.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\check_impl.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\check_op.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\conditions.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\config.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\container.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\flags.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\fnmatch.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\globals.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\log_format.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\log_impl.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\log_message.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\log_sink_set.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\nullguard.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\nullstream.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\proto.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\strip.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\structured.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\structured_proto.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\test_actions.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\test_helpers.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\test_matchers.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\vlog_config.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\internal\voidify.h">
+      <Filter>ThirdParty\absl\log\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\log.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\log_entry.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\log_sink.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\log_sink_registry.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\log_streamer.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\scoped_mock_log.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\structured.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\log\vlog_is_on.h">
+      <Filter>ThirdParty\absl\log</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\memory\memory.h">
+      <Filter>ThirdParty\absl\memory</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\meta\internal\constexpr_testing.h">
+      <Filter>ThirdParty\absl\meta\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\meta\internal\requires.h">
+      <Filter>ThirdParty\absl\meta\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\meta\type_traits.h">
+      <Filter>ThirdParty\absl\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\numeric\bits.h">
+      <Filter>ThirdParty\absl\numeric</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\numeric\int128.h">
+      <Filter>ThirdParty\absl\numeric</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\numeric\internal\bits.h">
+      <Filter>ThirdParty\absl\numeric\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\numeric\internal\representation.h">
+      <Filter>ThirdParty\absl\numeric\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\profiling\hashtable.h">
+      <Filter>ThirdParty\absl\profiling</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\profiling\internal\exponential_biased.h">
+      <Filter>ThirdParty\absl\profiling\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\profiling\internal\periodic_sampler.h">
+      <Filter>ThirdParty\absl\profiling\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\profiling\internal\profile_builder.h">
+      <Filter>ThirdParty\absl\profiling\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\profiling\internal\sample_recorder.h">
+      <Filter>ThirdParty\absl\profiling\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\bernoulli_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\beta_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\bit_gen_ref.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\discrete_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\distributions.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\exponential_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\gaussian_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\chi_square.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\distribution_caller.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\distribution_test_util.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\entropy_pool.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\explicit_seed_seq.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\fast_uniform_bits.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\fastmath.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\generate_real.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\iostream_state_saver.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\mock_helpers.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\mock_overload_set.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\mock_validators.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\nanobenchmark.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\nonsecure_base.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\pcg_engine.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\platform.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\randen.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\randen_detect.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\randen_engine.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\randen_hwaes.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\randen_slow.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\randen_traits.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\salted_seed_seq.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\seed_material.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\sequence_urbg.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\traits.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\uniform_helper.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\internal\wide_multiply.h">
+      <Filter>ThirdParty\absl\random\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\log_uniform_int_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\mock_distributions.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\mocking_access.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\mocking_bit_gen.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\poisson_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\random.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\seed_gen_exception.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\seed_sequences.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\uniform_int_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\uniform_real_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\random\zipf_distribution.h">
+      <Filter>ThirdParty\absl\random</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\internal\status_internal.h">
+      <Filter>ThirdParty\absl\status\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\internal\status_matchers.h">
+      <Filter>ThirdParty\absl\status\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\internal\statusor_internal.h">
+      <Filter>ThirdParty\absl\status\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\status.h">
+      <Filter>ThirdParty\absl\status</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\status_builder.h">
+      <Filter>ThirdParty\absl\status</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\status_macros.h">
+      <Filter>ThirdParty\absl\status</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\status_matchers.h">
+      <Filter>ThirdParty\absl\status</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\status_payload_printer.h">
+      <Filter>ThirdParty\absl\status</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\status\statusor.h">
+      <Filter>ThirdParty\absl\status</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\ascii.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\charconv.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\charset.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\cord.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\cord_analysis.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\cord_buffer.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\cord_test_helpers.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\cordz_test_helpers.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\escaping.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\has_absl_stringify.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\has_ostream_operator.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\append_and_overwrite.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\charconv_bigint.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\charconv_parse.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_data_edge.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_internal.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_rep_btree.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_rep_btree_navigator.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_rep_btree_reader.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_rep_consume.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_rep_crc.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_rep_flat.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cord_rep_test_util.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cordz_functions.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cordz_handle.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cordz_info.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cordz_sample_token.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cordz_statistics.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cordz_update_scope.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\cordz_update_tracker.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\damerau_levenshtein_distance.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\escaping.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\escaping_test_common.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\generic_printer.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\generic_printer_internal.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\memutil.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\numbers_test_common.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\ostringstream.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\pow10_helper.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\resize_uninitialized.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_format\arg.h">
+      <Filter>ThirdParty\absl\strings\internal\str_format</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_format\bind.h">
+      <Filter>ThirdParty\absl\strings\internal\str_format</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_format\checker.h">
+      <Filter>ThirdParty\absl\strings\internal\str_format</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_format\constexpr_parser.h">
+      <Filter>ThirdParty\absl\strings\internal\str_format</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_format\extension.h">
+      <Filter>ThirdParty\absl\strings\internal\str_format</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_format\float_conversion.h">
+      <Filter>ThirdParty\absl\strings\internal\str_format</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_format\output.h">
+      <Filter>ThirdParty\absl\strings\internal\str_format</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_format\parser.h">
+      <Filter>ThirdParty\absl\strings\internal\str_format</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_join_internal.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\str_split_internal.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\string_constant.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\stringify_sink.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\stringify_stream.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\utf8.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\match.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\numbers.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\resize_and_overwrite.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\str_cat.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\str_format.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\str_join.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\str_replace.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\str_split.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\string_view.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\strip.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\substitute.h">
+      <Filter>ThirdParty\absl\strings</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\barrier.h">
+      <Filter>ThirdParty\absl\synchronization</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\blocking_counter.h">
+      <Filter>ThirdParty\absl\synchronization</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\create_thread_identity.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\futex.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\futex_waiter.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\graphcycles.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\kernel_timeout.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\per_thread_sem.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\pthread_waiter.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\sem_waiter.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\stdcpp_waiter.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\thread_pool.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\waiter.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\waiter_base.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\internal\win32_waiter.h">
+      <Filter>ThirdParty\absl\synchronization\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\mutex.h">
+      <Filter>ThirdParty\absl\synchronization</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\synchronization\notification.h">
+      <Filter>ThirdParty\absl\synchronization</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\civil_time.h">
+      <Filter>ThirdParty\absl\time</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\clock.h">
+      <Filter>ThirdParty\absl\time</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\clock_interface.h">
+      <Filter>ThirdParty\absl\time</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\include\cctz\civil_time.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\include\cctz</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\include\cctz\civil_time_detail.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\include\cctz</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\include\cctz\time_zone.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\include\cctz</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\include\cctz\zone_info_source.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\include\cctz</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\test_time_zone_names.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\time_zone_fixed.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\time_zone_if.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\time_zone_impl.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\time_zone_info.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\time_zone_libc.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\time_zone_name_win.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\time_zone_posix.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\cctz\src\tzfile.h">
+      <Filter>ThirdParty\absl\time\internal\cctz\src</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\internal\test_util.h">
+      <Filter>ThirdParty\absl\time\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\simulated_clock.h">
+      <Filter>ThirdParty\absl\time</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\time\time.h">
+      <Filter>ThirdParty\absl\time</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\any.h">
+      <Filter>ThirdParty\absl\types</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\any_span.h">
+      <Filter>ThirdParty\absl\types</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\compare.h">
+      <Filter>ThirdParty\absl\types</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\internal\any_span.h">
+      <Filter>ThirdParty\absl\types\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\internal\span.h">
+      <Filter>ThirdParty\absl\types\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\optional.h">
+      <Filter>ThirdParty\absl\types</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\optional_ref.h">
+      <Filter>ThirdParty\absl\types</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\source_location.h">
+      <Filter>ThirdParty\absl\types</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\span.h">
+      <Filter>ThirdParty\absl\types</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\types\variant.h">
+      <Filter>ThirdParty\absl\types</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\utility\utility.h">
+      <Filter>ThirdParty\absl\utility</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\Ambisonic2SRenderer.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\AMFXInput.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\AudioCapture.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\Capture.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\ChromaKey.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\ColorSpace.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\Component.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\ComponentCaps.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\CursorCapture.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\DisplayCapture.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGAudioConverter.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGAudioDecoder.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGAudioEncoder.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGComponents.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGEncoderAV1.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGEncoderH264.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGEncoderHEVC.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGFileDemuxer.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGFileMuxer.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FFMPEGVideoDecoder.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\FRC.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\HQScaler.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\MediaSource.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\PreAnalysis.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\PreProcessing.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\SupportedCodecs.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\VideoCapture.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\VideoConverter.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\VideoDecoderUVD.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\VideoEncoderAV1.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\VideoEncoderHEVC.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\VideoEncoderVCE.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\VideoStitch.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\VQEnhancer.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\components\ZCamLiveStream.h">
+      <Filter>ThirdParty\AMF\components</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\AudioBuffer.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Buffer.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Compute.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\ComputeFactory.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Context.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\CurrentTime.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\D3D12AMF.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Data.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Debug.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Dump.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Factory.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Interface.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Plane.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Platform.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\PropertyStorage.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\PropertyStorageEx.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Result.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Surface.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Trace.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Variant.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\AMF\core\Version.h">
+      <Filter>ThirdParty\AMF\core</Filter>
+    </ClInclude>
     <ClInclude Include="include\aom\aom.h">
       <Filter>ThirdParty\aom</Filter>
     </ClInclude>
@@ -737,8 +2153,122 @@
     <ClInclude Include="include\avif\avif_cxx.h">
       <Filter>ThirdParty\libavif</Filter>
     </ClInclude>
+    <ClInclude Include="include\brotli\decode.h">
+      <Filter>ThirdParty\brotli</Filter>
+    </ClInclude>
+    <ClInclude Include="include\brotli\encode.h">
+      <Filter>ThirdParty\brotli</Filter>
+    </ClInclude>
+    <ClInclude Include="include\brotli\port.h">
+      <Filter>ThirdParty\brotli</Filter>
+    </ClInclude>
+    <ClInclude Include="include\brotli\shared_dictionary.h">
+      <Filter>ThirdParty\brotli</Filter>
+    </ClInclude>
+    <ClInclude Include="include\brotli\types.h">
+      <Filter>ThirdParty\brotli</Filter>
+    </ClInclude>
     <ClInclude Include="include\bzlib.h">
       <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl2.hpp">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_d3d10.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_d3d11.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_dx9_media_sharing.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_dx9_media_sharing_intel.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_egl.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_ext.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_ext_intel.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_function_types.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_gl.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_gl_ext.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_half.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_icd.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_layer.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_platform.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_va_api_media_sharing_intel.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\cl_version.h">
+      <Filter>ThirdParty\CL</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Context.h">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Context.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Detail.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Device.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Error.h">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Error.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\ErrorCodes.h">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Event.h">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Event.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\File.h">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\File.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\InteropContext.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Platform.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Utils.h">
+      <Filter>ThirdParty\CL\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CL\Utils\Utils.hpp">
+      <Filter>ThirdParty\CL\Utils</Filter>
     </ClInclude>
     <ClInclude Include="include\dav1d\common.h">
       <Filter>ThirdParty\dav1d</Filter>
@@ -757,6 +2287,18 @@
     </ClInclude>
     <ClInclude Include="include\dav1d\version.h">
       <Filter>ThirdParty\dav1d</Filter>
+    </ClInclude>
+    <ClInclude Include="include\DirectXCollision.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\DirectXColors.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\DirectXMath.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\DirectXPackedVector.h">
+      <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
     <ClInclude Include="include\DirectXTex.h">
       <Filter>ThirdParty\single-header</Filter>
@@ -890,6 +2432,15 @@
     <ClInclude Include="include\exiv2\xmpsidecar.hpp">
       <Filter>ThirdParty\exiv2</Filter>
     </ClInclude>
+    <ClInclude Include="include\expat.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\expat_config.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\expat_external.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
     <ClInclude Include="include\ffmpeg\libavcodec\ac3_parser.h">
       <Filter>ThirdParty\ffmpeg\libavcodec</Filter>
     </ClInclude>
@@ -949,30 +2500,6 @@
     </ClInclude>
     <ClInclude Include="include\ffmpeg\libavcodec\vorbis_parser.h">
       <Filter>ThirdParty\ffmpeg\libavcodec</Filter>
-    </ClInclude>
-    <ClInclude Include="include\ffmpeg\libavdevice\avdevice.h">
-      <Filter>ThirdParty\ffmpeg\libavdevice</Filter>
-    </ClInclude>
-    <ClInclude Include="include\ffmpeg\libavdevice\version.h">
-      <Filter>ThirdParty\ffmpeg\libavdevice</Filter>
-    </ClInclude>
-    <ClInclude Include="include\ffmpeg\libavdevice\version_major.h">
-      <Filter>ThirdParty\ffmpeg\libavdevice</Filter>
-    </ClInclude>
-    <ClInclude Include="include\ffmpeg\libavfilter\avfilter.h">
-      <Filter>ThirdParty\ffmpeg\libavfilter</Filter>
-    </ClInclude>
-    <ClInclude Include="include\ffmpeg\libavfilter\buffersink.h">
-      <Filter>ThirdParty\ffmpeg\libavfilter</Filter>
-    </ClInclude>
-    <ClInclude Include="include\ffmpeg\libavfilter\buffersrc.h">
-      <Filter>ThirdParty\ffmpeg\libavfilter</Filter>
-    </ClInclude>
-    <ClInclude Include="include\ffmpeg\libavfilter\version.h">
-      <Filter>ThirdParty\ffmpeg\libavfilter</Filter>
-    </ClInclude>
-    <ClInclude Include="include\ffmpeg\libavfilter\version_major.h">
-      <Filter>ThirdParty\ffmpeg\libavfilter</Filter>
     </ClInclude>
     <ClInclude Include="include\ffmpeg\libavformat\avformat.h">
       <Filter>ThirdParty\ffmpeg\libavformat</Filter>
@@ -1098,6 +2625,9 @@
       <Filter>ThirdParty\ffmpeg\libavutil</Filter>
     </ClInclude>
     <ClInclude Include="include\ffmpeg\libavutil\frame.h">
+      <Filter>ThirdParty\ffmpeg\libavutil</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ffmpeg\libavutil\gain_map.h">
       <Filter>ThirdParty\ffmpeg\libavutil</Filter>
     </ClInclude>
     <ClInclude Include="include\ffmpeg\libavutil\hash.h">
@@ -1280,10 +2810,340 @@
     <ClInclude Include="include\ffmpeg\libswscale\version_major.h">
       <Filter>ThirdParty\ffmpeg\libswscale</Filter>
     </ClInclude>
+    <ClInclude Include="include\ffnvcodec\dynlink_cuviddec.h">
+      <Filter>ThirdParty\ffnvcodec</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ffnvcodec\dynlink_loader.h">
+      <Filter>ThirdParty\ffnvcodec</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ffnvcodec\dynlink_nvcuvid.h">
+      <Filter>ThirdParty\ffnvcodec</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ffnvcodec\nvEncodeAPI.h">
+      <Filter>ThirdParty\ffnvcodec</Filter>
+    </ClInclude>
+    <ClInclude Include="include\fmt123.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\abort.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\aligned_allocator.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\auto_tune.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\base.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\bit_set.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\cache_control.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\detect_compiler_arch.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\detect_targets.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\foreach_target.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\highway.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\highway_export.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\nanobenchmark.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\arm_neon-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\arm_sve-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\emu128-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\generic_ops-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\inside-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\loongarch_lasx-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\loongarch_lsx-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\ppc_vsx-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\rvv-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\scalar-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\set_macros-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\shared-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\wasm_128-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\x86_128-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\x86_256-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\x86_512-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\ops\x86_avx3-inl.h">
+      <Filter>ThirdParty\hwy\ops</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\per_target.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\print-inl.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\print.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\profiler.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\robust_statistics.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\targets.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\timer-inl.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\timer.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\hwy\x86_cpuid.h">
+      <Filter>ThirdParty\hwy</Filter>
+    </ClInclude>
     <ClInclude Include="include\IconContainers.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
+    <ClInclude Include="include\iconv.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ilbc.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ilbc_export.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
     <ClInclude Include="include\ImageAssetCache.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\half.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\halfFunction.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\halfLimits.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathBox.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathBoxAlgo.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathColor.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathColorAlgo.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathConfig.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathEuler.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathExport.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathForward.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathFrame.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathFrustum.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathFrustumTest.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathFun.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathGL.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathGLU.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathInt64.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathInterval.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathLine.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathLineAlgo.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathMath.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathMatrix.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathMatrixAlgo.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathNamespace.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathPlane.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathPlatform.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathQuat.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathRandom.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathRoots.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathShear.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathSphere.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathTypeTraits.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathVec.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Imath\ImathVecAlgo.h">
+      <Filter>ThirdParty\Imath</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ini.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\INIReader.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_cm.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_compiler.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_config.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_debug.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_dll.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_export_cmake.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_fix.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_getopt.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_icc.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_image.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_init.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_log.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_malloc.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_math.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_seq.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_stream.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_string.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_thread.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_tmr.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_tvp.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_types.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jas_version.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jasper\jasper.h">
+      <Filter>ThirdParty\jasper</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jconfig.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jerror.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jmorecfg.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\jpeglib.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
     <ClInclude Include="include\jxl\cms.h">
@@ -1358,11 +3218,17 @@
     <ClInclude Include="include\lcms2_plugin.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
+    <ClInclude Include="include\libcharset.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
     <ClInclude Include="include\libde265\de265-version.h">
       <Filter>ThirdParty\libde265</Filter>
     </ClInclude>
     <ClInclude Include="include\libde265\de265.h">
       <Filter>ThirdParty\libde265</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libdeflate.h">
+      <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
     <ClInclude Include="include\libheif\heif.h">
       <Filter>ThirdParty\libheif</Filter>
@@ -1451,6 +3317,72 @@
     <ClInclude Include="include\liblepton.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
+    <ClInclude Include="include\libmodplug\it_defs.h">
+      <Filter>ThirdParty\libmodplug</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libmodplug\modplug.h">
+      <Filter>ThirdParty\libmodplug</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libmodplug\sndfile.h">
+      <Filter>ThirdParty\libmodplug</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libmodplug\stdafx.h">
+      <Filter>ThirdParty\libmodplug</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\BuildSettings.hpp">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt.hpp">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_config.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_ext.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_ext.hpp">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_stream_callbacks_buffer.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_stream_callbacks_fd.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_stream_callbacks_file.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_stream_callbacks_file_mingw.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_stream_callbacks_file_msvcrt.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_stream_callbacks_file_posix.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_stream_callbacks_file_posix_lfs64.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\libopenmpt_version.h">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libopenmpt\PlatformFixes.hpp">
+      <Filter>ThirdParty\libopenmpt</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libpng16\png.h">
+      <Filter>ThirdParty\libpng16</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libpng16\pngconf.h">
+      <Filter>ThirdParty\libpng16</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libpng16\pnglibconf.h">
+      <Filter>ThirdParty\libpng16</Filter>
+    </ClInclude>
     <ClInclude Include="include\libraw\libraw.h">
       <Filter>ThirdParty\libraw</Filter>
     </ClInclude>
@@ -1511,7 +3443,19 @@
     <ClInclude Include="include\libwebp2\src\common\integral.h">
       <Filter>ThirdParty\libwebp2\src\common</Filter>
     </ClInclude>
+    <ClInclude Include="include\libwebp2\src\common\lossless\calic.h">
+      <Filter>ThirdParty\libwebp2\src\common\lossless</Filter>
+    </ClInclude>
     <ClInclude Include="include\libwebp2\src\common\lossless\color_cache.h">
+      <Filter>ThirdParty\libwebp2\src\common\lossless</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libwebp2\src\common\lossless\plane.h">
+      <Filter>ThirdParty\libwebp2\src\common\lossless</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libwebp2\src\common\lossless\scp.h">
+      <Filter>ThirdParty\libwebp2\src\common\lossless</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libwebp2\src\common\lossless\transforms.h">
       <Filter>ThirdParty\libwebp2\src\common\lossless</Filter>
     </ClInclude>
     <ClInclude Include="include\libwebp2\src\common\lossy\block.h">
@@ -1787,6 +3731,144 @@
     <ClInclude Include="include\libwebp2\src\wp2\format_constants.h">
       <Filter>ThirdParty\libwebp2\src\wp2</Filter>
     </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\c14n.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\catalog.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\chvalid.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\debugXML.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\dict.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\encoding.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\entities.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\globals.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\hash.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\HTMLparser.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\HTMLtree.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\list.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\nanoftp.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\nanohttp.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\parser.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\parserInternals.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\pattern.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\relaxng.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\SAX.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\SAX2.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\schemasInternals.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\schematron.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\threads.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\tree.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\uri.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\valid.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xinclude.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xlink.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlautomata.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlerror.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlexports.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlIO.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlmemory.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlmodule.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlreader.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlregexp.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlsave.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlschemas.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlschemastypes.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlstring.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlunicode.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlversion.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xmlwriter.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xpath.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xpathInternals.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
+    <ClInclude Include="include\libxml2\libxml\xpointer.h">
+      <Filter>ThirdParty\libxml2\libxml</Filter>
+    </ClInclude>
     <ClInclude Include="include\libyuv.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
@@ -1865,8 +3947,59 @@
     <ClInclude Include="include\libyuv\video_common.h">
       <Filter>ThirdParty\libyuv</Filter>
     </ClInclude>
+    <ClInclude Include="include\localcharset.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
     <ClInclude Include="include\lunasvg.h">
       <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lunasvg\lunasvg.h">
+      <Filter>ThirdParty\lunasvg</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\base.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\bcj.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\block.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\check.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\container.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\delta.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\filter.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\hardware.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\index.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\index_hash.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\lzma12.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\stream_flags.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\version.h">
+      <Filter>ThirdParty\lzma</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lzma\vli.h">
+      <Filter>ThirdParty\lzma</Filter>
     </ClInclude>
     <ClInclude Include="include\minizip\crypt.h">
       <Filter>ThirdParty\minizip</Filter>
@@ -1875,6 +4008,9 @@
       <Filter>ThirdParty\minizip</Filter>
     </ClInclude>
     <ClInclude Include="include\minizip\ioapi.h">
+      <Filter>ThirdParty\minizip</Filter>
+    </ClInclude>
+    <ClInclude Include="include\minizip\iowin32.h">
       <Filter>ThirdParty\minizip</Filter>
     </ClInclude>
     <ClInclude Include="include\minizip\mztools.h">
@@ -1886,44 +4022,17 @@
     <ClInclude Include="include\minizip\zip.h">
       <Filter>ThirdParty\minizip</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\bgsegm.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
+    <ClInclude Include="include\mpg123.h">
+      <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\bioinspired.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
+    <ClInclude Include="include\ogg\config_types.h">
+      <Filter>ThirdParty\ogg</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\bioinspired\bioinspired.hpp">
-      <Filter>ThirdParty\opencv2\bioinspired</Filter>
+    <ClInclude Include="include\ogg\ogg.h">
+      <Filter>ThirdParty\ogg</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\bioinspired\retina.hpp">
-      <Filter>ThirdParty\opencv2\bioinspired</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\bioinspired\retinafasttonemapping.hpp">
-      <Filter>ThirdParty\opencv2\bioinspired</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\bioinspired\transientareassegmentationmodule.hpp">
-      <Filter>ThirdParty\opencv2\bioinspired</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\calib3d.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\calib3d\calib3d.hpp">
-      <Filter>ThirdParty\opencv2\calib3d</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\calib3d\calib3d_c.h">
-      <Filter>ThirdParty\opencv2\calib3d</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\ccalib.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\ccalib\multicalib.hpp">
-      <Filter>ThirdParty\opencv2\ccalib</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\ccalib\omnidir.hpp">
-      <Filter>ThirdParty\opencv2\ccalib</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\ccalib\randpattern.hpp">
-      <Filter>ThirdParty\opencv2\ccalib</Filter>
+    <ClInclude Include="include\ogg\os_types.h">
+      <Filter>ThirdParty\ogg</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\core.hpp">
       <Filter>ThirdParty\opencv2</Filter>
@@ -1947,9 +4056,6 @@
       <Filter>ThirdParty\opencv2\core</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\core\core.hpp">
-      <Filter>ThirdParty\opencv2\core</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\core\core_c.h">
       <Filter>ThirdParty\opencv2\core</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\core\cv_cpu_dispatch.h">
@@ -1991,7 +4097,13 @@
     <ClInclude Include="include\opencv2\core\eigen.hpp">
       <Filter>ThirdParty\opencv2\core</Filter>
     </ClInclude>
+    <ClInclude Include="include\opencv2\core\exception.hpp">
+      <Filter>ThirdParty\opencv2\core</Filter>
+    </ClInclude>
     <ClInclude Include="include\opencv2\core\fast_math.hpp">
+      <Filter>ThirdParty\opencv2\core</Filter>
+    </ClInclude>
+    <ClInclude Include="include\opencv2\core\fwddecl.hpp">
       <Filter>ThirdParty\opencv2\core</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\core\hal\hal.hpp">
@@ -2087,9 +4199,6 @@
     <ClInclude Include="include\opencv2\core\optim.hpp">
       <Filter>ThirdParty\opencv2\core</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\core\ovx.hpp">
-      <Filter>ThirdParty\opencv2\core</Filter>
-    </ClInclude>
     <ClInclude Include="include\opencv2\core\parallel\backend\parallel_for.openmp.hpp">
       <Filter>ThirdParty\opencv2\core\parallel\backend</Filter>
     </ClInclude>
@@ -2117,16 +4226,10 @@
     <ClInclude Include="include\opencv2\core\softfloat.hpp">
       <Filter>ThirdParty\opencv2\core</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\core\sse_utils.hpp">
-      <Filter>ThirdParty\opencv2\core</Filter>
-    </ClInclude>
     <ClInclude Include="include\opencv2\core\traits.hpp">
       <Filter>ThirdParty\opencv2\core</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\core\types.hpp">
-      <Filter>ThirdParty\opencv2\core</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\core\types_c.h">
       <Filter>ThirdParty\opencv2\core</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\core\utility.hpp">
@@ -2170,15 +4273,6 @@
     </ClInclude>
     <ClInclude Include="include\opencv2\cvconfig.h">
       <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\features2d.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\features2d\features2d.hpp">
-      <Filter>ThirdParty\opencv2\features2d</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\features2d\hal\interface.h">
-      <Filter>ThirdParty\opencv2\features2d\hal</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\flann.hpp">
       <Filter>ThirdParty\opencv2</Filter>
@@ -2288,320 +4382,26 @@
     <ClInclude Include="include\opencv2\flann\timer.h">
       <Filter>ThirdParty\opencv2\flann</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\fuzzy.hpp">
+    <ClInclude Include="include\opencv2\geometry.hpp">
       <Filter>ThirdParty\opencv2</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\fuzzy\fuzzy_F0_math.hpp">
-      <Filter>ThirdParty\opencv2\fuzzy</Filter>
+    <ClInclude Include="include\opencv2\geometry\2d.hpp">
+      <Filter>ThirdParty\opencv2\geometry</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\fuzzy\fuzzy_F1_math.hpp">
-      <Filter>ThirdParty\opencv2\fuzzy</Filter>
+    <ClInclude Include="include\opencv2\geometry\3d.hpp">
+      <Filter>ThirdParty\opencv2\geometry</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\fuzzy\fuzzy_image.hpp">
-      <Filter>ThirdParty\opencv2\fuzzy</Filter>
+    <ClInclude Include="include\opencv2\geometry\detail\gcgraph.hpp">
+      <Filter>ThirdParty\opencv2\geometry\detail</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\fuzzy\types.hpp">
-      <Filter>ThirdParty\opencv2\fuzzy</Filter>
+    <ClInclude Include="include\opencv2\geometry\detail\optimizer.hpp">
+      <Filter>ThirdParty\opencv2\geometry\detail</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\gapi.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
+    <ClInclude Include="include\opencv2\geometry\mst.hpp">
+      <Filter>ThirdParty\opencv2\geometry</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\core.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\cpu\core.hpp">
-      <Filter>ThirdParty\opencv2\gapi\cpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\cpu\gcpukernel.hpp">
-      <Filter>ThirdParty\opencv2\gapi\cpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\cpu\imgproc.hpp">
-      <Filter>ThirdParty\opencv2\gapi\cpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\cpu\ot.hpp">
-      <Filter>ThirdParty\opencv2\gapi\cpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\cpu\stereo.hpp">
-      <Filter>ThirdParty\opencv2\gapi\cpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\cpu\video.hpp">
-      <Filter>ThirdParty\opencv2\gapi\cpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\fluid\core.hpp">
-      <Filter>ThirdParty\opencv2\gapi\fluid</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\fluid\gfluidbuffer.hpp">
-      <Filter>ThirdParty\opencv2\gapi\fluid</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\fluid\gfluidkernel.hpp">
-      <Filter>ThirdParty\opencv2\gapi\fluid</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\fluid\imgproc.hpp">
-      <Filter>ThirdParty\opencv2\gapi\fluid</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\garg.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\garray.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gasync_context.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gcall.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gcommon.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gcompiled.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gcompiled_async.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gcompoundkernel.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gcomputation.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gcomputation_async.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gframe.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gkernel.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gmat.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gmetaarg.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gopaque.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gproto.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gpu\core.hpp">
-      <Filter>ThirdParty\opencv2\gapi\gpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gpu\ggpukernel.hpp">
-      <Filter>ThirdParty\opencv2\gapi\gpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gpu\imgproc.hpp">
-      <Filter>ThirdParty\opencv2\gapi\gpu</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gscalar.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gstreaming.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gtransform.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gtype_traits.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\gtyped.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\imgproc.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer\bindings_ie.hpp">
-      <Filter>ThirdParty\opencv2\gapi\infer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer\bindings_onnx.hpp">
-      <Filter>ThirdParty\opencv2\gapi\infer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer\bindings_ov.hpp">
-      <Filter>ThirdParty\opencv2\gapi\infer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer\ie.hpp">
-      <Filter>ThirdParty\opencv2\gapi\infer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer\onnx.hpp">
-      <Filter>ThirdParty\opencv2\gapi\infer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer\ov.hpp">
-      <Filter>ThirdParty\opencv2\gapi\infer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer\parsers.hpp">
-      <Filter>ThirdParty\opencv2\gapi\infer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\infer\workload_type.hpp">
-      <Filter>ThirdParty\opencv2\gapi\infer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\media.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\oak\infer.hpp">
-      <Filter>ThirdParty\opencv2\gapi\oak</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\oak\oak.hpp">
-      <Filter>ThirdParty\opencv2\gapi\oak</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\ocl\core.hpp">
-      <Filter>ThirdParty\opencv2\gapi\ocl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\ocl\goclkernel.hpp">
-      <Filter>ThirdParty\opencv2\gapi\ocl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\ocl\imgproc.hpp">
-      <Filter>ThirdParty\opencv2\gapi\ocl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\opencv_includes.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\operators.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\ot.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\own\assert.hpp">
-      <Filter>ThirdParty\opencv2\gapi\own</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\own\convert.hpp">
-      <Filter>ThirdParty\opencv2\gapi\own</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\own\cvdefs.hpp">
-      <Filter>ThirdParty\opencv2\gapi\own</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\own\exports.hpp">
-      <Filter>ThirdParty\opencv2\gapi\own</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\own\mat.hpp">
-      <Filter>ThirdParty\opencv2\gapi\own</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\own\saturate.hpp">
-      <Filter>ThirdParty\opencv2\gapi\own</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\own\scalar.hpp">
-      <Filter>ThirdParty\opencv2\gapi\own</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\own\types.hpp">
-      <Filter>ThirdParty\opencv2\gapi\own</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\plaidml\core.hpp">
-      <Filter>ThirdParty\opencv2\gapi\plaidml</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\plaidml\gplaidmlkernel.hpp">
-      <Filter>ThirdParty\opencv2\gapi\plaidml</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\plaidml\plaidml.hpp">
-      <Filter>ThirdParty\opencv2\gapi\plaidml</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\pysrc\python_stream_source.hpp">
-      <Filter>ThirdParty\opencv2\gapi\pysrc</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\python\python.hpp">
-      <Filter>ThirdParty\opencv2\gapi\python</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\render.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\render\render.hpp">
-      <Filter>ThirdParty\opencv2\gapi\render</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\render\render_types.hpp">
-      <Filter>ThirdParty\opencv2\gapi\render</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\rmat.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\s11n.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\s11n\base.hpp">
-      <Filter>ThirdParty\opencv2\gapi\s11n</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\stereo.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\cap.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\desync.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\format.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\gstreamer\gstreamerpipeline.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming\gstreamer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\gstreamer\gstreamersource.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming\gstreamer</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\meta.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\onevpl\accel_types.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming\onevpl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\onevpl\cfg_params.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming\onevpl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\onevpl\data_provider_interface.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming\onevpl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\onevpl\default.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming\onevpl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\onevpl\device_selector_interface.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming\onevpl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\onevpl\source.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming\onevpl</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\queue_source.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\source.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\streaming\sync.hpp">
-      <Filter>ThirdParty\opencv2\gapi\streaming</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\util\any.hpp">
-      <Filter>ThirdParty\opencv2\gapi\util</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\util\compiler_hints.hpp">
-      <Filter>ThirdParty\opencv2\gapi\util</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\util\copy_through_move.hpp">
-      <Filter>ThirdParty\opencv2\gapi\util</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\util\optional.hpp">
-      <Filter>ThirdParty\opencv2\gapi\util</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\util\throw.hpp">
-      <Filter>ThirdParty\opencv2\gapi\util</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\util\type_traits.hpp">
-      <Filter>ThirdParty\opencv2\gapi\util</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\util\util.hpp">
-      <Filter>ThirdParty\opencv2\gapi\util</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\util\variant.hpp">
-      <Filter>ThirdParty\opencv2\gapi\util</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\gapi\video.hpp">
-      <Filter>ThirdParty\opencv2\gapi</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\hfs.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
+    <ClInclude Include="include\opencv2\geometry\segment.hpp">
+      <Filter>ThirdParty\opencv2\geometry</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\highgui.hpp">
       <Filter>ThirdParty\opencv2</Filter>
@@ -2609,32 +4409,8 @@
     <ClInclude Include="include\opencv2\highgui\highgui.hpp">
       <Filter>ThirdParty\opencv2\highgui</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\highgui\highgui_c.h">
+    <ClInclude Include="include\opencv2\highgui\highgui_winrt.hpp">
       <Filter>ThirdParty\opencv2\highgui</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\img_hash.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\img_hash\average_hash.hpp">
-      <Filter>ThirdParty\opencv2\img_hash</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\img_hash\block_mean_hash.hpp">
-      <Filter>ThirdParty\opencv2\img_hash</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\img_hash\color_moment_hash.hpp">
-      <Filter>ThirdParty\opencv2\img_hash</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\img_hash\img_hash_base.hpp">
-      <Filter>ThirdParty\opencv2\img_hash</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\img_hash\marr_hildreth_hash.hpp">
-      <Filter>ThirdParty\opencv2\img_hash</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\img_hash\phash.hpp">
-      <Filter>ThirdParty\opencv2\img_hash</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\img_hash\radial_variance_hash.hpp">
-      <Filter>ThirdParty\opencv2\img_hash</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\imgcodecs.hpp">
       <Filter>ThirdParty\opencv2</Filter>
@@ -2642,14 +4418,8 @@
     <ClInclude Include="include\opencv2\imgcodecs\imgcodecs.hpp">
       <Filter>ThirdParty\opencv2\imgcodecs</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\imgcodecs\imgcodecs_c.h">
-      <Filter>ThirdParty\opencv2\imgcodecs</Filter>
-    </ClInclude>
     <ClInclude Include="include\opencv2\imgcodecs\ios.h">
       <Filter>ThirdParty\opencv2\imgcodecs</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\imgcodecs\legacy\constants_c.h">
-      <Filter>ThirdParty\opencv2\imgcodecs\legacy</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\imgcodecs\macosx.h">
       <Filter>ThirdParty\opencv2\imgcodecs</Filter>
@@ -2660,12 +4430,6 @@
     <ClInclude Include="include\opencv2\imgproc\bindings.hpp">
       <Filter>ThirdParty\opencv2\imgproc</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\imgproc\detail\gcgraph.hpp">
-      <Filter>ThirdParty\opencv2\imgproc\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\imgproc\detail\legacy.hpp">
-      <Filter>ThirdParty\opencv2\imgproc\detail</Filter>
-    </ClInclude>
     <ClInclude Include="include\opencv2\imgproc\hal\hal.hpp">
       <Filter>ThirdParty\opencv2\imgproc\hal</Filter>
     </ClInclude>
@@ -2675,65 +4439,17 @@
     <ClInclude Include="include\opencv2\imgproc\imgproc.hpp">
       <Filter>ThirdParty\opencv2\imgproc</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\imgproc\imgproc_c.h">
-      <Filter>ThirdParty\opencv2\imgproc</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\imgproc\segmentation.hpp">
-      <Filter>ThirdParty\opencv2\imgproc</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\imgproc\types_c.h">
-      <Filter>ThirdParty\opencv2\imgproc</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\intensity_transform.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\line_descriptor.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\line_descriptor\descriptor.hpp">
-      <Filter>ThirdParty\opencv2\line_descriptor</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\ml.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\ml\ml.hpp">
-      <Filter>ThirdParty\opencv2\ml</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\ml\ml.inl.hpp">
-      <Filter>ThirdParty\opencv2\ml</Filter>
-    </ClInclude>
     <ClInclude Include="include\opencv2\opencv.hpp">
       <Filter>ThirdParty\opencv2</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\opencv_modules.hpp">
       <Filter>ThirdParty\opencv2</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\optflow.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\optflow\motempl.hpp">
-      <Filter>ThirdParty\opencv2\optflow</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\optflow\pcaflow.hpp">
-      <Filter>ThirdParty\opencv2\optflow</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\optflow\rlofflow.hpp">
-      <Filter>ThirdParty\opencv2\optflow</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\optflow\sparse_matching_gpc.hpp">
-      <Filter>ThirdParty\opencv2\optflow</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\phase_unwrapping.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\phase_unwrapping\histogramphaseunwrapping.hpp">
-      <Filter>ThirdParty\opencv2\phase_unwrapping</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\phase_unwrapping\phase_unwrapping.hpp">
-      <Filter>ThirdParty\opencv2\phase_unwrapping</Filter>
-    </ClInclude>
     <ClInclude Include="include\opencv2\photo.hpp">
       <Filter>ThirdParty\opencv2</Filter>
+    </ClInclude>
+    <ClInclude Include="include\opencv2\photo\ccm.hpp">
+      <Filter>ThirdParty\opencv2\photo</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\photo\legacy\constants_c.h">
       <Filter>ThirdParty\opencv2\photo\legacy</Filter>
@@ -2741,440 +4457,533 @@
     <ClInclude Include="include\opencv2\photo\photo.hpp">
       <Filter>ThirdParty\opencv2\photo</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\plot.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\quality.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\quality\quality_utils.hpp">
-      <Filter>ThirdParty\opencv2\quality</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\quality\qualitybase.hpp">
-      <Filter>ThirdParty\opencv2\quality</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\quality\qualitybrisque.hpp">
-      <Filter>ThirdParty\opencv2\quality</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\quality\qualitygmsd.hpp">
-      <Filter>ThirdParty\opencv2\quality</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\quality\qualitymse.hpp">
-      <Filter>ThirdParty\opencv2\quality</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\quality\qualitypsnr.hpp">
-      <Filter>ThirdParty\opencv2\quality</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\quality\qualityssim.hpp">
-      <Filter>ThirdParty\opencv2\quality</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rapid.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\map.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mapaffine.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mapper.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mappergradaffine.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mappergradeuclid.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mappergradproj.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mappergradshift.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mappergradsimilar.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mapperpyramid.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mapprojec.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\reg\mapshift.hpp">
-      <Filter>ThirdParty\opencv2\reg</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\colored_kinfu.hpp">
-      <Filter>ThirdParty\opencv2\rgbd</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\depth.hpp">
-      <Filter>ThirdParty\opencv2\rgbd</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\detail\pose_graph.hpp">
-      <Filter>ThirdParty\opencv2\rgbd\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\dynafu.hpp">
-      <Filter>ThirdParty\opencv2\rgbd</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\intrinsics.hpp">
-      <Filter>ThirdParty\opencv2\rgbd</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\kinfu.hpp">
-      <Filter>ThirdParty\opencv2\rgbd</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\large_kinfu.hpp">
-      <Filter>ThirdParty\opencv2\rgbd</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\linemod.hpp">
-      <Filter>ThirdParty\opencv2\rgbd</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\rgbd\volume.hpp">
-      <Filter>ThirdParty\opencv2\rgbd</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\saliency.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\saliency\saliencyBaseClasses.hpp">
-      <Filter>ThirdParty\opencv2\saliency</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\saliency\saliencySpecializedClasses.hpp">
-      <Filter>ThirdParty\opencv2\saliency</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\shape.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\shape\emdL1.hpp">
-      <Filter>ThirdParty\opencv2\shape</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\shape\hist_cost.hpp">
-      <Filter>ThirdParty\opencv2\shape</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\shape\shape.hpp">
-      <Filter>ThirdParty\opencv2\shape</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\shape\shape_distance.hpp">
-      <Filter>ThirdParty\opencv2\shape</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\shape\shape_transformer.hpp">
-      <Filter>ThirdParty\opencv2\shape</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\signal.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\signal\signal_resample.hpp">
-      <Filter>ThirdParty\opencv2\signal</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stereo.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stereo\descriptor.hpp">
-      <Filter>ThirdParty\opencv2\stereo</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stereo\quasi_dense_stereo.hpp">
-      <Filter>ThirdParty\opencv2\stereo</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stereo\stereo.hpp">
-      <Filter>ThirdParty\opencv2\stereo</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\autocalib.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\blenders.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\camera.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\exposure_compensate.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\matchers.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\motion_estimators.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\seam_finders.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\timelapsers.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\util.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\util_inl.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\warpers.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\detail\warpers_inl.hpp">
-      <Filter>ThirdParty\opencv2\stitching\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\stitching\warpers.hpp">
-      <Filter>ThirdParty\opencv2\stitching</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\structured_light.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\structured_light\graycodepattern.hpp">
-      <Filter>ThirdParty\opencv2\structured_light</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\structured_light\sinusoidalpattern.hpp">
-      <Filter>ThirdParty\opencv2\structured_light</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\structured_light\structured_light.hpp">
-      <Filter>ThirdParty\opencv2\structured_light</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\superres.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\superres\optical_flow.hpp">
-      <Filter>ThirdParty\opencv2\superres</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\surface_matching.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\surface_matching\icp.hpp">
-      <Filter>ThirdParty\opencv2\surface_matching</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\surface_matching\pose_3d.hpp">
-      <Filter>ThirdParty\opencv2\surface_matching</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\surface_matching\ppf_helpers.hpp">
-      <Filter>ThirdParty\opencv2\surface_matching</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\surface_matching\ppf_match_3d.hpp">
-      <Filter>ThirdParty\opencv2\surface_matching</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\surface_matching\t_hash_int.hpp">
-      <Filter>ThirdParty\opencv2\surface_matching</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\feature.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\kalman_filters.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\onlineBoosting.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\tldDataset.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\tracking.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\tracking_by_matching.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\tracking_internals.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\tracking_legacy.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\tracking\twist.hpp">
-      <Filter>ThirdParty\opencv2\tracking</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\video.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\video\background_segm.hpp">
-      <Filter>ThirdParty\opencv2\video</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\video\detail\tracking.detail.hpp">
-      <Filter>ThirdParty\opencv2\video\detail</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\video\legacy\constants_c.h">
-      <Filter>ThirdParty\opencv2\video\legacy</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\video\tracking.hpp">
-      <Filter>ThirdParty\opencv2\video</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\video\video.hpp">
-      <Filter>ThirdParty\opencv2\video</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videoio.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videoio\legacy\constants_c.h">
-      <Filter>ThirdParty\opencv2\videoio\legacy</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videoio\registry.hpp">
-      <Filter>ThirdParty\opencv2\videoio</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videoio\videoio.hpp">
-      <Filter>ThirdParty\opencv2\videoio</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videoio\videoio_c.h">
-      <Filter>ThirdParty\opencv2\videoio</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\deblurring.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\fast_marching.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\fast_marching_inl.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\frame_source.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\global_motion.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\inpainting.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\log.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\motion_core.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\motion_stabilizing.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\optical_flow.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\outlier_rejection.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\ring_buffer.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\stabilizer.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
-    </ClInclude>
-    <ClInclude Include="include\opencv2\videostab\wobble_suppression.hpp">
-      <Filter>ThirdParty\opencv2\videostab</Filter>
+    <ClInclude Include="include\opencv2\photo\segmentation.hpp">
+      <Filter>ThirdParty\opencv2\photo</Filter>
     </ClInclude>
     <ClInclude Include="include\opencv2\world.hpp">
       <Filter>ThirdParty\opencv2</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xfeatures2d.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
+    <ClInclude Include="include\OpenEXR\Iex.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xfeatures2d\nonfree.hpp">
-      <Filter>ThirdParty\opencv2\xfeatures2d</Filter>
+    <ClInclude Include="include\OpenEXR\IexBaseExc.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
+    <ClInclude Include="include\OpenEXR\IexConfig.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\brightedges.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexErrnoExc.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\color_match.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexExport.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\deriche_filter.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexForward.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\disparity_filter.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexMacros.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\edge_drawing.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexMathExc.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\edge_filter.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexMathFloatExc.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\edgeboxes.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexMathIeeeExc.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\edgepreserving_filter.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexNamespace.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\estimated_covariance.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IexThrowErrnoExc.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\fast_hough_transform.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThread.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\fast_line_detector.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThreadConfig.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\find_ellipses.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThreadExport.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\fourier_descriptors.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThreadForward.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\lsc.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThreadMutex.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\paillou_filter.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThreadNamespace.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\peilin.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThreadPool.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\radon_transform.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThreadProcessGroup.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\ridgefilter.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\IlmThreadSemaphore.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\run_length_morphology.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\ImfAcesFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\scansegment.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\ImfArray.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\seeds.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\ImfAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\segmentation.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\ImfBoxAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\slic.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\ImfBytesAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\sparse_match_interpolator.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\ImfChannelList.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\structured_edge_detection.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\ImfChannelListAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\ximgproc\weighted_median_filter.hpp">
-      <Filter>ThirdParty\opencv2\ximgproc</Filter>
+    <ClInclude Include="include\OpenEXR\ImfCheckFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xphoto.hpp">
-      <Filter>ThirdParty\opencv2</Filter>
+    <ClInclude Include="include\OpenEXR\ImfChromaticities.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xphoto\bm3d_image_denoising.hpp">
-      <Filter>ThirdParty\opencv2\xphoto</Filter>
+    <ClInclude Include="include\OpenEXR\ImfChromaticitiesAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xphoto\dct_image_denoising.hpp">
-      <Filter>ThirdParty\opencv2\xphoto</Filter>
+    <ClInclude Include="include\OpenEXR\ImfColorMetadata.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xphoto\inpainting.hpp">
-      <Filter>ThirdParty\opencv2\xphoto</Filter>
+    <ClInclude Include="include\OpenEXR\ImfCompositeDeepScanLine.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xphoto\oilpainting.hpp">
-      <Filter>ThirdParty\opencv2\xphoto</Filter>
+    <ClInclude Include="include\OpenEXR\ImfCompression.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xphoto\tonemap.hpp">
-      <Filter>ThirdParty\opencv2\xphoto</Filter>
+    <ClInclude Include="include\OpenEXR\ImfCompressionAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
     </ClInclude>
-    <ClInclude Include="include\opencv2\xphoto\white_balance.hpp">
-      <Filter>ThirdParty\opencv2\xphoto</Filter>
+    <ClInclude Include="include\OpenEXR\ImfCompressor.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfContext.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfContextInit.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfConvert.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfCRgbaFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepCompositing.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepFrameBuffer.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepImage.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepImageChannel.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepImageIO.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepImageLevel.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepImageState.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepImageStateAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepScanLineInputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepScanLineInputPart.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepScanLineOutputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepScanLineOutputPart.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepTiledInputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepTiledInputPart.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepTiledOutputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDeepTiledOutputPart.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfDoubleAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfEnvmap.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfEnvmapAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfExport.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfFlatImage.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfFlatImageChannel.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfFlatImageIO.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfFlatImageLevel.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfFloatAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfFloatVectorAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfForward.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfFrameBuffer.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfFramesPerSecond.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfGenericInputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfGenericOutputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfHeader.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfHTCompressor.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfHuf.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfIDManifest.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfIDManifestAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfImage.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfImageChannel.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfImageChannelRenaming.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfImageDataWindow.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfImageIO.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfImageLevel.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfInputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfInputPart.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfInt64.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfIntAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfIO.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfKeyCode.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfKeyCodeAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfLineOrder.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfLineOrderAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfLut.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfMatrixAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfMisc.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfMultiPartInputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfMultiPartOutputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfMultiView.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfName.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfNamespace.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfOpaqueAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfOutputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfOutputPart.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfPartHelper.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfPartType.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfPixelType.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfPreviewImage.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfPreviewImageAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfRational.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfRationalAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfRgba.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfRgbaFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfRgbaYca.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfSampleCountChannel.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfStandardAttributes.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfStdIO.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfStringAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfStringVectorAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTestFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfThreading.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTileDescription.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTileDescriptionAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTiledInputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTiledInputPart.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTiledOutputFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTiledOutputPart.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTiledRgbaFile.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTimeCode.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfTimeCodeAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfUtilExport.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfVecAttribute.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfVersion.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfWav.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\ImfXdr.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_attr.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_base.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_chunkio.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_coding.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_color_metadata.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_compression.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_config.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_context.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_debug.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_decode.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_encode.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_errors.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_part.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_std_attr.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\openexr_version.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\OpenEXR\OpenEXRConfig.h">
+      <Filter>ThirdParty\OpenEXR</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjpeg-2.5\openjpeg.h">
+      <Filter>ThirdParty\openjpeg-2.5</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjpeg-2.5\opj_config.h">
+      <Filter>ThirdParty\openjpeg-2.5</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjpeg.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_arch.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_arg.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_base.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_codestream.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_defs.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_file.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_mem.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_message.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_params.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\openjph\ojph_version.h">
+      <Filter>ThirdParty\openjph</Filter>
+    </ClInclude>
+    <ClInclude Include="include\opj_config.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\opus\opus.h">
+      <Filter>ThirdParty\opus</Filter>
+    </ClInclude>
+    <ClInclude Include="include\opus\opus_defines.h">
+      <Filter>ThirdParty\opus</Filter>
+    </ClInclude>
+    <ClInclude Include="include\opus\opus_multistream.h">
+      <Filter>ThirdParty\opus</Filter>
+    </ClInclude>
+    <ClInclude Include="include\opus\opus_projection.h">
+      <Filter>ThirdParty\opus</Filter>
+    </ClInclude>
+    <ClInclude Include="include\opus\opus_types.h">
+      <Filter>ThirdParty\opus</Filter>
+    </ClInclude>
+    <ClInclude Include="include\out123.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\plutovg\plutovg.h">
+      <Filter>ThirdParty\plutovg</Filter>
+    </ClInclude>
+    <ClInclude Include="include\png.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\pngconf.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\pnglibconf.h">
+      <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
     <ClInclude Include="include\psdsdk.h">
       <Filter>ThirdParty\single-header</Filter>
@@ -3296,6 +5105,9 @@
     <ClInclude Include="include\psdsdk\PsdMallocAllocator.h">
       <Filter>ThirdParty\psdsdk</Filter>
     </ClInclude>
+    <ClInclude Include="include\psdsdk\PsdMemoryFile.h">
+      <Filter>ThirdParty\psdsdk</Filter>
+    </ClInclude>
     <ClInclude Include="include\psdsdk\PsdMemoryUtil.h">
       <Filter>ThirdParty\psdsdk</Filter>
     </ClInclude>
@@ -3341,6 +5153,9 @@
     <ClInclude Include="include\psdsdk\PsdSection.h">
       <Filter>ThirdParty\psdsdk</Filter>
     </ClInclude>
+    <ClInclude Include="include\psdsdk\PsdSmartObject.h">
+      <Filter>ThirdParty\psdsdk</Filter>
+    </ClInclude>
     <ClInclude Include="include\psdsdk\Psdstdint.h">
       <Filter>ThirdParty\psdsdk</Filter>
     </ClInclude>
@@ -3371,17 +5186,218 @@
     <ClInclude Include="include\qoi.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
-    <ClInclude Include="include\stb_image.h">
+    <ClInclude Include="include\snappy-c.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
-    <ClInclude Include="include\stb_image_write.h">
+    <ClInclude Include="include\snappy-sinksource.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\snappy-stubs-public.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\snappy.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\soxr.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\speex\speex.h">
+      <Filter>ThirdParty\speex</Filter>
+    </ClInclude>
+    <ClInclude Include="include\speex\speex_bits.h">
+      <Filter>ThirdParty\speex</Filter>
+    </ClInclude>
+    <ClInclude Include="include\speex\speex_callbacks.h">
+      <Filter>ThirdParty\speex</Filter>
+    </ClInclude>
+    <ClInclude Include="include\speex\speex_config_types.h">
+      <Filter>ThirdParty\speex</Filter>
+    </ClInclude>
+    <ClInclude Include="include\speex\speex_header.h">
+      <Filter>ThirdParty\speex</Filter>
+    </ClInclude>
+    <ClInclude Include="include\speex\speex_stereo.h">
+      <Filter>ThirdParty\speex</Filter>
+    </ClInclude>
+    <ClInclude Include="include\speex\speex_types.h">
+      <Filter>ThirdParty\speex</Filter>
+    </ClInclude>
+    <ClInclude Include="include\stb_image.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
     <ClInclude Include="include\stb_truetype.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
+    <ClInclude Include="include\syn123.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\theora\codec.h">
+      <Filter>ThirdParty\theora</Filter>
+    </ClInclude>
+    <ClInclude Include="include\theora\theora.h">
+      <Filter>ThirdParty\theora</Filter>
+    </ClInclude>
+    <ClInclude Include="include\theora\theoradec.h">
+      <Filter>ThirdParty\theora</Filter>
+    </ClInclude>
+    <ClInclude Include="include\theora\theoraenc.h">
+      <Filter>ThirdParty\theora</Filter>
+    </ClInclude>
+    <ClInclude Include="include\tiff.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\tiffconf.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\tiffio.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\tiffvers.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
     <ClInclude Include="include\tinyxml2.h">
       <Filter>ThirdParty\tinyxml2</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vorbis\codec.h">
+      <Filter>ThirdParty\vorbis</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vorbis\vorbisenc.h">
+      <Filter>ThirdParty\vorbis</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vorbis\vorbisfile.h">
+      <Filter>ThirdParty\vorbis</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfx.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxadapter.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxbrc.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxcamera.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxcommon.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxdefs.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxdispatcher.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxdispatcherprefixedfunctions.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxencodestats.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfximplcaps.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxjpeg.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxmemory.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxmvc.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxpcp.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxsession.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxstructures.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxsurfacepool.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxvideo++.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxvideo.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\mfxvp8.h">
+      <Filter>ThirdParty\vpl</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpl\preview\legacy\mfxvideo++.h">
+      <Filter>ThirdParty\vpl\preview\legacy</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vp8.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vp8cx.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vp8dx.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vpx_codec.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vpx_decoder.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vpx_encoder.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vpx_ext_ratectrl.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vpx_frame_buffer.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vpx_image.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vpx_integer.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\vpx\vpx_tpl.h">
+      <Filter>ThirdParty\vpx</Filter>
+    </ClInclude>
+    <ClInclude Include="include\webp\decode.h">
+      <Filter>ThirdParty\webp</Filter>
+    </ClInclude>
+    <ClInclude Include="include\webp\demux.h">
+      <Filter>ThirdParty\webp</Filter>
+    </ClInclude>
+    <ClInclude Include="include\webp\encode.h">
+      <Filter>ThirdParty\webp</Filter>
+    </ClInclude>
+    <ClInclude Include="include\webp\mux.h">
+      <Filter>ThirdParty\webp</Filter>
+    </ClInclude>
+    <ClInclude Include="include\webp\mux_types.h">
+      <Filter>ThirdParty\webp</Filter>
+    </ClInclude>
+    <ClInclude Include="include\webp\sharpyuv\sharpyuv.h">
+      <Filter>ThirdParty\webp\sharpyuv</Filter>
+    </ClInclude>
+    <ClInclude Include="include\webp\sharpyuv\sharpyuv_csp.h">
+      <Filter>ThirdParty\webp\sharpyuv</Filter>
+    </ClInclude>
+    <ClInclude Include="include\webp\types.h">
+      <Filter>ThirdParty\webp</Filter>
+    </ClInclude>
+    <ClInclude Include="include\wels\codec_api.h">
+      <Filter>ThirdParty\wels</Filter>
+    </ClInclude>
+    <ClInclude Include="include\wels\codec_app_def.h">
+      <Filter>ThirdParty\wels</Filter>
+    </ClInclude>
+    <ClInclude Include="include\wels\codec_def.h">
+      <Filter>ThirdParty\wels</Filter>
+    </ClInclude>
+    <ClInclude Include="include\wels\codec_ver.h">
+      <Filter>ThirdParty\wels</Filter>
     </ClInclude>
     <ClInclude Include="include\x265.h">
       <Filter>ThirdParty\single-header</Filter>
@@ -3392,10 +5408,19 @@
     <ClInclude Include="include\zconf.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
+    <ClInclude Include="include\zdict.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
     <ClInclude Include="include\zlib.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
     <ClInclude Include="include\zlib_name_mangling.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\zstd.h">
+      <Filter>ThirdParty\single-header</Filter>
+    </ClInclude>
+    <ClInclude Include="include\zstd_errors.h">
       <Filter>ThirdParty\single-header</Filter>
     </ClInclude>
     <ClInclude Include="vendor\imgui\backends\imgui_impl_dx11.h">
@@ -3444,5 +5469,10 @@
     <Image Include="small.ico">
       <Filter>Resources</Filter>
     </Image>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="dependencies.props">
+      <Filter>Other</Filter>
+    </None>
   </ItemGroup>
 </Project>

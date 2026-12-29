@@ -1,3 +1,4 @@
+#include <atomic>
 #include "GpuCanvasRenderer.h"
 
 #include "GpuVideoFrame.h"
@@ -236,6 +237,34 @@ std::array<float, 4> colorVector(uint32_t color) {
         (color & 255) / 255.0f, 1.0f };
 }
 
+// 全不透明 BGRA 复用原图；透明图按行并行预乘，不修改调用方像素。
+cv::Mat premultipliedBgra(const cv::Mat& source) {
+    std::atomic<bool> opaque{ true };
+    cv::parallel_for_(cv::Range(0, source.rows), [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end && opaque.load(std::memory_order_relaxed); ++y) {
+            const auto* pixels = source.ptr<cv::Vec4b>(y);
+            for (int x = 0; x < source.cols; ++x) {
+                if (pixels[x][3] != 255) {
+                    opaque.store(false, std::memory_order_relaxed);
+                    return;
+                }
+            }
+        }
+    });
+    if (opaque.load(std::memory_order_relaxed))
+        return source;
+    cv::Mat bgra = source.clone();
+    cv::parallel_for_(cv::Range(0, bgra.rows), [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end; ++y) {
+            auto* pixels = bgra.ptr<cv::Vec4b>(y);
+            for (int x = 0; x < bgra.cols; ++x)
+                for (int channel = 0; channel < 3; ++channel)
+                    pixels[x][channel] = static_cast<uchar>((pixels[x][channel] * pixels[x][3] + 127) / 255);
+        }
+    });
+    return bgra;
+}
+
 } // namespace
 
 struct GpuCanvasRenderer::Impl {
@@ -274,6 +303,7 @@ struct GpuCanvasRenderer::Impl {
     ComPtr<ID3D11VideoProcessorOutputView> videoOutput;
     cv::Mat retainedSource;
     uint64_t sourceToken = 0;
+    uint64_t imageUploads = 0;
     ViewState view;
     GpuVideoFrame retainedVideo;
     int width = 0, height = 0;
@@ -486,19 +516,11 @@ bool GpuCanvasRenderer::setImage(const cv::Mat& source, const ViewState& view, u
     if (!state.allocateImage(source.cols, source.rows, DXGI_FORMAT_B8G8R8A8_UNORM)) return false;
     cv::Mat bgra;
     if (source.channels() == 4) {
-        // 只在源变化时预乘；硬解视频的整个路径不进入这里。
-        bgra = source.clone();
-        for (int y = 0; y < bgra.rows; ++y) {
-            auto* pixels = bgra.ptr<cv::Vec4b>(y);
-            for (int x = 0; x < bgra.cols; ++x)
-                for (int channel = 0; channel < 3; ++channel)
-                    pixels[x][channel] = static_cast<uchar>((pixels[x][channel] * pixels[x][3] + 127) / 255);
-        }
+        bgra = premultipliedBgra(source);
     }
     else cv::cvtColor(source, bgra, source.channels() == 3 ? cv::COLOR_BGR2BGRA : cv::COLOR_GRAY2BGRA);
     state.context->UpdateSubresource(state.texture.Get(), 0, nullptr, bgra.data, static_cast<UINT>(bgra.step), 0);
-    state.context->GenerateMips(state.imageView.Get());
-    state.mipReady = true;
+    state.mipReady = false; // 缩小时由 drawImage 按需生成
     state.retainedSource = source; // 保持源生命周期，地址复用不会命中旧纹理。
     state.retainedGainMap.release();
     state.sourceToken = sourceToken;
@@ -509,7 +531,8 @@ bool GpuCanvasRenderer::setImage(const cv::Mat& source, const ViewState& view, u
     state.videoRotation = 0;
     state.dirty = true;
     if (state.previousSnapshot) state.transitionNewReady = true;
-    JARK_LOG("GPU 画布：上传源图 {}x{}，视图变化复用纹理", source.cols, source.rows);
+    if (++state.imageUploads == 1 || state.imageUploads % 120 == 0)
+        JARK_LOG("GPU 画布：上传源图 {}x{}，视图变化复用纹理", source.cols, source.rows);
     return true;
 }
 
@@ -565,13 +588,7 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& sour
 
         cv::Mat bgra;
         if (base.channels() == 4) {
-            bgra = base.clone();
-            for (int y = 0; y < bgra.rows; ++y) {
-                auto* pixels = bgra.ptr<cv::Vec4b>(y);
-                for (int x = 0; x < bgra.cols; ++x)
-                    for (int ch = 0; ch < 3; ++ch)
-                        pixels[x][ch] = static_cast<uchar>((pixels[x][ch] * pixels[x][3] + 127) / 255);
-            }
+            bgra = premultipliedBgra(base);
         }
         else {
             cv::cvtColor(base, bgra, base.channels() == 3 ? cv::COLOR_BGR2BGRA : cv::COLOR_GRAY2BGRA);
@@ -586,7 +603,6 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& sour
         }
 
         state.context->UpdateSubresource(nextTexture.Get(), 0, nullptr, bgra.data, static_cast<UINT>(bgra.step), 0);
-        state.context->GenerateMips(nextView.Get());
         state.context->UpdateSubresource(nextGainMapTexture.Get(), 0, nullptr, gmUpload.data, static_cast<UINT>(gmUpload.step), 0);
 
         state.gainMapTexture = std::move(nextGainMapTexture);
@@ -639,7 +655,7 @@ bool GpuCanvasRenderer::setHdrImage(const HdrImageData& hdr, const cv::Mat& sour
         state.textureFormat = nextFormat;
     }
     state.baseToRec709 = hdr.baseToRec709;
-    state.mipReady = hdr.kind == HdrKind::GainMap;
+    state.mipReady = false;
     state.retainedSource = uploadedSource;
     state.sourceToken = sourceToken;
     state.retainedVideo = {};

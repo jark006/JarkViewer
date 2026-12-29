@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "src/utils/ans_enc.h"
 #include "src/utils/ans_utils.h"
@@ -62,12 +63,18 @@ class Quantizer {
   };
   struct Config {
     // Writes the header and the count of a histogram.
-    void WriteHistogramHeader(uint32_t symbol_range,
+    void WriteHistogramHeader(uint32_t symbol_range, int effort,
+                              OptimizeArrayStorageStat* stats,
+                              uint32_t stats_size, ANSEncBase* enc) const;
+    void WriteHistogramHeader(uint32_t symbol_range, int effort,
+                              OptimizeArrayStorageStat* stats,
+                              uint32_t stats_size, ANSEncCounter* enc) const;
+    void WriteHistogramCounts(uint32_t symbol_range, uint32_t max_count,
                               OptimizeArrayStorageStat* stats,
                               uint32_t stats_size, ANSEncBase* enc) const;
     void WriteHistogramCounts(uint32_t symbol_range, uint32_t max_count,
                               OptimizeArrayStorageStat* stats,
-                              uint32_t stats_size, ANSEncBase* enc) const;
+                              uint32_t stats_size, ANSEncCounter* enc) const;
 
     ConfigParam param;
     // Histogram to write (which might be different from histo.counts: e.g.,
@@ -99,7 +106,7 @@ class Quantizer {
   // cost_offset + Config cost >= cost_max.
   bool Quantize(const uint32_t* histogram, const uint16_t* mapping,
                 size_t size_sparse, uint32_t symbol_range, uint32_t max_count,
-                float cost_max, float cost_offset, int effort);
+                std::optional<float> cost_max, float cost_offset, int effort);
 
   // Returns the current best configuration. The best configuration is updated
   // between Quantize calls.
@@ -110,7 +117,6 @@ class Quantizer {
  private:
   // Implementation of the quantization that can call itself to compress its own
   // coefficients.
-  // 'cost_max' is the value above which we can early exit.
   void QuantizeImpl(const uint32_t* histogram, const uint16_t* mapping,
                     size_t size_sparse, uint32_t symbol_range,
                     uint32_t max_count, int effort);

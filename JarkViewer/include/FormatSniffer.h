@@ -1,7 +1,7 @@
 #pragma once
 
 // 文件格式嗅探：只依据文件头（魔数）判断真实格式，不依赖扩展名。
-// 设计上与 JarkThumbnailProvider/include/FormatSniffer.h 同源，后续将合并为共用模块。
+// 查看器与 JarkThumbnailProvider 共用实现，Shell 侧只映射到自己的解码路由。
 //
 // 使用方式：读取文件头若干字节（建议 ≥1KiB，TGA 需要文件尾，故传入整个缓冲区最佳），
 // 得到 FileFormat 后交给解码路由；嗅探失败（Unknown）再由扩展名兜底。

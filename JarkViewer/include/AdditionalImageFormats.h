@@ -24,6 +24,8 @@ struct Animation {
 
 // 解码器输出 BGRA；灰度 ICC 先转换成 sRGB，并同步标签，避免交给 RGB CMS 时失效。
 bool normalizeGrayProfile(Bitmap& bitmap);
+// 同一动画的灰度 ICC 变换与目标标签只创建一次。
+bool normalizeGrayProfiles(std::span<Bitmap> bitmaps);
 
 Kind sniff(std::span<const uint8_t> data) noexcept;
 bool inflateGzip(std::span<const uint8_t> data, std::vector<uint8_t>& out);

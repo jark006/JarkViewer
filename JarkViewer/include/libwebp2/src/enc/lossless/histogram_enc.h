@@ -20,9 +20,11 @@
 #ifndef WP2_ENC_LOSSLESS_HISTOGRAM_ENC_H_
 #define WP2_ENC_LOSSLESS_HISTOGRAM_ENC_H_
 
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 
 #include "src/common/progress_watcher.h"
 #include "src/common/symbols.h"
@@ -74,30 +76,29 @@ class Histogram : public CountsBuffer<uint32_t> {
     assert(dst->symbols_info_->MaxRangeSum() == symbols_info_->MaxRangeSum());
     memcpy(dst->buffer_, buffer_,
            sizeof(*buffer_) * symbols_info_->MaxRangeSum());
-    memcpy(dst->trivial_symbols_, trivial_symbols_, sizeof(trivial_symbols_));
-    memcpy(dst->nonzeros_, nonzeros_, sizeof(nonzeros_));
+    dst->infos_ = infos_;
     dst->bit_cost_ = bit_cost_;
     dst->id_ = id_;
-    memcpy(dst->costs_, costs_, sizeof(costs_));
   }
   void Init() noexcept {
     super::Init();
-    memset(trivial_symbols_, 0, sizeof(trivial_symbols_));
-    memset(nonzeros_, 0, sizeof(nonzeros_));
+    infos_.fill(CostInformation());
     bit_cost_ = 0.;
-    memset(costs_, 0, sizeof(costs_));
   }
   void Clear() {
     super::Clear();
-    memset(trivial_symbols_, 0, sizeof(trivial_symbols_));
-    memset(nonzeros_, 0, sizeof(nonzeros_));
-    memset(costs_, 0, sizeof(costs_));
+    infos_.fill(CostInformation());
   }
 
-  uint32_t trivial_symbols_[kSymbolNum];
-  uint32_t nonzeros_[kSymbolNum];
+  struct CostInformation {
+    uint32_t trivial_symbol = 0;  // trivial symbol if nonzeros == 1
+    uint32_t nonzeros = 0;  // number of non-zero elements in the histogram.
+    // Overall bit cost of the symbol histogram (including storage cost).
+    float cost = 0.f;
+  };
+
+  std::array<CostInformation, kSymbolNum> infos_;
   float bit_cost_;           // cached value of bit cost.
-  float costs_[kSymbolNum];  // cached values of entropy costs.
   int16_t id_;               // Unique id in a HistogramSet
 
  private:
@@ -135,12 +136,13 @@ WP2Status BuildHistograms(uint32_t width, uint32_t height, uint32_t histo_bits,
 // Builds the histogram image.
 // 'segments' is an ARGB image where the segment is stored in G and other
 // components are pre-filled with 0.
+// It contains all values in the range [0, *num_segments [.
 WP2Status GetHistoImageSymbols(uint32_t width, uint32_t height,
                                const BackwardRefs& refs, int effort,
                                const WP2::ProgressRange& progress,
                                int histogram_bits,
                                const LosslessSymbolsInfo& symbols_info,
-                               HistogramSet* merged_histo, int16_t* segments);
+                               uint32_t* num_segments, int16_t* segments);
 
 // Class comparing histograms for the sake of merging them.
 // It contains several buffers that speed-up the computation of the different
@@ -157,33 +159,37 @@ class PopulationAnalyzer {
     WP2_CHECK_STATUS(quantizer_.Allocate(histogram_size_max_));
     return WP2_STATUS_OK;
   }
-  void PopulationCost(const uint32_t* population, uint32_t range,
-                      uint32_t* nonzeros, uint32_t* trivial_sym, float* cost);
+  // Returns cost information for a histogram population/length.
+  // If max_cost is provided, returns nullopt if the cost is >=.
+  std::optional<Histogram::CostInformation> PopulationCost(
+      const uint32_t* population, uint32_t length,
+      std::optional<float> max_cost);
 
-  void GetCombinedEntropy(const uint32_t* X, const uint32_t* Y,
-                          uint32_t X_nonzeros, uint32_t Y_nonzeros,
-                          uint32_t X_trivial, uint32_t Y_trivial,
-                          uint32_t length, float* cost);
+  std::optional<float> GetCombinedEntropy(const uint32_t* X, const uint32_t* Y,
+                                          uint32_t X_nonzeros,
+                                          uint32_t Y_nonzeros,
+                                          uint32_t X_trivial,
+                                          uint32_t Y_trivial, uint32_t length,
+                                          float max_cost);
 
   // Various histogram combine/cost-eval functions
 
-  int GetCombinedHistogramEntropy(const Histogram& a, const Histogram& b,
-                                  float cost_threshold, float* cost);
+  // Returns the cost of the combined histogram if it is below the
+  // threshold.
+  WP2_NO_DISCARD
+  std::optional<float> GetCombinedHistogramEntropy(const Histogram& a,
+                                                   const Histogram& b,
+                                                   float max_cost);
 
   // Performs out = a + b, computing the cost C(a+b) - C(a) - C(b) while
-  // comparing to the threshold value 'cost_threshold'. The score returned is
+  // comparing to the threshold value 'max_cost'. The score returned is
   //  Score = C(a+b) - C(a) - C(b), where C(a) + C(b) is known and fixed.
-  // Since the previous score passed is 'cost_threshold', we only need to
-  // compare the partial cost against 'cost_threshold + C(a) + C(b)' to possibly
+  // Since the previous score passed is 'max_cost', we only need to
+  // compare the partial cost against 'max_cost + C(a) + C(b)' to possibly
   // bail-out early.
-  float HistogramAddEval(const Histogram& a, const Histogram& b, Histogram* out,
-                         float cost_threshold);
-
-  // Same as HistogramAddEval(), except that the resulting histogram
-  // is not stored. Only the cost C(a+b) - C(a) is evaluated. We omit
-  // the term C(b) which is constant over all the evaluations.
-  float HistogramAddThresh(const Histogram& a, const Histogram& b,
-                           float cost_threshold);
+  // Returns whether the cost is below the threshold.
+  bool HistogramAddEval(const Histogram& a, const Histogram& b, Histogram* out,
+                        float max_cost);
 
   // Update the individual/overall bit costs of an histogram.
   void UpdateHistogramCost(Histogram* h);

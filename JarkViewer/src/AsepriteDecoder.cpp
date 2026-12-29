@@ -157,6 +157,12 @@ struct Sprite {
         else if (profileFlags & 1) { require(fixedGamma && fixedGamma <= 10 * 65536); gamma = fixedGamma / 65536.0; }
     }
 
+    std::array<uint8_t, 256> gammaLut{};
+    void prepareGamma() {
+        for (size_t i = 0; i < gammaLut.size(); ++i)
+            gammaLut[i] = byte(nonlinear(std::pow(i / 255.0, gamma)));
+    }
+
     void pixel(uint8_t* out, const uint8_t* in, bool background) const {
         if (depth == 32) { for (int c = 0; c < 3; ++c) out[2 - c] = in[c]; out[3] = in[3]; }
         else if (depth == 16) { out[0] = out[1] = out[2] = in[0]; out[3] = in[1]; }
@@ -165,7 +171,7 @@ struct Sprite {
             for (int c = 0; c < 3; ++c) out[2 - c] = palette[index][c];
             out[3] = index == transparent && !background ? 0 : palette[index][3];
         }
-        if (gamma) for (int c = 0; c < 3; ++c) out[c] = byte(nonlinear(std::pow(out[c] / 255.0, gamma)));
+        if (gamma) for (int c = 0; c < 3; ++c) out[c] = gammaLut[out[c]];
     }
 
     // 按画布 [0..width, 0..height] 交集裁剪栅格化，并计费 + 缓存链接帧位图，防止瓦片图/链接帧/平级组放大 DoS。
@@ -346,6 +352,7 @@ struct Sprite {
                 }
             }
             require(!layers.empty());
+            if (frame == 0 && gamma) prepareGamma();
             // 每帧都校验可见 tilemap 的资源，缩略图不能因首帧成功而吞掉缺失外部资源。
             for (auto [index, cel] : cels) if (layers[index].type == 2 && visible(index)) {
                 auto foundTileset = tilesets.find(layers[index].tileset);
@@ -353,12 +360,13 @@ struct Sprite {
             }
             if (!firstOnly || frame == 0) {
                 auto image = canvas(width, height); render(image, roots, cels); image.iccProfile = profile;
-                require(normalizeGrayProfile(image));
                 out.frames.push_back(std::move(image)); out.durations.push_back(int(duration ? duration : speed ? speed : 100));
             }
             frames.push_back(std::move(cels));
         }
-        require(r.remaining() == 0); return out;
+        require(r.remaining() == 0);
+        require(normalizeGrayProfiles(out.frames));
+        return out;
     }
 };
 }

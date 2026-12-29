@@ -82,6 +82,8 @@ private:
     int hovered_ = -1;
     int wheelRemainder_ = 0;
     std::vector<std::wstring> files_;
+    std::vector<std::wstring> pathKeys_;
+    std::vector<std::string> fileNames_;
     std::vector<std::wstring> requested_;
 };
 

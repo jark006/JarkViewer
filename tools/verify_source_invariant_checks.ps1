@@ -217,11 +217,15 @@ Test-Break "视频硬解段被删（只把 hw config 那一步拆掉）" @{
 
 Test-Break "软解排到硬解前面（硬解段被挪到软解之后）" @{
     "JarkViewer/src/MediaDecoder.cpp" = @("    // 1) 硬件优先。",
-        "    context->thread_count = 8;`r`n    // 1) 硬件优先。")
+        "    auto early = avcodec_alloc_context3(softwareCodec);`r`n    // 1) 硬件优先。")
 }
 
 Write-Host ""
 # 全部还原后再跑一遍完整检查，确认真文件恢复了
+Test-Break "音频误用视频线程预算" @{
+    "JarkViewer/src/MediaDecoder.cpp" = @('std::thread::hardware_concurrency(), 1u, 8u)) : 1;',
+        'std::thread::hardware_concurrency(), 1u, 8u)) : 8;')
+}
 Test-Break "缓存停止丢失 wait 同步锁" @{
     "JarkViewer/include/ImageAssetCache.h" = @("std::lock_guard lock(preload_mutex);", "// removed stop lock")
 }

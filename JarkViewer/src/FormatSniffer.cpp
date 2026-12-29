@@ -1,4 +1,4 @@
-#include "FormatSniffer.h"
+#include "../include/FormatSniffer.h"
 #include "AdditionalImageFormats.h"
 
 #include <algorithm>

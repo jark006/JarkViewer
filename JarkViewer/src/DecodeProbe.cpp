@@ -44,6 +44,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <print>
 #include <span>
 #include <string>
@@ -552,6 +553,10 @@ namespace {
         const auto aJpg = directory / L"same.jpg";
         const auto aPng = directory / L"same.png";
         check(save(aJpg, { 0, 0, 255 }) && save(aPng, { 255, 0, 0 }), "create red JPEG and blue PNG");
+        jark::ImageSize jpegSize, pngSize;
+        check(jark::loadImageSize(aJpg.wstring(), jpegSize) && jark::loadImageSize(aPng.wstring(), pngSize) &&
+            jpegSize == jark::ImageSize{ 20, 12 } && pngSize == jpegSize,
+            "metadata-only preview reads JPEG/PNG dimensions without color conversion");
         const auto blueBytes = read(aPng);
         const auto redBytes = read(aJpg);
         check(!jarkUtils::writeFileAtomically(aPng.wstring(), redBytes, false) && read(aPng) == blueBytes,
@@ -913,6 +918,41 @@ namespace {
             check(!document.canUndo() && document.canRedo(), "撤销到底：栈状态正确");
             document.redo();
             check(document.annotations().size() == 1, "重做一步：回到第一个标注");
+        }
+
+        {
+            jark::AnnotatorDocument snapshots(cv::Mat(16, 32, CV_8UC4, cv::Scalar(0, 0, 0, 255)));
+            const cv::Mat before = snapshots.flatten();
+            jark::AnnoStyle pen;
+            pen.width = 1;
+            pen.color = 0xFFFF0000;
+            snapshots.begin(jark::AnnoTool::Pen, pen, { 8, 8 });
+            snapshots.commit();
+            check(before.at<cv::Vec4b>(8, 8)[2] == 0 && snapshots.flatten().at<cv::Vec4b>(8, 8)[2] > 0,
+                "增量提交保留已交给外部的像素快照");
+        }
+
+        // 连续编辑超过历史上限仍保留早期标注，撤销/重做只保存单个操作。
+        {
+            jark::AnnotatorDocument bounded(cv::Mat(8, 180, CV_8UC4, cv::Scalar(0, 0, 0, 255)));
+            jark::AnnoStyle pen;
+            pen.width = 1;
+            pen.color = 0xFFFF0000;
+            for (int i = 0; i < 150; ++i) {
+                bounded.begin(jark::AnnoTool::Pen, pen, { i, 4 });
+                bounded.commit();
+            }
+            const cv::Mat completed = bounded.flatten().clone();
+            check(bounded.undoDepth() == 100 && bounded.annotations().size() == 150,
+                "标注历史：保留全部内容，最多撤销 100 步");
+            for (int i = 0; i < 100; ++i) bounded.undo();
+            check(!bounded.canUndo() && bounded.annotations().size() == 50 &&
+                bounded.flatten().at<cv::Vec4b>(4, 149)[2] == 0,
+                "标注历史：撤销到底后保留早期 50 个标注");
+            for (int i = 0; i < 100; ++i) bounded.redo();
+            check(!bounded.canRedo() && bounded.annotations().size() == 150 &&
+                cv::norm(completed, bounded.flatten(), cv::NORM_INF) == 0,
+                "标注历史：增量重做恢复完整像素");
         }
 
         // 裁剪：先重新画满，再裁到指定矩形
@@ -3312,6 +3352,34 @@ namespace {
                 std::format("条数上限淘汰计入统计（{} 条）", cache.stats().evictions));
             cache.clear();
             check(cache.size() == 0 && cache.bytes() == 0, "clear 后字节数归零");
+        }
+
+        // 用可控的最后引用析构模拟大图释放，检查清空不会占住读缓存所需的锁。
+        {
+            TestCache cache;
+            std::promise<void> entered, release;
+            auto enteredFuture = entered.get_future();
+            auto releaseFuture = release.get_future().share();
+            auto asset = std::shared_ptr<ImageAsset>(new ImageAsset, [&](ImageAsset* value) {
+                entered.set_value();
+                releaseFuture.wait();
+                delete value;
+            });
+            const bool inserted = cache.renameKey(L"missing", L"retired", asset);
+            if (inserted) {
+                asset.reset();
+                auto clearing = std::async(std::launch::async, [&] { cache.clear(); });
+                const bool began = enteredFuture.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+                auto reading = std::async(std::launch::async, [&] { return cache.size(); });
+                const bool unlocked = reading.wait_for(std::chrono::milliseconds(500)) == std::future_status::ready;
+                release.set_value();
+                clearing.get(); reading.get();
+                check(began && unlocked, "大图最后引用在解锁后析构，缓存查询不被释放过程阻塞");
+            }
+            else {
+                release.set_value();
+                check(false, "prepare cache retirement fixture");
+            }
         }
 
         // 8) 运行计数（EXIF 面板那两行与日志读的就是它）：解码次数 / 命中 / 淘汰 / 放弃回收

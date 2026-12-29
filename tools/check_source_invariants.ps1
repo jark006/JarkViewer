@@ -387,12 +387,15 @@ $hwDeviceAnchor = $decoderCpp.IndexOf("av_hwdevice_ctx_create")
 $hwAttachAnchor = $decoderCpp.IndexOf("context->hw_device_ctx = av_buffer_ref")
 $hwFormatAnchor = $decoderCpp.IndexOf("context->get_format = &")
 $hwFallbackAnchor = $decoderCpp.IndexOf("switchVideoToSoftwareDecode")
-$softOpenAnchor = $decoderCpp.IndexOf("context->thread_count = 8")
+$softOpenAnchor = $decoderCpp.IndexOf("avcodec_alloc_context3(softwareCodec)")
 Report (($hwConfigAnchor -ge 0) -and ($hwDeviceAnchor -ge 0) -and ($hwAttachAnchor -ge 0) -and
         ($hwFormatAnchor -ge 0) -and ($hwFallbackAnchor -ge 0) -and ($softOpenAnchor -ge 0)) `
     "视频解码保留硬解三件套 + 运行期回退 + 软解兜底"
 Report (($hwAttachAnchor -ge 0) -and ($softOpenAnchor -ge 0) -and ($hwAttachAnchor -lt $softOpenAnchor)) `
     "硬解排在软解之前（软解是回退，不是主路）"
+
+Report ($decoderCpp -match 'context->thread_count = isVideoStream\s*\?\s*static_cast<int>\(std::clamp\(std::thread::hardware_concurrency\(\), 1u, 8u\)\) : 1;') `
+    "软解视频线程按 CPU 核数限制在 1..8，音频使用单线程"
 
 # 15. 缓存退出与批处理线程必须完成回收，缓存停止通知要与 wait 共用锁。
 $cacheHeader = Read-Source "JarkViewer/include/ImageAssetCache.h"

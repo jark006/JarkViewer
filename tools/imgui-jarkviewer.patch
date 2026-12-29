@@ -1,0 +1,288 @@
+diff --git a/backends/imgui_impl_dx11.cpp b/backends/imgui_impl_dx11.cpp
+index 546037e..bbe4ff2 100644
+--- a/backends/imgui_impl_dx11.cpp
++++ b/backends/imgui_impl_dx11.cpp
+@@ -54,6 +54,7 @@
+ #include <stdio.h>
+ #include <d3d11.h>
+ #include <d3dcompiler.h>
++#include <dxgi1_2.h>
+ #ifdef _MSC_VER
+ #pragma comment(lib, "d3dcompiler") // Automatically link with d3dcompiler.lib as we are using D3DCompile() below.
+ #endif
+@@ -91,6 +92,7 @@ struct ImGui_ImplDX11_Data
+     int                         IndexBufferSize;
+     ImGui_ImplDX11_RenderState* RenderState;            // == (ImGui_ImplDX11_RenderState*)ImGui::GetPlatformIO().Renderer_RenderState during rendering.
+     ImVector<DXGI_SWAP_CHAIN_DESC> SwapChainDescsForViewports;
++    DXGI_SWAP_CHAIN_DESC1        ViewportSwapChainDesc;
+ 
+     ImGui_ImplDX11_Data()       { memset((void*)this, 0, sizeof(*this)); VertexBufferSize = 5000; IndexBufferSize = 10000; }
+ };
+@@ -714,6 +716,8 @@ struct ImGui_ImplDX11_ViewportData
+ {
+     IDXGISwapChain*                 SwapChain;
+     ID3D11RenderTargetView*         RTView;
++    IDXGISwapChain1*                 UnscaledSwapChain = nullptr; // Alias of SwapChain, only for DXGI_SCALING_NONE.
++    ImU32                           BackgroundColor = 0;
+ 
+     ImGui_ImplDX11_ViewportData()   { SwapChain = nullptr; RTView = nullptr; }
+     ~ImGui_ImplDX11_ViewportData()  { IM_ASSERT(SwapChain == nullptr && RTView == nullptr); }
+@@ -729,9 +733,18 @@ void ImGui_ImplDX11_SetSwapChainDescs(const DXGI_SWAP_CHAIN_DESC* desc_templates
+     memcpy(bd->SwapChainDescsForViewports.Data, desc_templates, sizeof(DXGI_SWAP_CHAIN_DESC));
+ }
+ 
++// [JarkViewer 本地修改] CreateSwapChainForHwnd allows the last frame to keep its pixel size during resize.
++void ImGui_ImplDX11_SetViewportSwapChainDesc(const DXGI_SWAP_CHAIN_DESC1& desc)
++{
++    if (ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData())
++        bd->ViewportSwapChainDesc = desc;
++}
++
+ static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
+ {
+     ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
++    if (bd == nullptr)
++        return;
+     ImGui_ImplDX11_ViewportData* vd = IM_NEW(ImGui_ImplDX11_ViewportData)();
+     viewport->RendererUserData = vd;
+ 
+@@ -741,18 +754,45 @@ static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
+     IM_ASSERT(hwnd != 0);
+     IM_ASSERT(vd->SwapChain == nullptr && vd->RTView == nullptr);
+ 
++    const UINT target_width = viewport->Size.x > 1.0f ? (UINT)viewport->Size.x : 1u;
++    const UINT target_height = viewport->Size.y > 1.0f ? (UINT)viewport->Size.y : 1u;
++
+     // Create swap chain
+     HRESULT hr = DXGI_ERROR_UNSUPPORTED;
+-    for (const DXGI_SWAP_CHAIN_DESC& sd_template : bd->SwapChainDescsForViewports)
++    if (bd->ViewportSwapChainDesc.BufferCount != 0)
+     {
+-        IM_ASSERT(sd_template.BufferDesc.Width == 0 && sd_template.BufferDesc.Height == 0 && sd_template.OutputWindow == nullptr);
+-        DXGI_SWAP_CHAIN_DESC sd = sd_template;
+-        sd.BufferDesc.Width = (UINT)viewport->Size.x;
+-        sd.BufferDesc.Height = (UINT)viewport->Size.y;
+-        sd.OutputWindow = hwnd;
+-        hr = bd->pFactory->CreateSwapChain(bd->pd3dDevice, &sd, &vd->SwapChain);
++        IDXGIFactory2* factory = nullptr;
++        hr = bd->pFactory->QueryInterface(IID_PPV_ARGS(&factory));
+         if (SUCCEEDED(hr))
+-            break;
++        {
++            DXGI_SWAP_CHAIN_DESC1 desc = bd->ViewportSwapChainDesc;
++            desc.Width = target_width;
++            desc.Height = target_height;
++            IDXGISwapChain1* swap_chain = nullptr;
++            hr = factory->CreateSwapChainForHwnd(bd->pd3dDevice, hwnd, &desc, nullptr, nullptr, &swap_chain);
++            factory->Release();
++            if (SUCCEEDED(hr) && swap_chain != nullptr)
++            {
++                vd->SwapChain = swap_chain;
++                if (desc.Scaling == DXGI_SCALING_NONE)
++                    vd->UnscaledSwapChain = swap_chain;
++            }
++        }
++    }
++    if (FAILED(hr) || vd->SwapChain == nullptr)
++    {
++        vd->UnscaledSwapChain = nullptr;
++        for (const DXGI_SWAP_CHAIN_DESC& sd_template : bd->SwapChainDescsForViewports)
++        {
++            IM_ASSERT(sd_template.BufferDesc.Width == 0 && sd_template.BufferDesc.Height == 0 && sd_template.OutputWindow == nullptr);
++            DXGI_SWAP_CHAIN_DESC sd = sd_template;
++            sd.BufferDesc.Width = target_width;
++            sd.BufferDesc.Height = target_height;
++            sd.OutputWindow = hwnd;
++            hr = bd->pFactory->CreateSwapChain(bd->pd3dDevice, &sd, &vd->SwapChain);
++            if (SUCCEEDED(hr) && vd->SwapChain != nullptr)
++                break;
++        }
+     }
+     IM_ASSERT(SUCCEEDED(hr));
+     bd->pFactory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES); // Disable e.g. Alt+Enter
+@@ -760,10 +800,12 @@ static void ImGui_ImplDX11_CreateWindow(ImGuiViewport* viewport)
+     // Create the render target
+     if (vd->SwapChain != nullptr)
+     {
+-        ID3D11Texture2D* pBackBuffer;
+-        vd->SwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer));
+-        bd->pd3dDevice->CreateRenderTargetView(pBackBuffer, nullptr, &vd->RTView);
+-        pBackBuffer->Release();
++        ID3D11Texture2D* pBackBuffer = nullptr;
++        if (SUCCEEDED(vd->SwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer))) && pBackBuffer != nullptr)
++        {
++            bd->pd3dDevice->CreateRenderTargetView(pBackBuffer, nullptr, &vd->RTView);
++            pBackBuffer->Release();
++        }
+     }
+ }
+ 
+@@ -787,6 +829,11 @@ static void ImGui_ImplDX11_SetWindowSize(ImGuiViewport* viewport, ImVec2 size)
+ {
+     ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
+     ImGui_ImplDX11_ViewportData* vd = (ImGui_ImplDX11_ViewportData*)viewport->RendererUserData;
++    if (bd == nullptr || vd == nullptr)
++        return;
++    // FLIP_DISCARD 下必须先解绑 OM 阶段可能仍持有的 RTV，否则 ResizeBuffers 会返回 DXGI_ERROR_INVALID_CALL。
++    if (bd->pd3dDeviceContext != nullptr)
++        bd->pd3dDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
+     if (vd->RTView)
+     {
+         vd->RTView->Release();
+@@ -794,10 +841,17 @@ static void ImGui_ImplDX11_SetWindowSize(ImGuiViewport* viewport, ImVec2 size)
+     }
+     if (vd->SwapChain)
+     {
++        const UINT target_width = size.x > 1.0f ? (UINT)size.x : 1u;
++        const UINT target_height = size.y > 1.0f ? (UINT)size.y : 1u;
++        HRESULT hr = vd->SwapChain->ResizeBuffers(0, target_width, target_height, DXGI_FORMAT_UNKNOWN, 0);
++        if (FAILED(hr))
++        {
++            fprintf(stderr, "ImGui_ImplDX11_SetWindowSize() ResizeBuffers failed (0x%08lX).\n", (unsigned long)hr);
++            return;
++        }
+         ID3D11Texture2D* pBackBuffer = nullptr;
+-        vd->SwapChain->ResizeBuffers(0, (UINT)size.x, (UINT)size.y, DXGI_FORMAT_UNKNOWN, 0);
+-        vd->SwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer));
+-        if (pBackBuffer == nullptr) { fprintf(stderr, "ImGui_ImplDX11_SetWindowSize() failed creating buffers.\n"); return; }
++        hr = vd->SwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer));
++        if (FAILED(hr) || pBackBuffer == nullptr) { fprintf(stderr, "ImGui_ImplDX11_SetWindowSize() failed creating buffers.\n"); return; }
+         bd->pd3dDevice->CreateRenderTargetView(pBackBuffer, nullptr, &vd->RTView);
+         pBackBuffer->Release();
+     }
+@@ -809,6 +863,19 @@ static void ImGui_ImplDX11_RenderWindow(ImGuiViewport* viewport, void*)
+     ImGui_ImplDX11_ViewportData* vd = (ImGui_ImplDX11_ViewportData*)viewport->RendererUserData;
+     if (vd->RTView == nullptr) // Swap chain creation or resize failed (e.g. device removed)
+         return;
++    if (vd->UnscaledSwapChain)
++    {
++        // Newly exposed pixels use the window's theme color while the previous frame is still displayed.
++        const ImGuiCol background_index = (viewport->Flags & ImGuiViewportFlags_NoDecoration) ? ImGuiCol_PopupBg : ImGuiCol_WindowBg;
++        const ImVec4& color = ImGui::GetStyle().Colors[background_index];
++        const ImU32 packed_color = ImGui::ColorConvertFloat4ToU32(ImVec4(color.x, color.y, color.z, 1.0f));
++        if (vd->BackgroundColor != packed_color)
++        {
++            const DXGI_RGBA background = { color.x, color.y, color.z, 1.0f };
++            if (SUCCEEDED(vd->UnscaledSwapChain->SetBackgroundColor(&background)))
++                vd->BackgroundColor = packed_color;
++        }
++    }
+     ImVec4 clear_color = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
+     bd->pd3dDeviceContext->OMSetRenderTargets(1, &vd->RTView, nullptr);
+     if (!(viewport->Flags & ImGuiViewportFlags_NoRendererClear))
+diff --git a/backends/imgui_impl_dx11.h b/backends/imgui_impl_dx11.h
+index bc62994..e4ef8e8 100644
+--- a/backends/imgui_impl_dx11.h
++++ b/backends/imgui_impl_dx11.h
+@@ -24,6 +24,7 @@ struct ID3D11Device;
+ struct ID3D11DeviceContext;
+ struct ID3D11SamplerState;
+ struct ID3D11Buffer;
++struct DXGI_SWAP_CHAIN_DESC1;
+ 
+ // Follow "Getting Started" link and check examples/ folder to learn about using backends!
+ IMGUI_IMPL_API bool     ImGui_ImplDX11_Init(ID3D11Device* device, ID3D11DeviceContext* device_context);
+@@ -31,6 +32,9 @@ IMGUI_IMPL_API void     ImGui_ImplDX11_Shutdown();
+ IMGUI_IMPL_API void     ImGui_ImplDX11_NewFrame();
+ IMGUI_IMPL_API void     ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data);
+ 
++// [JarkViewer 本地修改] Configures HWND swap chains for secondary viewports.
++IMGUI_IMPL_API void     ImGui_ImplDX11_SetViewportSwapChainDesc(const DXGI_SWAP_CHAIN_DESC1& desc);
++
+ // Use if you want to reset your rendering device without losing Dear ImGui state.
+ IMGUI_IMPL_API bool     ImGui_ImplDX11_CreateDeviceObjects();
+ IMGUI_IMPL_API void     ImGui_ImplDX11_InvalidateDeviceObjects();
+diff --git a/imgui.cpp b/imgui.cpp
+index e941b4b..9aa321f 100644
+--- a/imgui.cpp
++++ b/imgui.cpp
+@@ -7894,11 +7894,17 @@ void ImGui::RenderWindowTitleBarContents(ImGuiWindow* window, const ImRect& titl
+     float pad_r = style.FramePadding.x;
+     float button_sz = g.FontSize;
+     ImVec2 close_button_pos;
++    ImVec2 close_button_size;
+     ImVec2 collapse_button_pos;
+     if (has_close_button)
+     {
+-        close_button_pos = ImVec2(title_bar_rect.Max.x - pad_r - button_sz, title_bar_rect.Min.y + style.FramePadding.y);
+-        pad_r += button_sz + style.ItemInnerSpacing.x;
++        // [JarkViewer 本地修改] 关闭按钮改为系统标题栏按钮的样式：贴住标题栏右上角、铺满标题栏高度、
++        // 宽度取高度的 1.5 倍（原来只有 FontSize 见方，高分屏上又小又不好点）。
++        const float close_button_h = title_bar_rect.GetHeight();
++        const float close_button_w = ImTrunc(close_button_h * 1.5f);
++        close_button_size = ImVec2(close_button_w, close_button_h);
++        close_button_pos = ImVec2(title_bar_rect.Max.x - close_button_w, title_bar_rect.Min.y);
++        pad_r += close_button_w + style.ItemInnerSpacing.x;
+     }
+     if (has_collapse_button && style.WindowMenuButtonPosition == ImGuiDir_Right)
+     {
+@@ -7921,7 +7927,7 @@ void ImGui::RenderWindowTitleBarContents(ImGuiWindow* window, const ImRect& titl
+     {
+         ImGuiItemFlags backup_item_flags = g.CurrentItemFlags;
+         g.CurrentItemFlags |= ImGuiItemFlags_NoFocus;
+-        if (CloseButton(window->GetID("#CLOSE"), close_button_pos))
++        if (CloseButton(window->GetID("#CLOSE"), close_button_pos, close_button_size))
+             *p_open = false;
+         g.CurrentItemFlags = backup_item_flags;
+     }
+diff --git a/imgui_internal.h b/imgui_internal.h
+index 577d999..c289e28 100644
+--- a/imgui_internal.h
++++ b/imgui_internal.h
+@@ -4136,7 +4136,9 @@ namespace ImGui
+     IMGUI_API bool          CheckboxFlags(const char* label, ImU64* flags, ImU64 flags_value);
+ 
+     // Widgets: Window Decorations
+-    IMGUI_API bool          CloseButton(ImGuiID id, const ImVec2& pos);
++    // [JarkViewer 本地修改] 多了一个 size 参数：标题栏用它把关闭按钮画成系统标题栏按钮的尺寸，
++    // 不传（默认 0,0）时保持原行为（FontSize 见方，Dock 页签栏在用）。
++    IMGUI_API bool          CloseButton(ImGuiID id, const ImVec2& pos, const ImVec2& size = ImVec2(0.0f, 0.0f));
+     IMGUI_API bool          CollapseButton(ImGuiID id, const ImVec2& pos, ImGuiDockNode* dock_node);
+     IMGUI_API void          Scrollbar(ImGuiAxis axis);
+     IMGUI_API bool          ScrollbarEx(const ImRect& bb, ImGuiID id, ImGuiAxis axis, ImS64* p_scroll_v, ImS64 avail_v, ImS64 contents_v, ImDrawFlags draw_rounding_flags = 0);
+diff --git a/imgui_widgets.cpp b/imgui_widgets.cpp
+index 5b29abc..4a7a77a 100644
+--- a/imgui_widgets.cpp
++++ b/imgui_widgets.cpp
+@@ -907,14 +907,18 @@ bool ImGui::ArrowButton(const char* str_id, ImGuiDir dir)
+ }
+ 
+ // Button to close a window
+-bool ImGui::CloseButton(ImGuiID id, const ImVec2& pos)
++// [JarkViewer 本地修改] size 为 0 时保持原行为（FontSize 见方）；标题栏会传系统标题栏按钮的尺寸，
++// 此时 ✕ 字形仍然按字号大小绘制（系统也是这样：按钮大、字形不变）。
++bool ImGui::CloseButton(ImGuiID id, const ImVec2& pos, const ImVec2& size)
+ {
+     ImGuiContext& g = *GImGui;
+     ImGuiWindow* window = g.CurrentWindow;
+ 
++    const ImVec2 button_size = (size.x > 0.0f && size.y > 0.0f) ? size : ImVec2(g.FontSize, g.FontSize);
++
+     // Tweak 1: Shrink hit-testing area if button covers an abnormally large proportion of the visible region. That's in order to facilitate moving the window away. (#3825)
+     // This may better be applied as a general hit-rect reduction mechanism for all widgets to ensure the area to move window is always accessible?
+-    const ImRect bb(pos, pos + ImVec2(g.FontSize, g.FontSize));
++    const ImRect bb(pos, pos + button_size);
+     ImRect bb_interact = bb;
+     const float area_to_visible_ratio = window->OuterRectClipped.GetArea() / bb.GetArea();
+     if (area_to_visible_ratio < 1.5f)
+@@ -930,11 +934,17 @@ bool ImGui::CloseButton(ImGuiID id, const ImVec2& pos)
+         return pressed;
+ 
+     // Render
+-    ImU32 bg_col = GetColorU32(held ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered);
++    // [JarkViewer 本地修改] 悬停/按下时像系统标题栏那样铺一层内缩的圆角底色，并且用系统关闭按钮的红底
++    // （原先铺满整个按钮矩形、且用主题的按钮色）
+     if (hovered)
+-        window->DrawList->AddRectFilled(bb.Min, bb.Max, bg_col);
++    {
++        const ImU32 bg_col = GetColorU32(held ? IM_COL32(176, 36, 22, 255) : IM_COL32(196, 43, 28, 255)); // 系统标题栏关闭按钮的红
++        const float fill_inset = ImTrunc(button_size.y * 0.14f);
++        window->DrawList->AddRectFilled(bb.Min + ImVec2(fill_inset, fill_inset), bb.Max - ImVec2(fill_inset, fill_inset),
++            bg_col, ImTrunc(g.FontSize * 0.22f));
++    }
+     RenderNavCursor(bb, id, ImGuiNavRenderCursorFlags_Compact);
+-    const ImU32 cross_col = GetColorU32(ImGuiCol_Text);
++    const ImU32 cross_col = hovered ? GetColorU32(IM_COL32_WHITE) : GetColorU32(ImGuiCol_Text); // 红底上用白色叉号
+     const ImVec2 cross_center = bb.GetCenter();
+     const float cross_extent = g.FontSize * 0.5f * 0.7071f - 1.0f;
+     const float cross_thickness = 1.0f * (float)(int)g.Style._MainScale; // FIXME-DPI

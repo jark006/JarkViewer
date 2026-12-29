@@ -35,6 +35,23 @@ def read_request(path):
     return dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines())
 
 
+def context_commands():
+    import re
+    header = Path(__file__).resolve().parents[1] / "JarkViewer/include/jarkUtils.h"
+    body = re.search(r"enum class ContextMenu\s*:int\s*\{([^}]+)\}", header.read_text(encoding="utf-8"))
+    if body is None:
+        raise RuntimeError("ContextMenu command IDs not found")
+    commands = {}
+    value = 0
+    for entry in body[1].split(","):
+        name, assigned, number = entry.strip().partition("=")
+        if assigned:
+            value = int(number.strip())
+        commands[name.strip()] = value
+        value += 1
+    return commands
+
+
 def click(hwnd, x, y):
     require_foreground(hwnd)
     point = wt.POINT(round(x), round(y))
@@ -65,6 +82,7 @@ def main():
     user.SendMessageW.restype = wt.LPARAM
     checks = []
     state = InputState()
+    commands = context_commands()
 
     def check(ok, name, **details):
         checks.append(dict(ok=bool(ok), name=name, **details))
@@ -92,7 +110,7 @@ def main():
         owner = background_menu(session)
         # Exercise the same WM_COMMAND that the selectable ImGui menu item posts.
         # Background output is redirected to this session's TEMP directory.
-        command = 1025 if target == "lock" else 1024
+        command = commands["setLockScreenBackground" if target == "lock" else "setDesktopBackground"]
         user.PostMessageW(owner, 0x0111, command, 0)
         requests = wait_for(lambda: set(directory.glob("*.request.txt")) - prior, "background request missing")
         request = read_request(next(iter(requests)))
@@ -200,7 +218,7 @@ def main():
             state.track(session.proc.pid)
             owner = session.hwnd
             # 菜单入口的正确分派已在前面验证；直接投同一命令，固定模拟系统拒绝后的清理分支。
-            user.PostMessageW(owner, 0x0111, 1024, 0)  # ContextMenu::setDesktopBackground
+            user.PostMessageW(owner, 0x0111, commands["setDesktopBackground"], 0)
             dialog = wait_modal_window(session.proc.pid, owner)
             session.hwnd = dialog
             time.sleep(0.3)
@@ -226,7 +244,7 @@ def main():
                      env_overrides={"JARKVIEWER_BACKGROUND_TEST_DIRECTORY": str(directory / "backgrounds")}) as session:
             state.track(session.proc.pid)
             owner = background_menu(session)
-            user.PostMessageW(owner, 0x0111, 1024, 0)
+            user.PostMessageW(owner, 0x0111, commands["setDesktopBackground"], 0)
             time.sleep(0.25)
             check(not (directory / "backgrounds").exists(), "损坏图片禁用背景命令")
             press(owner, 0x1b)

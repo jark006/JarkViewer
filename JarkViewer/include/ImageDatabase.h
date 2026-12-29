@@ -21,226 +21,56 @@
 // opencv 4.14.0  https://github.com/opencv/opencv
 // IPP / IPP-IW / ITT 已关闭（build-opencv.ps1 里有实测数据：本工程的主路径本来就不走 IPP，
 // 关掉省下约 25 MiB，且 copyTo 等操作反而更快）
-#pragma comment(lib, "IlmImf.lib")
-#pragma comment(lib, "libjpeg-turbo.lib")
-#pragma comment(lib, "libopenjp2.lib")
-#pragma comment(lib, "libpng.lib")
-#pragma comment(lib, "libtiff.lib")
-#pragma comment(lib, "opencv_world4140.lib")
-#pragma comment(lib, "zlib.lib")
-#pragma comment(lib, "libwebp.lib")
 
 // webp2 v0.0.1  https://chromium.googlesource.com/codecs/libwebp2
 #include "src/wp2/base.h"
 #include "src/wp2/decode.h"
-#pragma comment(lib, "webp2.lib")
-#pragma comment(lib, "imageio.lib")
 
 // heif v1.23.5（libde265 v1.1.3）  https://github.com/strukturag/libheif
 // 1.20.1/1.0.15 受 CVE-2026-32741（libheif 掩码图 memcpy 堆溢出）与 CVE-2026-33165
 // （libde265 SPS 变更后越界写）影响，务必用 ≥1.22.0 / ≥1.0.17 重建静态库（见 README）
 #include "libheif/heif.h"
-#pragma comment(lib, "heif.lib")
-#pragma comment(lib, "libde265.lib")
-#pragma comment(lib, "x265-static.lib")
 
 // avif v1.4.2  https://github.com/AOMediaCodec/libavif
 #include "avif/avif.h"
-#pragma comment(lib, "avif.lib")
-#pragma comment(lib, "yuv.lib")
-#pragma comment(lib, "dav1d.lib")
-#pragma comment(lib, "aom.lib")
 
 // libraw  v0.22.2  https://www.libraw.org/
 #include "libraw/libraw.h"
-#pragma comment(lib, "raw_r.lib")
-#pragma comment(lib, "jasper.lib")
-#pragma comment(lib, "lcms2.lib")
 
 // exiv2  v0.28.9  https://exiv2.org/download.html
 #include "exifParse.h"
-#pragma comment(lib, "exiv2.lib")
-#pragma comment(lib, "charset.lib")
-#pragma comment(lib, "iconv.lib")
-#pragma comment(lib, "inih.lib")
-#pragma comment(lib, "INIReader.lib")
-#pragma comment(lib, "intl.lib")
-#pragma comment(lib, "libexpatMT.lib")
-#pragma comment(lib, "brotlicommon.lib")
-#pragma comment(lib, "brotlidec.lib")
-#pragma comment(lib, "brotlienc.lib")
 
 // libjxl v0.12.0  https://github.com/libjxl/libjxl
 #include "jxl/decode_cxx.h"
 #include "jxl/resizable_parallel_runner_cxx.h"
 #include "jxl/types.h"
-#pragma comment(lib, "jxl.lib")
-#pragma comment(lib, "jxl_cms.lib")
-#pragma comment(lib, "jxl_extras_codec.lib")
-#pragma comment(lib, "jxl_threads.lib")
 
-#pragma comment(lib, "hwy.lib")
-#pragma comment(lib, "fontconfig.lib")
 
 // psdsdk  https://github.com/MolecularMatters/psd_sdk
 #include "psdsdk.h"
-#pragma comment(lib, "Psd_MT.lib")
 
 // lunasvg v3.5.0  https://github.com/sammycage/lunasvg
 #include "lunasvg.h"
-#pragma comment(lib, "lunasvg.lib")
-#pragma comment(lib, "plutovg.lib")
 
 // minizip  1.3.2
 #include "minizip/unzip.h"
-#pragma comment(lib, "minizips.lib")
-#pragma comment(lib, "bz2.lib")
 
 // lepton  https://github.com/jark006/liblepton
 #include "liblepton.h"
-#pragma comment(lib, "liblepton.lib")
 
 // DirectXTex https://github.com/microsoft/DirectXTex
 #include "DirectXTex.h"
-#pragma comment(lib, "DirectXTex.lib")
 
 // ffmpeg 9.0.2  https://ffmpeg.org/
-#pragma comment(lib, "swscale.lib")
-#pragma comment(lib, "avcodec.lib")
-#pragma comment(lib, "avdevice.lib")
-#pragma comment(lib, "avfilter.lib")
-#pragma comment(lib, "avformat.lib")
-#pragma comment(lib, "avutil.lib")
-#pragma comment(lib, "swresample.lib")
 
 // ffmpeg 相关的第三方库
-#pragma comment(lib, "snappy.lib")
-#pragma comment(lib, "speex.lib")
-#pragma comment(lib, "soxr.lib")
-#pragma comment(lib, "SDL2-static.lib")
-#pragma comment(lib, "opus.lib")
-#pragma comment(lib, "openh264.lib")
-#pragma comment(lib, "OpenCL.lib")
-#pragma comment(lib, "OpenCLExt.lib")
-#pragma comment(lib, "OpenCLUtils.lib")
-#pragma comment(lib, "OpenCLUtilsCpp.lib")
-#pragma comment(lib, "libmpghip-static.lib")
 // ffmpeg 9 的 QSV 走 oneVPL 调度器：MFXLoad/MFXCreateSession 在 vpl.lib 里。
 // 不能连 libmfx.lib（mfx-dispatch 的旧调度器）——两者都带 mfx_function_table.cpp.obj，会撞 LNK2005。
-#pragma comment(lib, "vpl.lib")
 // libssh 改用 Windows CNG，不再走 OpenSSL
-#pragma comment(lib, "ncrypt.lib")
 // 已删：SvtAv1Enc / twolame / fastfeat。三者原先是被 ffmpeg 的 libsvtav1、libtwolame
 // **编码器**拉进来的（SvtAv1Enc 又引用 fastfeat 的 fast9_detect_nonmax）；工程用的是
 // 「只解不编」的 ffmpeg 构建，已无人引用。同理去掉 libmp3lame-static 与 theoraenc。
-#pragma comment(lib, "libxml2.lib")
-#pragma comment(lib, "vpx.lib")
-#pragma comment(lib, "theora.lib")
-#pragma comment(lib, "theoradec.lib")
-#pragma comment(lib, "ssh.lib")
-#pragma comment(lib, "srt.lib")
-#pragma comment(lib, "libcrypto.lib")
-#pragma comment(lib, "libssl.lib")
-#pragma comment(lib, "openmpt.lib")
-#pragma comment(lib, "mpg123.lib")
-#pragma comment(lib, "out123.lib")
-#pragma comment(lib, "syn123.lib")
-#pragma comment(lib, "vorbis.lib")
-#pragma comment(lib, "vorbisenc.lib")
-#pragma comment(lib, "vorbisfile.lib")
-#pragma comment(lib, "ogg.lib")
-#pragma comment(lib, "modplug.lib")
-#pragma comment(lib, "lzma.lib")
-#pragma comment(lib, "ilbc.lib")
-#pragma comment(lib, "ass.lib")
-#pragma comment(lib, "fribidi.lib")
 
-#pragma comment(lib, "absl_random_seed_sequences.lib")
-#pragma comment(lib, "absl_raw_hash_set.lib")
-#pragma comment(lib, "absl_raw_logging_internal.lib")
-#pragma comment(lib, "absl_scoped_set_env.lib")
-#pragma comment(lib, "absl_spinlock_wait.lib")
-#pragma comment(lib, "absl_stacktrace.lib")
-#pragma comment(lib, "absl_status.lib")
-#pragma comment(lib, "absl_statusor.lib")
-#pragma comment(lib, "absl_str_format_internal.lib")
-#pragma comment(lib, "absl_strerror.lib")
-#pragma comment(lib, "absl_strings.lib")
-#pragma comment(lib, "absl_strings_internal.lib")
-#pragma comment(lib, "absl_symbolize.lib")
-#pragma comment(lib, "absl_synchronization.lib")
-#pragma comment(lib, "absl_throw_delegate.lib")
-#pragma comment(lib, "absl_time.lib")
-#pragma comment(lib, "absl_time_zone.lib")
-#pragma comment(lib, "absl_tracing_internal.lib")
-#pragma comment(lib, "absl_utf8_for_code_point.lib")
-#pragma comment(lib, "absl_vlog_config_internal.lib")
-#pragma comment(lib, "absl_base.lib")
-#pragma comment(lib, "absl_city.lib")
-#pragma comment(lib, "absl_civil_time.lib")
-#pragma comment(lib, "absl_cord.lib")
-#pragma comment(lib, "absl_cord_internal.lib")
-#pragma comment(lib, "absl_cordz_functions.lib")
-#pragma comment(lib, "absl_cordz_handle.lib")
-#pragma comment(lib, "absl_cordz_info.lib")
-#pragma comment(lib, "absl_cordz_sample_token.lib")
-#pragma comment(lib, "absl_crc_cord_state.lib")
-#pragma comment(lib, "absl_crc_cpu_detect.lib")
-#pragma comment(lib, "absl_crc_internal.lib")
-#pragma comment(lib, "absl_crc32c.lib")
-#pragma comment(lib, "absl_debugging_internal.lib")
-#pragma comment(lib, "absl_decode_rust_punycode.lib")
-#pragma comment(lib, "absl_demangle_internal.lib")
-#pragma comment(lib, "absl_demangle_rust.lib")
-#pragma comment(lib, "absl_die_if_null.lib")
-#pragma comment(lib, "absl_examine_stack.lib")
-#pragma comment(lib, "absl_exponential_biased.lib")
-#pragma comment(lib, "absl_failure_signal_handler.lib")
-#pragma comment(lib, "absl_flags_commandlineflag.lib")
-#pragma comment(lib, "absl_flags_commandlineflag_internal.lib")
-#pragma comment(lib, "absl_flags_config.lib")
-#pragma comment(lib, "absl_flags_internal.lib")
-#pragma comment(lib, "absl_flags_marshalling.lib")
-#pragma comment(lib, "absl_flags_parse.lib")
-#pragma comment(lib, "absl_flags_private_handle_accessor.lib")
-#pragma comment(lib, "absl_flags_program_name.lib")
-#pragma comment(lib, "absl_flags_reflection.lib")
-#pragma comment(lib, "absl_flags_usage.lib")
-#pragma comment(lib, "absl_flags_usage_internal.lib")
-#pragma comment(lib, "absl_graphcycles_internal.lib")
-#pragma comment(lib, "absl_hash.lib")
-#pragma comment(lib, "absl_hashtablez_sampler.lib")
-#pragma comment(lib, "absl_int128.lib")
-#pragma comment(lib, "absl_kernel_timeout_internal.lib")
-#pragma comment(lib, "absl_leak_check.lib")
-#pragma comment(lib, "absl_log_entry.lib")
-#pragma comment(lib, "absl_log_flags.lib")
-#pragma comment(lib, "absl_log_globals.lib")
-#pragma comment(lib, "absl_log_initialize.lib")
-#pragma comment(lib, "absl_log_internal_check_op.lib")
-#pragma comment(lib, "absl_log_internal_conditions.lib")
-#pragma comment(lib, "absl_log_internal_fnmatch.lib")
-#pragma comment(lib, "absl_log_internal_format.lib")
-#pragma comment(lib, "absl_log_internal_globals.lib")
-#pragma comment(lib, "absl_log_internal_log_sink_set.lib")
-#pragma comment(lib, "absl_log_internal_message.lib")
-#pragma comment(lib, "absl_log_internal_nullguard.lib")
-#pragma comment(lib, "absl_log_internal_proto.lib")
-#pragma comment(lib, "absl_log_internal_structured_proto.lib")
-#pragma comment(lib, "absl_log_severity.lib")
-#pragma comment(lib, "absl_log_sink.lib")
-#pragma comment(lib, "absl_malloc_internal.lib")
-#pragma comment(lib, "absl_periodic_sampler.lib")
-#pragma comment(lib, "absl_poison.lib")
-#pragma comment(lib, "absl_random_distributions.lib")
-#pragma comment(lib, "absl_random_internal_distribution_test_util.lib")
-#pragma comment(lib, "absl_random_internal_platform.lib")
-#pragma comment(lib, "absl_random_internal_randen.lib")
-#pragma comment(lib, "absl_random_internal_randen_hwaes.lib")
-#pragma comment(lib, "absl_random_internal_randen_hwaes_impl.lib")
-#pragma comment(lib, "absl_random_internal_randen_slow.lib")
-#pragma comment(lib, "absl_random_internal_seed_material.lib")
-#pragma comment(lib, "absl_random_seed_gen_exception.lib")
 
 
 

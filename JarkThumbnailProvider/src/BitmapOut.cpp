@@ -1,3 +1,4 @@
+#include <opencv2/imgproc.hpp>
 #include "BitmapOut.h"
 
 #include <algorithm>
@@ -42,22 +43,26 @@ void calculateTargetSize(uint32_t width, uint32_t height, uint32_t maxEdge, uint
     targetHeight = std::max<uint32_t>(1, static_cast<uint32_t>((static_cast<uint64_t>(height) * maxEdge) / longest));
 }
 
-std::vector<uint8_t> resizeNearest(const ThumbBitmap& source, uint32_t targetWidth, uint32_t targetHeight) {
-    std::vector<uint8_t> resized(static_cast<size_t>(targetWidth) * targetHeight * 4ULL);
+void normalizeAlpha(std::vector<uint8_t>& bgra, bool hasAlpha) noexcept;
 
-    for (uint32_t y = 0; y < targetHeight; ++y) {
-        const uint32_t srcY = static_cast<uint32_t>((static_cast<uint64_t>(y) * source.height) / targetHeight);
-        for (uint32_t x = 0; x < targetWidth; ++x) {
-            const uint32_t srcX = static_cast<uint32_t>((static_cast<uint64_t>(x) * source.width) / targetWidth);
-            const size_t srcOffset = (static_cast<size_t>(srcY) * source.width + srcX) * 4ULL;
-            const size_t dstOffset = (static_cast<size_t>(y) * targetWidth + x) * 4ULL;
-            resized[dstOffset + 0] = source.bgra[srcOffset + 0];
-            resized[dstOffset + 1] = source.bgra[srcOffset + 1];
-            resized[dstOffset + 2] = source.bgra[srcOffset + 2];
-            resized[dstOffset + 3] = source.hasAlpha ? source.bgra[srcOffset + 3] : 255;
-        }
+std::vector<uint8_t> resizeArea(const ThumbBitmap& source, uint32_t targetWidth, uint32_t targetHeight) {
+    if (!source.hasAlpha && (source.width != targetWidth || source.height != targetHeight)) {
+        std::vector<uint8_t> resized(static_cast<size_t>(targetWidth) * targetHeight * 4);
+        const cv::Mat input(static_cast<int>(source.height), static_cast<int>(source.width), CV_8UC4,
+            const_cast<uint8_t*>(source.bgra.data()));
+        cv::Mat output(static_cast<int>(targetHeight), static_cast<int>(targetWidth), CV_8UC4, resized.data());
+        cv::resize(input, output, output.size(), 0, 0, cv::INTER_AREA);
+        normalizeAlpha(resized, false);
+        return resized;
     }
-
+    std::vector<uint8_t> pixels(source.bgra.begin(), source.bgra.begin() + static_cast<size_t>(source.width) * source.height * 4);
+    // 在过滤前预乘，避免透明像素的隐藏 RGB 污染边缘；DIB 本身也要求预乘 alpha。
+    normalizeAlpha(pixels, source.hasAlpha);
+    if (source.width == targetWidth && source.height == targetHeight) return pixels;
+    std::vector<uint8_t> resized(static_cast<size_t>(targetWidth) * targetHeight * 4);
+    const cv::Mat input(static_cast<int>(source.height), static_cast<int>(source.width), CV_8UC4, pixels.data());
+    cv::Mat output(static_cast<int>(targetHeight), static_cast<int>(targetWidth), CV_8UC4, resized.data());
+    cv::resize(input, output, output.size(), 0, 0, cv::INTER_AREA);
     return resized;
 }
 
@@ -101,7 +106,7 @@ HRESULT createThumbnailBitmap(const ThumbBitmap& source, UINT maxEdge, HBITMAP* 
 
     std::vector<uint8_t> pixels;
     try {
-        pixels = resizeNearest(source, targetWidth, targetHeight);
+        pixels = resizeArea(source, targetWidth, targetHeight);
     }
     catch (const std::bad_alloc&) {
         return E_OUTOFMEMORY;
@@ -109,7 +114,6 @@ HRESULT createThumbnailBitmap(const ThumbBitmap& source, UINT maxEdge, HBITMAP* 
     catch (...) {
         return E_FAIL;
     }
-    normalizeAlpha(pixels, source.hasAlpha);
 
     BITMAPINFO bitmapInfo{};
     bitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);

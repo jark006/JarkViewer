@@ -8,7 +8,7 @@
 .DESCRIPTION
     工程里那份 FFmpeg 是 vcpkg 那套构建的一个变体——配置行完全相同，只多一条
     --disable-encoders。看图软件只解码、从不编码，去掉编码器后可执行文件小约 10 MiB，
-    解码能力零损失（当前配置：解码器 531、解复用器 363、复用器 184）。
+    解码器与解复用器数量由构建后的 config_components.h 门禁核对。
 
     为什么 opus 与 adpcm_g722 这两个编码器必须留着：
       FFmpeg 把它们的 x86 asm 对象挂在 CONFIG_*_ENCODER 下，而**解码路径用的是同一份**——
@@ -22,7 +22,7 @@
     buildtrees 下会留下打过补丁的源码树。
 
     构建在独立目录里做 out-of-tree 配置，**不动 vcpkg 的构建树**。用 -Install 时才把
-    那 7 个静态库复制进 JarkViewer/libffmpeg/。
+    静态库复制进 JarkViewer/lib/；版本升级时使用整套依赖安装入口同步头文件。
 
     路径与环境的五个坑（都实测踩过，脚本里已经规避，改脚本时别踩回去）：
       1. MSVC 的 bin 必须排在 /usr/bin 前面——msys2 的 coreutils 里也有个 link.exe，
@@ -38,15 +38,18 @@
 
 .EXAMPLE
     pwsh tools/build-ffmpeg-noenc.ps1                    # 只构建，产物留在工作目录
-    pwsh tools/build-ffmpeg-noenc.ps1 -Install           # 构建并替换 JarkViewer/libffmpeg
+    pwsh tools/build-ffmpeg-noenc.ps1 -Install           # 构建并替换 JarkViewer/lib 中的 FFmpeg 库
+    pwsh tools/build-ffmpeg-noenc.ps1 -NoNetwork -Install # 只保留内存解码需要的 5 个库
 #>
 param(
-    [string]$Version = "9.0.2",
+    [string]$Version = "9.1",
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
     [string]$Triplet = "x64-windows-static",
+    [string]$InstalledRoot = "",
     [string]$Msys2Root = "",
     [string]$WorkDir = (Join-Path $env:TEMP "jarkviewer-ffmpeg-noenc"),
-    [switch]$Install
+    [switch]$Install,
+    [switch]$NoNetwork
 )
 
 # --- PowerShell 7 (pwsh) only -------------------------------------------------------------
@@ -71,7 +74,8 @@ if ([string]::IsNullOrWhiteSpace($VcpkgRoot)) {
 if (-not $VcpkgRoot -or -not (Test-Path -LiteralPath (Join-Path $VcpkgRoot 'vcpkg.exe'))) {
     throw '找不到 vcpkg，请指定 -VcpkgRoot、设置 VCPKG_ROOT 或将 vcpkg.exe 加入 PATH。'
 }
-$installed = Join-Path $VcpkgRoot "installed\$Triplet"
+if (-not $InstalledRoot) { $InstalledRoot = Join-Path $VcpkgRoot "installed" }
+$installed = Join-Path $InstalledRoot $Triplet
 
 function To-UnixPath([string]$p) {          # D:\a\b  ->  /d/a/b
     $p = $p -replace '\\', '/'
@@ -205,8 +209,23 @@ make clean >/dev/null 2>&1 || true
 echo "=== make ==="
 make -j"$(nproc)"
 
+echo "=== install headers and libraries ==="
+make install
+
 echo "=== done ==="
 '@
+
+# 应用只通过内存 AVIO 解码；关闭协议注册表后无需把 SSH/SRT 等网络库链接进主程序。
+if ($NoNetwork) {
+    foreach ($component in @('avdevice', 'avfilter', 'sdl2', 'libssh', 'libsrt', 'opengl', 'libsvtav1', 'libtwolame', 'libmp3lame', 'libass', 'libfontconfig', 'libfreetype', 'libfribidi')) {
+        $sh = $sh.Replace("--enable-$component", "--disable-$component")
+    }
+    $sh = $sh.Replace('--disable-encoders ', '--disable-encoders --disable-network --disable-protocols ')
+}
+
+if ([version]$Version -ge [version]'9.1') {
+    $sh = $sh.Replace('--enable-opengl ', '').Replace('--disable-opengl ', '')
+}
 
 $scriptFile = Join-Path $WorkDir "build.sh"
 [IO.File]::WriteAllText($scriptFile, $sh.Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
@@ -233,12 +252,23 @@ $env:JV_FFMPEG_LIB_DIR = To-WinSlashPath (Join-Path $installed "lib")
 if ($LASTEXITCODE -ne 0) { throw "FFmpeg 构建失败" }
 
 # ---- 4. 核对产物 -------------------------------------------------------------
-$libNames = @("avcodec", "avdevice", "avfilter", "avformat", "avutil", "swresample", "swscale")
+$libNames = if ($NoNetwork) { @("avcodec", "avformat", "avutil", "swresample", "swscale") } else {
+    @("avcodec", "avdevice", "avfilter", "avformat", "avutil", "swresample", "swscale")
+}
 $produced = @{}
 foreach ($name in $libNames) {
     $p = Join-Path $buildDir "lib$name\$name.lib"
     if (-not (Test-Path -LiteralPath $p)) { throw "没有生成 $p" }
     $produced[$name] = $p
+}
+
+if ($NoNetwork) {
+    $config = Get-Content -Raw -LiteralPath (Join-Path $buildDir 'config.h')
+    $componentsText = Get-Content -Raw -LiteralPath (Join-Path $buildDir 'config_components.h')
+    if ($config -notmatch '(?m)^#define CONFIG_NETWORK 0$' -or
+        $componentsText -match '(?m)^#define CONFIG_[A-Z0-9_]+_PROTOCOL 1$') {
+        throw 'NoNetwork 构建仍启用了网络层或协议，拒绝安装。'
+    }
 }
 
 # 配置门禁：编码器只该剩 opus 与 adpcm_g722，解码器不能少；不达标直接阻断后续 -Install。
@@ -266,16 +296,17 @@ foreach ($name in $libNames) {
 
 if (-not $Install) {
     Write-Host ""
-    Write-Host "未安装到工程。加 -Install 可替换 JarkViewer/libffmpeg/。" -ForegroundColor Yellow
+    Write-Host "未安装到工程。加 -Install 可替换 JarkViewer/lib 中同版本的 FFmpeg 库。" -ForegroundColor Yellow
     return
 }
 
 # ---- 5. 装进工程 -------------------------------------------------------------
-$targetLibDir = Join-Path $appRoot "libffmpeg"
+$targetLibDir = Join-Path $appRoot "lib"
+New-Item -ItemType Directory -Force -Path $targetLibDir | Out-Null
 foreach ($name in $libNames) {
     Copy-Item -LiteralPath $produced[$name] -Destination (Join-Path $targetLibDir "$name.lib") -Force
 }
 Write-Host ""
-Write-Host "已替换 $targetLibDir 下的 7 个库。" -ForegroundColor Green
+Write-Host "已替换 $targetLibDir 下的 $($libNames.Count) 个库。" -ForegroundColor Green
 Write-Host "接着做：pwsh ./buildRelease.ps1，再跑一遍" -ForegroundColor Green
-Write-Host "  ./x64/Release/JarkViewer.exe --probe --playback-test `"D:\Downloads\test\livp`"   # 实况/视频解码（126 项）"
+Write-Host "  ./x64/Release/JarkViewer.exe --probe --playback-test <语料目录> --out <TEMP报告.txt>"

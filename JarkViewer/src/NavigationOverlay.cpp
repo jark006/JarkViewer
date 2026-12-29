@@ -17,6 +17,12 @@ bool NavigationOverlay::contains(const cv::Rect2f& rect, cv::Point point) {
 void NavigationOverlay::setDirectory(const std::vector<std::wstring>& files, int current) {
     cancel();
     files_ = files;
+    pathKeys_.clear(); fileNames_.clear();
+    pathKeys_.reserve(files.size()); fileNames_.reserve(files.size());
+    for (const auto& path : files) {
+        pathKeys_.push_back(ThumbnailService::makePathKey(path));
+        fileNames_.push_back(jarkUtils::wstringToUtf8(std::filesystem::path(path).filename().wstring()));
+    }
     current_ = current;
     first_ = current - (capacity_ - 1) / 2; // 当前图片居中（layout 会按新容量夹取）
     requested_.clear();
@@ -395,7 +401,7 @@ void NavigationOverlay::draw(const cv::Mat& source, ImVec2 screenOrigin, bool op
         if (index == hovered_)
             draw->AddRectFilled(topLeft(rect), bottomRight(rect), ImGui::GetColorU32(ImGuiCol_ButtonHovered), radius);
         auto& texture = textures_[n];
-        const auto thumbnail = ThumbnailService::instance().get(files_[index]);
+        const auto thumbnail = ThumbnailService::instance().getByKey(pathKeys_[index]);
         if (!thumbnail.image.empty()) {
             if (texture.path != files_[index] || texture.version != thumbnail.version || !texture.id) {
                 texture.id = UiHost::instance().textureFromImage(thumbnail.image, kThumbSlot + n);
@@ -426,7 +432,7 @@ void NavigationOverlay::draw(const cv::Mat& source, ImVec2 screenOrigin, bool op
         }
     }
     if (hovered_ >= 0 && hovered_ < static_cast<int>(files_.size())) {
-        const std::string name = jarkUtils::wstringToUtf8(std::filesystem::path(files_[hovered_]).filename().wstring());
+        const auto& name = fileNames_[hovered_];
         const ImVec2 size = ImGui::CalcTextSize(name.c_str());
         const float width = (std::min)(size.x + 16 * scale_, strip_.width);
         const float x = std::clamp(static_cast<float>(mouse_.x) - width / 2, strip_.x, strip_.x + strip_.width - width);

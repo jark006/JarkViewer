@@ -104,8 +104,8 @@ namespace jark {
         cv::Mat base_;                 // CV_8UC4
         cv::Mat committedImage_;       // base_ + annotations_
         std::vector<Annotation> annotations_;
-        std::vector<std::vector<Annotation>> undoStack_;
-        std::vector<std::vector<Annotation>> redoStack_;
+        std::vector<Annotation> undoStack_;
+        std::vector<Annotation> redoStack_;
 
         Annotation active_;
         bool drawing_ = false;

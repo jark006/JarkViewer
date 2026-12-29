@@ -1,0 +1,123 @@
+{
+  "name": "jarkviewer-dependencies",
+  "version-string": "2026-12-30",
+  "builtin-baseline": "7bb3f12895112cfcffa4c6a723a096d669e25573",
+  "dependencies": [
+    "aom",
+    "brotli",
+    "bzip2",
+    "dav1d",
+    "expat",
+    "jasper",
+    "lcms",
+    {
+      "name": "directxtex",
+      "default-features": false,
+      "features": [
+        "dx11"
+      ]
+    },
+    {
+      "name": "exiv2",
+      "default-features": false,
+      "features": [
+        "bmff",
+        "png",
+        "xmp"
+      ]
+    },
+    {
+      "name": "libavif",
+      "default-features": false,
+      "features": [
+        "aom",
+        "dav1d"
+      ]
+    },
+    {
+      "name": "libheif",
+      "default-features": false,
+      "features": [
+        "hevc",
+        "libde265",
+        "header-compression",
+        "iso23001-17",
+        "jpeg"
+      ]
+    },
+    "libiconv",
+    "libjxl",
+    "libjpeg-turbo",
+    "liblzma",
+    "libmodplug",
+    "libopenmpt",
+    "libpng",
+    {
+      "name": "libraw",
+      "default-features": false,
+      "features": [
+        "dng-lossy",
+        "openmp"
+      ]
+    },
+    "libtheora",
+    "libvorbis",
+    "libvpl",
+    {
+      "name": "libvpx",
+      "features": [
+        "highbitdepth"
+      ]
+    },
+    {
+      "name": "libwebp",
+      "features": [
+        "libwebpmux",
+        "nearlossless",
+        "simd",
+        "unicode"
+      ]
+    },
+    {
+      "name": "libxml2",
+      "features": [
+        "iconv",
+        "zlib"
+      ]
+    },
+    "libyuv",
+    "lunasvg",
+    "mpg123",
+    "opencl",
+    "openexr",
+    "openh264",
+    "openjpeg",
+    "opus",
+    "plutovg",
+    {
+      "name": "minizip",
+      "default-features": false,
+      "features": [
+        "bzip2"
+      ]
+    },
+    "snappy",
+    "soxr",
+    "speex",
+    {
+      "name": "tiff",
+      "features": [
+        "jpeg",
+        "lzma",
+        "zip",
+        "webp",
+        "zstd"
+      ]
+    },
+    "zlib",
+    "amd-amf",
+    "ffnvcodec",
+    "libilbc",
+    "vulkan-headers"
+  ]
+}

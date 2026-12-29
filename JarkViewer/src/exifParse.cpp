@@ -12,9 +12,10 @@ namespace {
 
     // 粗略判断一段 UTF-16 解出来的文本"像不像话"：可打印 ASCII 加分；控制字符、
     // 以及"低字节为 0"的高位字符（典型的字节序判反——ASCII 文本会被解成 0xXX00 形状的汉字）扣分
-    int64_t textPlausibility(const std::wstring& text) {
+    int64_t textPlausibility(std::span<const uint8_t> bytes, bool bigEndian) {
         int64_t score = 0;
-        for (const wchar_t c : text) {
+        for (size_t i = 0; i + 1 < bytes.size(); i += 2) {
+            const wchar_t c = static_cast<wchar_t>(bigEndian ? (bytes[i] << 8) | bytes[i + 1] : bytes[i] | (bytes[i + 1] << 8));
             if (c == L'\t' || c == L'\r' || c == L'\n')
                 ++score;
             else if (c < 0x20 || (c >= 0x7F && c < 0xA0))
@@ -58,7 +59,7 @@ namespace {
 
     // UTF-16 转 UTF-8。UserComment 的 UNICODE 正文**不强制带 BOM**：写入器有的大端、
     // 有的小端（实测 Exiv2 回吐的多为小端），只按固定端序解会把 ASCII 提示词整段解成汉字
-    // （"hyperdetailed" 会变成"栀礀瀀攀爀"）。这里先认 BOM；没有 BOM 就两种都解、
+    // （"hyperdetailed" 会变成"栀礀瀀攀爀"）。先认 BOM；没有 BOM 就在字节视图上比较两种端序、
     // 按"哪种更像话"定，难分伯仲时用文件自己的字节序（preferredBigEndian）。
     std::string utf16ToUtf8(std::span<const uint8_t> bytes, bool preferredBigEndian) {
         if (bytes.size() < 2)
@@ -74,8 +75,8 @@ namespace {
             bytes = bytes.subspan(2);
         }
         else {
-            const int64_t bigScore = textPlausibility(decodeUtf16(bytes, true));
-            const int64_t littleScore = textPlausibility(decodeUtf16(bytes, false));
+            const int64_t bigScore = textPlausibility(bytes, true);
+            const int64_t littleScore = textPlausibility(bytes, false);
             if (std::abs(bigScore - littleScore) >= 8)
                 bigEndian = bigScore > littleScore;
         }
@@ -616,7 +617,7 @@ std::string ExifParse::getExif(wstring_view path, const uint8_t* buf, size_t fil
 ExifParse::Detail ExifParse::getExifDetail(wstring_view path, const uint8_t* buf, size_t fileSize) {
     static std::mutex mtx;
 
-    std::lock_guard<std::mutex> lock(mtx);
+    std::unique_lock<std::mutex> lock(mtx);
 
     Detail detail;
 
@@ -643,6 +644,9 @@ ExifParse::Detail ExifParse::getExifDetail(wstring_view path, const uint8_t* buf
             }
             break;
         }
+
+        image.reset(); // Exiv2 对象的销毁也留在同一把锁内。
+        lock.unlock();
 
         // AI 生图提示词：主要来自 PNG 文本块（tEXt/zTXt/iTXt）。
         // JPEG/WebP 的提示词存放在 Exif UserComment 里，已在 exifDataToString() 中

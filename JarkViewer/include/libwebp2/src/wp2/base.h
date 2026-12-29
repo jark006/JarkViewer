@@ -20,11 +20,13 @@
 #ifndef WP2_WP2_BASE_H_
 #define WP2_WP2_BASE_H_
 
+#include <limits>
 #define WP2_VERSION 0x000001    // MAJOR(8b) + MINOR(8b) + REVISION(8b)
 #define WP2_ABI_VERSION 0x0001  // MAJOR(8b) + MINOR(8b)
 
 //------------------------------------------------------------------------------
 
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -134,25 +136,325 @@ typedef enum {
   // HDR format: 8 bits for A, 10 per RGB.
   WP2_Argb_38,
 
-  // TODO(skal): RGB565_16? rgbA4444_16? RGBA4444_16?
+  // 64b/pixel formats: 16 bits for A, 16 per RGB.
+  WP2_Argb_64,
+  WP2_ARGB_64,
+
+  WP2_rgbA_64,
+  WP2_RGBA_64,
+
+  WP2_bgrA_64,
+  WP2_BGRA_64,
+
+  // 48b/pixel format
+  WP2_RGB_48,
+
   WP2_FORMAT_NUM
 } WP2SampleFormat;
 
-// Returns the number of bytes per sample for the given format.
-WP2_EXTERN uint32_t WP2FormatBpp(WP2SampleFormat format);
+// Returns the number of samples (channels) per pixel for the given format.
+WP2_EXTERN constexpr uint32_t WP2FormatNumChannels(WP2SampleFormat format) {
+  switch (format) {
+    case WP2_Argb_32:
+    case WP2_ARGB_32:
+    case WP2_XRGB_32:
+    case WP2_rgbA_32:
+    case WP2_RGBA_32:
+    case WP2_RGBX_32:
+    case WP2_bgrA_32:
+    case WP2_BGRA_32:
+    case WP2_BGRX_32:
+    case WP2_Argb_38:
+    case WP2_Argb_64:
+    case WP2_ARGB_64:
+    case WP2_rgbA_64:
+    case WP2_RGBA_64:
+    case WP2_bgrA_64:
+    case WP2_BGRA_64:
+      return 4;
+    case WP2_RGB_24:
+    case WP2_BGR_24:
+    case WP2_RGB_48:
+      return 3;
+    case WP2_FORMAT_NUM:
+      break;
+  }
+  assert(false);
+  return 0;
+}
+
+// Returns the number of bytes per pixel for the given format.
+WP2_EXTERN constexpr uint32_t WP2FormatBpp(WP2SampleFormat format) {
+  switch (format) {
+    case WP2_Argb_32:
+    case WP2_ARGB_32:
+    case WP2_XRGB_32:
+    case WP2_rgbA_32:
+    case WP2_RGBA_32:
+    case WP2_RGBX_32:
+    case WP2_bgrA_32:
+    case WP2_BGRA_32:
+    case WP2_BGRX_32:
+      return 4;
+    case WP2_RGB_24:
+    case WP2_BGR_24:
+      return 3;
+    case WP2_Argb_38:  // actually 38 bits, stored as uint16
+    case WP2_Argb_64:
+    case WP2_ARGB_64:
+    case WP2_rgbA_64:
+    case WP2_RGBA_64:
+    case WP2_bgrA_64:
+    case WP2_BGRA_64:
+      return 8;
+    case WP2_RGB_48:
+      return 6;
+    case WP2_FORMAT_NUM:
+      break;
+  }
+  assert(false);
+  return 0;
+}
 
 // Returns the number of bits used per RGB channels internally.
-WP2_EXTERN uint32_t WP2Formatbpc(WP2SampleFormat format);
+WP2_EXTERN constexpr uint32_t WP2Formatbpc(WP2SampleFormat format) {
+  switch (format) {
+    case WP2_Argb_32:
+    case WP2_ARGB_32:
+    case WP2_XRGB_32:
+    case WP2_rgbA_32:
+    case WP2_RGBA_32:
+    case WP2_RGBX_32:
+    case WP2_bgrA_32:
+    case WP2_BGRA_32:
+    case WP2_BGRX_32:
+    case WP2_RGB_24:
+    case WP2_BGR_24:
+      return 8;
+    case WP2_Argb_38:
+      return 10;
+    case WP2_Argb_64:
+    case WP2_ARGB_64:
+    case WP2_rgbA_64:
+    case WP2_RGBA_64:
+    case WP2_bgrA_64:
+    case WP2_BGRA_64:
+    case WP2_RGB_48:
+      return 16;
+    case WP2_FORMAT_NUM:
+      break;
+  }
+  assert(false);
+  return 0;
+}
+
+// Returns the number of bits used by the alpha channel.
+WP2_EXTERN constexpr uint32_t WP2Formatbpalpha(WP2SampleFormat format) {
+  switch (format) {
+    case WP2_RGB_24:
+    case WP2_BGR_24:
+    case WP2_RGB_48:
+      return 0;
+    case WP2_Argb_32:
+    case WP2_ARGB_32:
+    case WP2_XRGB_32:
+    case WP2_rgbA_32:
+    case WP2_RGBA_32:
+    case WP2_RGBX_32:
+    case WP2_bgrA_32:
+    case WP2_BGRA_32:
+    case WP2_BGRX_32:
+    case WP2_Argb_38:
+      return 8;
+    case WP2_Argb_64:
+    case WP2_ARGB_64:
+    case WP2_rgbA_64:
+    case WP2_RGBA_64:
+    case WP2_bgrA_64:
+    case WP2_BGRA_64:
+      return 16;
+    case WP2_FORMAT_NUM:
+      break;
+  }
+  assert(false);
+  return 0;
+}
 
 // Returns true if the 'format' has an alpha channel.
 // Also returns its index if 'alpha_channel_index' is not null and there is one
 // or there is a spot for alpha (e.g. RGBX). Otherwise 'alpha_channel_index'
 // is set to WP2FormatBpp(format).
-WP2_EXTERN bool WP2FormatHasAlpha(WP2SampleFormat format,
-                                  uint32_t* alpha_channel_index = nullptr);
+WP2_EXTERN constexpr bool WP2FormatHasAlpha(
+    WP2SampleFormat format, uint32_t* alpha_channel_index = nullptr) {
+  switch (format) {
+    case WP2_Argb_32:
+    case WP2_ARGB_32:
+    case WP2_Argb_38:
+    case WP2_Argb_64:
+    case WP2_ARGB_64:
+      if (alpha_channel_index != nullptr) *alpha_channel_index = 0;
+      return true;
+    case WP2_rgbA_32:
+    case WP2_RGBA_32:
+    case WP2_bgrA_32:
+    case WP2_BGRA_32:
+    case WP2_rgbA_64:
+    case WP2_RGBA_64:
+    case WP2_bgrA_64:
+    case WP2_BGRA_64:
+      if (alpha_channel_index != nullptr) *alpha_channel_index = 3;
+      return true;
+    case WP2_XRGB_32:
+      if (alpha_channel_index != nullptr) *alpha_channel_index = 0;
+      return false;
+    case WP2_RGBX_32:
+    case WP2_BGRX_32:
+      if (alpha_channel_index != nullptr) *alpha_channel_index = 3;
+      return false;
+    case WP2_RGB_24:
+    case WP2_BGR_24:
+    case WP2_RGB_48:
+      if (alpha_channel_index != nullptr) {
+        *alpha_channel_index = std::numeric_limits<uint32_t>::max();
+      }
+      return false;
+    case WP2_FORMAT_NUM:
+      break;
+  }
+  if (alpha_channel_index != nullptr) {
+    *alpha_channel_index = std::numeric_limits<uint32_t>::max();
+  }
+  assert(false);
+  return false;
+}
+
+// Returns the indices of the channels in the format. The fifth element is the
+// step size.
+WP2_EXTERN constexpr std::array<uint32_t, 5> WP2FormatIndices(
+    WP2SampleFormat format) {
+  constexpr uint32_t kInvalid = std::numeric_limits<uint32_t>::max();
+  switch (format) {
+    case WP2_Argb_32:
+    case WP2_ARGB_32:
+    case WP2_Argb_38:
+    case WP2_Argb_64:
+    case WP2_ARGB_64:
+      return {0, 1, 2, 3, 4};
+    case WP2_rgbA_32:
+    case WP2_RGBA_32:
+    case WP2_rgbA_64:
+    case WP2_RGBA_64:
+      return {3, 0, 1, 2, 4};
+    case WP2_bgrA_32:
+    case WP2_BGRA_32:
+    case WP2_bgrA_64:
+    case WP2_BGRA_64:
+      return {3, 2, 1, 0, 4};
+    case WP2_XRGB_32:
+      return {0, 1, 2, 3, 4};
+      // TODO(vrabaud): Should be {kInvalid, 1, 2, 3, 4};
+    case WP2_RGB_24:
+    case WP2_RGB_48:
+      return {kInvalid, 0, 1, 2, 3u};
+    case WP2_RGBX_32:
+      // TODO(vrabaud): Alpha should be kInvalid.
+      return {3, 0, 1, 2, 4u};
+    case WP2_BGRX_32:
+      // TODO(vrabaud): Alpha should be kInvalid.
+      return {3, 2, 1, 0, 4u};
+    case WP2_BGR_24:
+      return {kInvalid, 2, 1, 0, 3u};
+    case WP2_FORMAT_NUM:
+      break;
+  }
+  assert(false);
+  return {kInvalid, kInvalid, kInvalid, kInvalid, kInvalid};
+}
 
 // Returns true if the format has premultiplied rgb values (rgb = a * RGB).
-WP2_EXTERN bool WP2IsPremultiplied(WP2SampleFormat format);
+WP2_EXTERN constexpr bool WP2IsPremultiplied(WP2SampleFormat format) {
+  switch (format) {
+    case WP2_Argb_32:
+    case WP2_Argb_38:
+    case WP2_rgbA_32:
+    case WP2_bgrA_32:
+    case WP2_Argb_64:
+    case WP2_rgbA_64:
+    case WP2_bgrA_64:
+      return true;
+    case WP2_ARGB_32:
+    case WP2_XRGB_32:
+    case WP2_RGBA_32:
+    case WP2_RGBX_32:
+    case WP2_BGRA_32:
+    case WP2_BGRX_32:
+    case WP2_RGB_24:
+    case WP2_BGR_24:
+    case WP2_ARGB_64:
+    case WP2_RGBA_64:
+    case WP2_BGRA_64:
+    case WP2_RGB_48:
+      return false;
+    case WP2_FORMAT_NUM:
+      break;
+  }
+  assert(false);
+  return false;
+}
+
+// Returns the WP2SampleFormat with the same layout as the given format, but
+// with the given number of bits per sample. Returns WP2_FORMAT_NUM if there is
+// no such format.
+WP2_EXTERN constexpr WP2SampleFormat WP2FormatAtbpc(WP2SampleFormat format,
+                                                    uint32_t bpc) {
+  if (WP2Formatbpc(format) == bpc) return format;
+  if (bpc == 8) {
+    switch (format) {
+      case WP2_Argb_38:
+      case WP2_Argb_64:
+        return WP2_Argb_32;
+      case WP2_ARGB_64:
+        return WP2_ARGB_32;
+      case WP2_rgbA_64:
+        return WP2_rgbA_32;
+      case WP2_RGBA_64:
+        return WP2_RGBA_32;
+      case WP2_BGRA_64:
+        return WP2_BGRA_32;
+      case WP2_RGB_48:
+        return WP2_RGB_24;
+      default:
+        return WP2_FORMAT_NUM;
+    }
+  } else if (bpc == 10) {
+    switch (format) {
+      case WP2_Argb_32:
+      case WP2_Argb_64:
+        return WP2_Argb_38;
+      default:
+        return WP2_FORMAT_NUM;
+    }
+  } else if (bpc == 16) {
+    switch (format) {
+      case WP2_Argb_32:
+      case WP2_Argb_38:
+        return WP2_Argb_64;
+      case WP2_ARGB_32:
+        return WP2_ARGB_64;
+      case WP2_rgbA_32:
+        return WP2_rgbA_64;
+      case WP2_RGBA_32:
+        return WP2_RGBA_64;
+      case WP2_BGRA_32:
+        return WP2_BGRA_64;
+      case WP2_RGB_24:
+        return WP2_RGB_48;
+      default:
+        return WP2_FORMAT_NUM;
+    }
+  }
+  return WP2_FORMAT_NUM;
+}
 
 namespace WP2 {
 

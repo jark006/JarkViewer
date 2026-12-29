@@ -125,19 +125,12 @@ void adjustBrightnessContrast(cv::Mat& src, int brightnessInt, int contrastInt) 
     brightness = std::pow(2.0 - brightness, 3.0); // 增大亮度比例
     contrast = std::pow(contrast, 3.0);           // 增大对比度比例
 
-    for (int y = 0; y < src.rows; ++y) {
-        auto* row = src.ptr<cv::Vec3b>(y);
-        for (int x = 0; x < src.cols; ++x) {
-            for (int c = 0; c < 3; ++c) {
-                // 以 128 为中心调整对比度，再按亮度曲线拉伸
-                double adjusted = (row[x][c] - 128.0) * contrast + 128.0;
-                // 对比度>100 时低灰度会算出负值，而 pow(负底数, 非整数) 是 NaN（整片变黑），先夹住
-                adjusted = std::clamp(adjusted, 0.0, 255.0);
-                adjusted = std::pow(adjusted / 255.0, brightness) * 255.0;
-                row[x][c] = cv::saturate_cast<uchar>(adjusted);
-            }
-        }
+    cv::Mat lut(1, 256, CV_8UC1);
+    for (int value = 0; value < 256; ++value) {
+        const double adjusted = std::clamp((value - 128.0) * contrast + 128.0, 0.0, 255.0);
+        lut.at<uchar>(value) = cv::saturate_cast<uchar>(std::pow(adjusted / 255.0, brightness) * 255.0);
     }
+    cv::LUT(src, lut, src);
 }
 
 cv::Mat balancedImageBrightness(const cv::Mat& inputImage) {
@@ -156,7 +149,18 @@ cv::Mat balancedImageBrightness(const cv::Mat& inputImage) {
 
     // 大核模糊估计背景，再相减以均衡亮度
     cv::Mat background;
-    cv::GaussianBlur(gray, background, cv::Size(kernelSize, kernelSize), 0);
+    // 只在缩小图上估计低频光照，避免扫描件在全幅上运行数百像素的大核。
+    const int factor = std::clamp(kernelSize / 31, 1, 8);
+    if (factor == 1) {
+        cv::GaussianBlur(gray, background, cv::Size(kernelSize, kernelSize), 0);
+    }
+    else {
+        cv::Mat reduced, blurred;
+        cv::resize(gray, reduced, { (std::max)(1, gray.cols / factor), (std::max)(1, gray.rows / factor) }, 0, 0, cv::INTER_AREA);
+        const int reducedKernel = (std::max)(3, kernelSize / factor) | 1;
+        cv::GaussianBlur(reduced, blurred, cv::Size(reducedKernel, reducedKernel), 0);
+        cv::resize(blurred, background, gray.size(), 0, 0, cv::INTER_LINEAR);
+    }
 
     cv::Mat corrected;
     cv::addWeighted(gray, 1.0, background, -1.0, 128, corrected);

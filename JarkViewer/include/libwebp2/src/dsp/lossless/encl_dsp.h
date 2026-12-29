@@ -20,6 +20,7 @@
 #ifndef WP2_DSP_LOSSLESS_ENCL_DSP_H_
 #define WP2_DSP_LOSSLESS_ENCL_DSP_H_
 
+#include <array>
 #include <cstdint>
 
 #include "src/dsp/lossless/dspl.h"
@@ -30,7 +31,7 @@ namespace WP2L {
 //------------------------------------------------------------------------------
 // Predictors
 
-// Difference of each component, mod 256.
+// Difference of each component.
 static inline void SubPixels(const int16_t* const a, bool has_alpha,
                              const int16_t* const b, int16_t* const out) {
   out[0] = has_alpha ? a[0] - b[0] : WP2::kAlphaMax;
@@ -40,12 +41,21 @@ static inline void SubPixels(const int16_t* const a, bool has_alpha,
 //------------------------------------------------------------------------------
 // Encoding
 
+typedef void (*FindExtremaFunc)(const int16_t* in, uint32_t width,
+                                uint32_t height, bool has_alpha,
+                                std::array<int16_t, 4>& min,
+                                std::array<int16_t, 4>& max);
+extern FindExtremaFunc FindExtrema;
 typedef void (*SimpleColorSpaceFunc)(int16_t* dst, uint32_t num_pixels);
 extern SimpleColorSpaceFunc SubtractGreenFromBlueAndRed;
-extern SimpleColorSpaceFunc RGB2YCoCgR;
+void SubtractGreenFromBlueAndRed_C(int16_t* argb, uint32_t num_pixels);
+typedef void (*CrossColorGlobalFunc)(int16_t* argb, uint32_t num_pixels,
+                                     uint32_t y_index, uint32_t uv_index);
+extern CrossColorGlobalFunc CrossColorGlobal;
 typedef void (*TransformColorFunc)(const Multipliers& m, uint32_t num_pixels,
                                    int16_t* const data);
 extern TransformColorFunc TransformColor;
+void TransformColor_C(const Multipliers& m, uint32_t num_pixels, int16_t* data);
 
 // Functions collecting stats about blue and red transforms. If the transform
 // produces a value bigger (in abs()) than abs_value_max, returns false (meaning
@@ -55,12 +65,21 @@ typedef bool (*CollectColorBlueTransformsFunc)(
     uint32_t tile_height, int16_t green_to_blue, int16_t red_to_blue,
     uint16_t abs_value_max, uint32_t histo_size, uint32_t* const histo);
 extern CollectColorBlueTransformsFunc CollectColorBlueTransforms;
+bool CollectColorBlueTransforms_C(const int16_t* argb, uint32_t width,
+                                  uint32_t tile_width, uint32_t tile_height,
+                                  int16_t green_to_blue, int16_t red_to_blue,
+                                  uint16_t abs_value_max, uint32_t histo_size,
+                                  uint32_t* histo);
 
 typedef bool (*CollectColorRedTransformsFunc)(
     const int16_t* argb, uint32_t width, uint32_t tile_width,
     uint32_t tile_height, int16_t green_to_red, uint16_t abs_value_max,
     uint32_t histo_size, uint32_t* const histo);
 extern CollectColorRedTransformsFunc CollectColorRedTransforms;
+bool CollectColorRedTransforms_C(const int16_t* argb, uint32_t width,
+                                 uint32_t tile_width, uint32_t tile_height,
+                                 int16_t green_to_red, uint16_t abs_value_max,
+                                 uint32_t histo_size, uint32_t* histo);
 
 // Predictors.
 typedef void (*PredictorNonClampedSubFunc)(const int16_t* in, bool has_alpha,
@@ -74,8 +93,8 @@ extern PredictorNonClampedSubFunc
 typedef void (*PredictorClampedSubFunc)(const int16_t* in, bool has_alpha,
                                         const int16_t* upper,
                                         uint32_t num_pixels,
-                                        const int16_t min_value[4],
-                                        const int16_t max_values[4],
+                                        const int32_t min_value[4],
+                                        const int32_t max_values[4],
                                         int16_t* out);
 extern PredictorClampedSubFunc PredictorsClampedSub[kNumPredictorsClamped];
 extern PredictorClampedSubFunc PredictorsClampedSub_C[kNumPredictorsClamped];
@@ -83,7 +102,10 @@ extern PredictorClampedSubFunc PredictorsClampedSub_C[kNumPredictorsClamped];
 typedef void (*PredictorAngleSubFunc)(int delta, const int16_t* in,
                                       bool has_alpha, const int16_t* upper,
                                       uint32_t num_pixels, int16_t* out);
-extern PredictorAngleSubFunc PredictorsAngleSub[kNumPredictorsAngle];
+extern std::array<PredictorAngleSubFunc, kNumPredictorsAngle>
+    PredictorsAngleSub;
+extern std::array<PredictorAngleSubFunc, kNumPredictorsAngle>
+    PredictorsAngleSub_C;
 
 extern PredictorNonClampedSubFunc PredictorSubBlack;
 extern PredictorAngleSubFunc PredictorSubTop;
@@ -103,8 +125,6 @@ typedef float (*CostCombinedFunc)(const uint32_t* X, const uint32_t* Y,
 typedef float (*CombinedShannonEntropyFunc)(const uint32_t* X,
                                             const uint32_t* Y, uint32_t length);
 
-extern CostFunc ExtraCost;
-extern CostCombinedFunc ExtraCostCombined;
 extern CombinedShannonEntropyFunc CombinedShannonEntropy;
 
 //------------------------------------------------------------------------------

@@ -142,6 +142,10 @@ private:
     std::wstring handoffPath_;
     std::vector<std::wstring> playlist_;
     std::vector<std::string> playlistNames_;
+    std::vector<std::string> playlistLabels_;
+    float playlistLabelWidth_ = -1.0f;
+    float playlistLabelFontSize_ = 0.0f;
+    const void* playlistLabelFont_ = nullptr;
     std::vector<bool> playlistFailed_;
     std::vector<std::wstring> playlistHistory_;
     int playlistHistoryPos_ = -1;

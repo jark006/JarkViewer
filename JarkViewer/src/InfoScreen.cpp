@@ -95,40 +95,45 @@ void blendImage(cv::Mat& target, const cv::Mat& source, int x, int y) {
 }
 
 cv::Mat loadAppIcon(int pixelSize) {
-    const auto resource = jarkUtils::GetResource(IDB_PNG_ABOUT_ICON, L"PNG");
-    if (!resource.size || !resource.ptr)
-        return {};
-    const cv::Mat encoded(1, static_cast<int>(resource.size), CV_8UC1, const_cast<uint8_t*>(resource.ptr));
-    cv::Mat icon = cv::imdecode(encoded, cv::IMREAD_UNCHANGED);
-    if (icon.empty())
-        return {};
-    if (icon.type() != CV_8UC4)
-        cv::cvtColor(icon, icon, icon.channels() == 3 ? cv::COLOR_BGR2BGRA : cv::COLOR_GRAY2BGRA);
-    if (icon.cols != pixelSize)
-        cv::resize(icon, icon, { pixelSize, pixelSize }, 0, 0, cv::INTER_AREA);
+    static const cv::Mat original = [] {
+        const auto resource = jarkUtils::GetResource(IDB_PNG_ABOUT_ICON, L"PNG");
+        if (!resource.size || !resource.ptr) return cv::Mat{};
+        const cv::Mat encoded(1, static_cast<int>(resource.size), CV_8UC1, const_cast<uint8_t*>(resource.ptr));
+        cv::Mat icon = cv::imdecode(encoded, cv::IMREAD_UNCHANGED);
+        if (!icon.empty() && icon.type() != CV_8UC4)
+            cv::cvtColor(icon, icon, icon.channels() == 3 ? cv::COLOR_BGR2BGRA : cv::COLOR_GRAY2BGRA);
+        return icon;
+    }();
+    if (original.empty() || original.cols == pixelSize) return original;
+    cv::Mat icon;
+    cv::resize(original, icon, { pixelSize, pixelSize }, 0, 0, cv::INTER_AREA);
     return icon;
 }
 
-// 尾部/首部省略（UTF-8 安全）
-std::string elideRight(TextRenderer& text, std::string value, int maxWidth) {
-    if (maxWidth <= 0 || text.measure(value.c_str()).width <= maxWidth)
-        return value;
-    while (!value.empty() && text.measure((value + "…").c_str()).width > maxWidth) {
-        value.pop_back();
-        while (!value.empty() && (static_cast<uint8_t>(value.back()) & 0xC0) == 0x80)
-            value.pop_back();
+// 在 UTF-8 码点边界二分，避免长路径逐字重测整行。
+std::string elideText(TextRenderer& text, const std::string& value, int maxWidth, bool left) {
+    if (maxWidth <= 0 || text.measure(value.c_str()).width <= maxWidth) return value;
+    std::vector<size_t> offsets{ 0 };
+    for (size_t i = 1; i < value.size(); ++i)
+        if ((static_cast<uint8_t>(value[i]) & 0xC0) != 0x80) offsets.push_back(i);
+    offsets.push_back(value.size());
+    const size_t count = offsets.size() - 1;
+    size_t low = 0, high = count;
+    const auto shown = [&](size_t kept) {
+        return left ? "…" + value.substr(offsets[count - kept]) : value.substr(0, offsets[kept]) + "…";
+    };
+    while (low < high) {
+        const size_t middle = low + (high - low + 1) / 2;
+        if (text.measure(shown(middle).c_str()).width <= maxWidth) low = middle;
+        else high = middle - 1;
     }
-    return value + "…";
+    return shown(low);
+}
+std::string elideRight(TextRenderer& text, std::string value, int maxWidth) {
+    return elideText(text, value, maxWidth, false);
 }
 std::string elideLeft(TextRenderer& text, std::string value, int maxWidth) {
-    if (maxWidth <= 0 || text.measure(value.c_str()).width <= maxWidth)
-        return value;
-    while (!value.empty() && text.measure(("…" + value).c_str()).width > maxWidth) {
-        value.erase(0, 1);
-        while (!value.empty() && (static_cast<uint8_t>(value.front()) & 0xC0) == 0x80)
-            value.erase(0, 1);
-    }
-    return "…" + value;
+    return elideText(text, value, maxWidth, true);
 }
 
 // 占位界面专用的文字绘制实例（字体数据与其它实例共享，见 TextRenderer）

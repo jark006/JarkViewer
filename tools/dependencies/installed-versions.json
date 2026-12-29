@@ -1,0 +1,222 @@
+[
+  {
+    "name": "abseil",
+    "version": "20260817.0"
+  },
+  {
+    "name": "amd-amf",
+    "version": "1.5.3"
+  },
+  {
+    "name": "aom",
+    "version": "3.15.3"
+  },
+  {
+    "name": "brotli",
+    "version": "1.2.1"
+  },
+  {
+    "name": "bzip2",
+    "version": "1.0.8"
+  },
+  {
+    "name": "dav1d",
+    "version": "1.6.0"
+  },
+  {
+    "name": "directxmath",
+    "version": "2026-06-12"
+  },
+  {
+    "name": "directxtex",
+    "version": "2026-12-14"
+  },
+  {
+    "name": "exiv2",
+    "version": "0.28.9"
+  },
+  {
+    "name": "expat",
+    "version": "2.11.0"
+  },
+  {
+    "name": "ffnvcodec",
+    "version": "13.1.15.0"
+  },
+  {
+    "name": "highway",
+    "version": "1.4.0"
+  },
+  {
+    "name": "imath",
+    "version": "3.2.3"
+  },
+  {
+    "name": "inih",
+    "version": "63"
+  },
+  {
+    "name": "jasper",
+    "version": "4.3.0"
+  },
+  {
+    "name": "lcms",
+    "version": "2.20"
+  },
+  {
+    "name": "libavif",
+    "version": "1.4.2"
+  },
+  {
+    "name": "libde265",
+    "version": "1.1.3"
+  },
+  {
+    "name": "libdeflate",
+    "version": "1.27"
+  },
+  {
+    "name": "libheif",
+    "version": "1.23.7"
+  },
+  {
+    "name": "libiconv",
+    "version": "1.19.1"
+  },
+  {
+    "name": "libilbc",
+    "version": "3.0.4"
+  },
+  {
+    "name": "libjpeg-turbo",
+    "version": "3.2.2"
+  },
+  {
+    "name": "libjxl",
+    "version": "0.13.0"
+  },
+  {
+    "name": "liblzma",
+    "version": "5.8.5"
+  },
+  {
+    "name": "libmodplug",
+    "version": "0.8.9.2"
+  },
+  {
+    "name": "libogg",
+    "version": "1.3.6"
+  },
+  {
+    "name": "libopenmpt",
+    "version": "0.8.11"
+  },
+  {
+    "name": "libpng",
+    "version": "1.6.59"
+  },
+  {
+    "name": "libraw",
+    "version": "0.22.3"
+  },
+  {
+    "name": "libtheora",
+    "version": "1.2.0"
+  },
+  {
+    "name": "libvorbis",
+    "version": "1.3.7"
+  },
+  {
+    "name": "libvpl",
+    "version": "2.18.0"
+  },
+  {
+    "name": "libvpx",
+    "version": "1.17.0"
+  },
+  {
+    "name": "libwebp",
+    "version": "1.6.0"
+  },
+  {
+    "name": "libxml2",
+    "version": "2.15.4"
+  },
+  {
+    "name": "libyuv",
+    "version": "1989"
+  },
+  {
+    "name": "lunasvg",
+    "version": "3.5.0"
+  },
+  {
+    "name": "minizip",
+    "version": "1.4"
+  },
+  {
+    "name": "mpg123",
+    "version": "1.34.1"
+  },
+  {
+    "name": "opencl",
+    "version": "2024.10.24"
+  },
+  {
+    "name": "openexr",
+    "version": "3.5.5"
+  },
+  {
+    "name": "openh264",
+    "version": "2.7.0"
+  },
+  {
+    "name": "openjpeg",
+    "version": "2.5.4"
+  },
+  {
+    "name": "openjph",
+    "version": "0.32.0"
+  },
+  {
+    "name": "opus",
+    "version": "1.6.1"
+  },
+  {
+    "name": "plutovg",
+    "version": "1.3.3"
+  },
+  {
+    "name": "snappy",
+    "version": "1.2.2"
+  },
+  {
+    "name": "soxr",
+    "version": "0.1.3"
+  },
+  {
+    "name": "speex",
+    "version": "1.2.1"
+  },
+  {
+    "name": "tiff",
+    "version": "4.7.2"
+  },
+  {
+    "name": "vulkan-headers",
+    "version": "1.4.363.0"
+  },
+  {
+    "name": "x265",
+    "version": "4.4"
+  },
+  {
+    "name": "zlib",
+    "version": "1.4"
+  },
+  {
+    "name": "zstd",
+    "version": "1.6.0"
+  }
+]

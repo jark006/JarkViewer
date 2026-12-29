@@ -433,10 +433,10 @@ void TextRenderer::blendGlyph(cv::Mat& image, int x, int y, const Glyph& glyph,
     }
 }
 
-void TextRenderer::drawLine(cv::Mat& image, int x, int y, const std::string& line,
+int TextRenderer::drawLine(cv::Mat& image, int x, int y, const std::string& line,
     const intUnion& color, bool adaptiveContrast) const {
     if (line.empty() || faces_.empty())
-        return;
+        return 0;
 
     const FontFace& primary = faces_.front();
     const float primaryScale = stbtt_ScaleForPixelHeight(primary.info, static_cast<float>(size_));
@@ -475,6 +475,7 @@ void TextRenderer::drawLine(cv::Mat& image, int x, int y, const std::string& lin
         previous = codePoint;
         previousFace = &face;
     }
+    return static_cast<int>(std::ceil(penX));
 }
 
 cv::Size TextRenderer::putText(cv::Mat& image, int x, int y, const char* utf8,
@@ -482,14 +483,12 @@ cv::Size TextRenderer::putText(cv::Mat& image, int x, int y, const char* utf8,
     if (!utf8 || !*utf8 || image.empty() || !ensureLoaded())
         return {};
 
-    const std::string text(utf8);
     const std::vector<std::string> lines = wrapText(utf8, 0);
     const int height = lineHeight();
 
     int widest = 0;
     for (size_t i = 0; i < lines.size(); ++i) {
-        drawLine(image, x, y + static_cast<int>(i) * height, lines[i], color, adaptiveContrast);
-        widest = std::max(widest, measure(lines[i].c_str()).width);
+        widest = std::max(widest, drawLine(image, x, y + static_cast<int>(i) * height, lines[i], color, adaptiveContrast));
     }
 
     return { widest, height * static_cast<int>(lines.size()) };

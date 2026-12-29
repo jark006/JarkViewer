@@ -36,6 +36,7 @@
 
 /* NVIDIA CUDA Deep Neural Network (cuDNN) API*/
 /* #undef HAVE_CUDNN */
+/* #undef HAVE_CUDNNJIT */
 
 /* NVIDIA CUDA Fast Fourier Transform (FFT) API*/
 /* #undef HAVE_CUFFT */
@@ -53,14 +54,11 @@
 /* Geospatial Data Abstraction Library */
 /* #undef HAVE_GDAL */
 
-/* Halide support */
-/* #undef HAVE_HALIDE */
-
 /* Vulkan support */
 /* #undef HAVE_VULKAN */
 
 /* Define to 1 if you have the <inttypes.h> header file. */
-#define HAVE_INTTYPES_H 1
+/* #undef HAVE_INTTYPES_H */
 
 /* Intel Integrated Performance Primitives */
 /* #undef HAVE_IPP */
@@ -112,6 +110,9 @@
 /* PNG codec */
 /* #undef HAVE_SPNG */
 
+/* HarfBuzz text shaping */
+#define HAVE_HARFBUZZ
+
 /* Posix threads (pthreads) */
 /* #undef HAVE_PTHREAD */
 
@@ -143,13 +144,13 @@
 /* Library was compiled with functions instrumentation */
 /* #undef ENABLE_INSTRUMENTATION */
 
-/* OpenVX */
-/* #undef HAVE_OPENVX */
-
 /* OpenCV trace utilities */
 #define OPENCV_TRACE
 
-/* Library QR-code decoding */
-/* #undef HAVE_QUIRC */
+/* The font "uni" (WQY MicroHei) is available */
+/* #undef HAVE_UNIFONT */
+
+/* Rubik Italic font is compiled into imgproc as the built-in "italic" font */
+/* #undef HAVE_ITALICFONT */
 
 #endif // OPENCV_CVCONFIG_H_INCLUDED

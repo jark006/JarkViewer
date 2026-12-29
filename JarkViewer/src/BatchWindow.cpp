@@ -1,0 +1,542 @@
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include "BatchWindow.h"
+
+void BatchWindow::open(std::vector<std::wstring> files) {
+    // 标题栏关闭不会取消正在处理的任务；重新打开只恢复显示，不能与 worker 争写结果。
+    if (running_) {
+        visible_ = focusRequested_ = true;
+        lastPolledAsyncRevision_ = asyncRevision_.load(std::memory_order_acquire);
+        jark::ui::UiHost::instance().requestUiFrames();
+        return;
+    }
+    if (worker_.joinable())
+        worker_.join();
+    files_ = std::move(files);
+    std::sort(files_.begin(), files_.end(), [](const std::wstring& a, const std::wstring& b) {
+        return StrCmpLogicalW(a.c_str(), b.c_str()) < 0;
+        });
+
+    fileNames_.clear();
+    for (const auto& file : files_)
+        fileNames_.push_back(jarkUtils::wstringToUtf8(std::filesystem::path(file).filename().wstring()));
+
+    selected_.clear();
+    for (size_t i = 0; i < files_.size(); ++i)
+        selected_.insert(i);
+
+    finished_ = false;
+    startFailed_ = false;
+    result_ = {};
+    progressValue_ = 0;
+    progressMax_ = (std::max)(size_t{ 1 }, files_.size());
+
+    {   // 新的文件列表要重新取缩放预览的样张尺寸
+        std::lock_guard lock(previewMutex_);
+        previewPath_.clear();
+        previewRequest_.clear();
+        previewSource_ = {};
+        previewLoading_ = false;
+    }
+
+    visible_ = true;
+    focusRequested_ = true;
+    lastPolledAsyncRevision_ = asyncRevision_.load(std::memory_order_acquire);
+    jark::ui::UiHost::instance().requestUiFrames();
+}
+
+bool BatchWindow::pollAsyncChange() {
+    if (!visible_)
+        return false;
+    const uint64_t revision = asyncRevision_.load(std::memory_order_acquire);
+    if (revision == lastPolledAsyncRevision_)
+        return false;
+    lastPolledAsyncRevision_ = revision;
+    return true;
+}
+
+void BatchWindow::draw() {
+    if (!visible_)
+        return;
+
+    const float scale = jark::ui::UiHost::instance().scale();
+    ImGui::SetNextWindowSize(
+        jark::ui::fitWindowSizeToMonitorWorkArea({ 700.0f * scale, 580.0f * scale }), ImGuiCond_FirstUseEver);
+    if (focusRequested_) {
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, { 0.5f, 0.5f });
+        ImGui::SetNextWindowFocus();
+        focusRequested_ = false;
+    }
+
+    bool open = true;
+    auto& host = jark::ui::UiHost::instance();
+    if (!host.beginModalWindow(title().c_str(), &open, { 640.0f * scale, 460.0f * scale })) {
+        if (!open)
+            close();
+        host.endModalWindow(visible_);
+        return;
+    }
+
+    drawFileList(scale);
+    ImGui::Separator();
+    drawTaskPanel(scale);
+    ImGui::Separator();
+    drawActions(scale);
+
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        ImGui::IsKeyPressed(ImGuiKey_Escape) && !running_)
+        close();
+
+    if (!open)
+        close();
+    host.endModalWindow(visible_);
+}
+
+void BatchWindow::drawFileList(float scale) {
+    ImGui::TextUnformatted(ui(kStrFileList));
+
+    const float listHeight = 180.0f * scale;
+    if (ImGui::BeginChild("batchFiles", { 0, listHeight }, ImGuiChildFlags_Borders)) {
+        for (size_t index = 0; index < fileNames_.size(); ++index) {
+            bool checked = selected_.contains(index);
+            if (ImGui::Checkbox((fileNames_[index] + "##" + std::to_string(index)).c_str(), &checked)) {
+                if (checked)
+                    selected_.insert(index);
+                else
+                    selected_.erase(index);
+            }
+        }
+    }
+    ImGui::EndChild();
+
+    if (ImGui::Button(ui(UIStringId::SelectAll), { 120.0f * scale, 0 })) {
+        for (size_t i = 0; i < files_.size(); ++i)
+            selected_.insert(i);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(ui(UIStringId::ClearAll), { 120.0f * scale, 0 }))
+        selected_.clear();
+
+    ImGui::SameLine();
+    ImGui::TextDisabled("%zu / %zu", selected_.size(), files_.size());
+}
+
+void BatchWindow::drawTaskPanel(float scale) {
+    const char* taskNames[] = { ui(kStrConvert), ui(kStrScale), ui(kStrRename), ui(kStrRotate) };
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(ui(kStrTask));
+    ImGui::SameLine();
+
+    for (int index = 0; index < 4; ++index) {
+        if (index > 0)
+            ImGui::SameLine();
+        if (ImGui::RadioButton((std::string(taskNames[index]) + "##task").c_str(),
+            taskIndex_ == static_cast<uint32_t>(index)))
+            taskIndex_ = static_cast<uint32_t>(index);
+    }
+
+    ImGui::Spacing();
+
+    switch (taskIndex_) {
+    case 1:
+        options_.task = jark::BatchTask::Scale;
+        options_.outputExtension.clear(); // 缩放保持原格式，不转格式
+        drawScalePanel(scale);
+        break;
+    case 2: options_.task = jark::BatchTask::Rename; drawRenamePanel(scale); break;
+    case 3: options_.task = jark::BatchTask::Rotate; drawRotatePanel(scale); break;
+    default:
+        options_.task = jark::BatchTask::Convert;
+        drawConvertPanel(scale);
+        break;
+    }
+}
+
+void BatchWindow::drawConvertPanel(float scale) {
+    const char* formats[] = { "png", "jpg", "webp", "bmp", "tif", ui(kStrOriginalVideo) };
+    int format = static_cast<int>(formatIndex_);
+    ImGui::SetNextItemWidth((formatIndex_ == kVideoFormatIndex ? 260.0f : 140.0f) * scale);
+    if (ImGui::Combo(ui(kStrOutputFormat), &format, formats, IM_ARRAYSIZE(formats)))
+        formatIndex_ = static_cast<uint32_t>(format);
+    if (formatIndex_ == kVideoFormatIndex) {
+        options_.task = jark::BatchTask::ExportVideo;
+        options_.outputExtension.clear();
+        ImGui::TextWrapped("%s", ui(kStrOriginalVideoHint));
+        drawOutputSection(scale);
+        return;
+    }
+    options_.outputExtension = jarkUtils::utf8ToWstring(formats[formatIndex_]);
+
+    ImGui::Checkbox(ui(kStrApplyAdjust), &options_.applyAdjustments);
+    if (options_.applyAdjustments) {
+        ImGui::Indent(20.0f * scale);
+
+        const char* colorModes[] = { ui(kStrColor), ui(kStrGray), ui(kStrDocument), ui(kStrDither) };
+        int colorMode = static_cast<int>(colorModeIndex_);
+        ImGui::SetNextItemWidth(200.0f * scale);
+        if (ImGui::Combo(ui(kStrColorMode), &colorMode, colorModes, IM_ARRAYSIZE(colorModes))) {
+            colorModeIndex_ = static_cast<uint32_t>(colorMode);
+            options_.colorMode = colorModeIndex_;
+        }
+
+        ImGui::SetNextItemWidth(220.0f * scale);
+        ImGui::SliderInt(ui(kStrBrightness), &options_.brightness, 0, 200, "%d");
+        ImGui::SetNextItemWidth(220.0f * scale);
+        ImGui::SliderInt(ui(kStrContrast), &options_.contrast, 0, 200, "%d");
+
+        ImGui::Unindent(20.0f * scale);
+    }
+
+    drawOutputSection(scale);
+}
+
+void BatchWindow::drawScalePanel(float scale) {
+    const char* modeNames[] = { ui(kStrByPercent), ui(kStrByWidth), ui(kStrByHeight),
+                                ui(kStrCustomSize), ui(kStrMaxLongEdge) };
+    const char* algorithmNames[] = { ui(kStrAuto), ui(kStrNearest), ui(kStrBilinear),
+                                     ui(kStrArea), ui(kStrCubic), "Lanczos" };
+
+    int mode = static_cast<int>(scaleModeIndex_);
+    ImGui::SetNextItemWidth(140.0f * scale);
+    if (ImGui::Combo(ui(kStrScaleMode), &mode, modeNames, IM_ARRAYSIZE(modeNames))) {
+        scaleModeIndex_ = static_cast<uint32_t>(mode);
+        options_.scaleMode = static_cast<jark::ScaleMode>(scaleModeIndex_);
+    }
+
+    ImGui::SameLine(0.0f, 24.0f * scale);
+    int algorithm = static_cast<int>(scaleAlgorithmIndex_);
+    ImGui::SetNextItemWidth(140.0f * scale);
+    if (ImGui::Combo(ui(kStrResample), &algorithm, algorithmNames, IM_ARRAYSIZE(algorithmNames))) {
+        scaleAlgorithmIndex_ = static_cast<uint32_t>(algorithm);
+        options_.scaleAlgorithm = static_cast<jark::ScaleAlgorithm>(scaleAlgorithmIndex_);
+    }
+
+    const auto inputSize = [&](const char* label, int* value, int maximum) {
+        ImGui::SetNextItemWidth(120.0f * scale);
+        if (ImGui::InputInt(label, value))
+            *value = std::clamp(*value, 1, maximum);
+        };
+
+    switch (options_.scaleMode) {
+    case jark::ScaleMode::Percent:
+        inputSize(ui(kStrPercent), &options_.scalePercent, 1000);
+        ImGui::SameLine();
+        ImGui::TextDisabled("1 - 1000%%");
+        break;
+    case jark::ScaleMode::Width:
+        inputSize(ui(kStrWidth), &options_.scaleWidth, 30000);
+        break;
+    case jark::ScaleMode::Height:
+        inputSize(ui(kStrHeight), &options_.scaleHeight, 30000);
+        break;
+    case jark::ScaleMode::Stretch:
+        inputSize(ui(kStrWidth), &options_.scaleWidth, 30000);
+        ImGui::SameLine(0.0f, 16.0f * scale);
+        inputSize(ui(kStrHeight), &options_.scaleHeight, 30000);
+        break;
+    default:
+        inputSize(ui(kStrLongEdge), &options_.scaleMaxEdge, 30000);
+        break;
+    }
+
+    drawScalePreview(scale);
+
+    drawOutputSection(scale);
+}
+
+void BatchWindow::drawScalePreview(float scale) {
+    const std::wstring sample = previewSampleFile();
+    if (sample.empty())
+        return;
+
+    bool wakePreviewThread = false;
+    bool loading = false;
+    jark::ImageSize source;
+    {
+        std::lock_guard lock(previewMutex_);
+        if (previewPath_ != sample) {
+            previewPath_ = sample;
+            previewSource_ = {};
+            previewLoading_ = true;
+            previewRequest_ = sample;
+            wakePreviewThread = true;
+        }
+        source = previewSource_;
+        loading = previewLoading_;
+    }
+    if (wakePreviewThread) {
+        ensurePreviewThread();
+        previewCv_.notify_one();
+    }
+
+    const std::string name = jarkUtils::wstringToUtf8(
+        std::filesystem::path(sample).filename().wstring());
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(ui(kStrPreview));
+    ImGui::SameLine();
+    if (source.empty()) {
+        ImGui::TextDisabled("%s  %s", name.c_str(),
+            loading ? ui(kStrLoading) : ui(kStrUnreadableImage));
+        return;
+    }
+
+    const jark::ImageSize target = jark::scaledSize(source, options_);
+    ImGui::TextDisabled("%s  %d × %d → %d × %d", name.c_str(),
+        source.width, source.height, target.width, target.height);
+}
+
+std::wstring BatchWindow::previewSampleFile() const {
+    if (!selected_.empty()) {
+        const size_t index = *selected_.begin(); // std::set 有序：文件列表中排最前的那个
+        if (index < files_.size())
+            return files_[index];
+    }
+    return files_.empty() ? std::wstring() : files_.front();
+}
+
+void BatchWindow::ensurePreviewThread() {
+    if (previewThread_.joinable())
+        return;
+
+    previewThread_ = std::jthread([this](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            std::wstring path;
+            {
+                std::unique_lock lock(previewMutex_);
+                previewCv_.wait(lock, [this, stop] { return stop.stop_requested() || !previewRequest_.empty(); });
+                if (stop.stop_requested())
+                    return;
+                path = std::move(previewRequest_);
+                previewRequest_.clear();
+            }
+
+            jark::ImageSize size;
+            bool ok = false;
+            try {
+                ok = jark::loadImageSize(path, size);
+            }
+            catch (const std::exception& error) {
+                JARK_LOG("batch preview failed: {}", error.what());
+            }
+
+            {
+                std::lock_guard lock(previewMutex_);
+                if (previewPath_ == path) { // 期间换了样张就丢掉这次结果
+                    previewSource_ = ok ? size : jark::ImageSize{};
+                    previewLoading_ = false;
+                }
+            }
+            asyncRevision_.fetch_add(1, std::memory_order_release);
+        }
+        });
+}
+
+void BatchWindow::drawOutputSection(float scale) {
+    // 缩放保持输入格式；混合选择时此参数只作用于 JPEG / WebP 输出。
+    const bool lossyOutput = options_.task == jark::BatchTask::Convert
+        ? options_.outputExtension == L"jpg" || options_.outputExtension == L"webp"
+        : options_.task == jark::BatchTask::Scale && std::any_of(selected_.begin(), selected_.end(), [this](size_t index) {
+            if (index >= files_.size())
+                return false;
+            auto extension = std::filesystem::path(files_[index]).extension().wstring();
+            std::transform(extension.begin(), extension.end(), extension.begin(), ::towlower);
+            return extension == L".jpg" || extension == L".jpeg" || extension == L".webp";
+            });
+    if (lossyOutput) {
+        ImGui::SetNextItemWidth(220.0f * scale);
+        ImGui::SliderInt(ui(kStrLossyQuality), &options_.jpegQuality, 1, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", ui(kStrQualityHint));
+    }
+    ImGui::Checkbox(ui(kStrOverwrite), &options_.overwrite);
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(ui(kStrOutputDir));
+    ImGui::SameLine();
+    if (ImGui::Button(ui(kStrChooseDir), { 140.0f * scale, 0 }))
+        chooseOutputDirectory();
+    ImGui::SameLine();
+    if (ImGui::Button(ui(kStrSameDir), { 160.0f * scale, 0 }))
+        outputDirectory_.clear();
+
+    if (!outputDirectory_.empty())
+        ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(outputDirectory_).c_str());
+}
+
+void BatchWindow::drawRenamePanel(float scale) {
+    ImGui::SetNextItemWidth(220.0f * scale);
+    ImGui::InputText(ui(kStrPrefix), &renamePrefix_);
+
+    ImGui::SetNextItemWidth(120.0f * scale);
+    int start = options_.renameStart;
+    // 标签尾巴带 "##renameStart"：ID 与显示文本解耦，换语言时也不会与别的控件撞 ID
+    if (ImGui::InputInt((std::string(ui(kStrStartNumber)) + "##renameStart").c_str(), &start))
+        options_.renameStart = (std::max)(0, start);
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(120.0f * scale);
+    int digits = options_.renameDigits;
+    if (ImGui::InputInt(ui(kStrDigits), &digits))
+        options_.renameDigits = std::clamp(digits, 1, 8);
+
+    const std::wstring extension = files_.empty() ? std::wstring()
+        : std::filesystem::path(files_.front()).extension().wstring();
+    ImGui::TextDisabled("%s", (std::string(renamePrefix_) +
+        std::format("{:0{}}", options_.renameStart, options_.renameDigits) +
+        jarkUtils::wstringToUtf8(extension)).c_str());
+}
+
+void BatchWindow::drawRotatePanel(float scale) {
+    const char* rotations[] = { ui(kStrNoRotation), ui(kStrRotate90), "180°", ui(kStrRotate270) };
+    int rotation = static_cast<int>(rotationIndex_);
+    ImGui::SetNextItemWidth(200.0f * scale);
+    if (ImGui::Combo(ui(kStrRotate), &rotation, rotations, IM_ARRAYSIZE(rotations))) {
+        rotationIndex_ = static_cast<uint32_t>(rotation);
+        options_.rotationDegrees = static_cast<int>(rotationIndex_) * 90;
+    }
+
+    ImGui::Checkbox(ui(kStrFlipH), &options_.flipHorizontal);
+    ImGui::SameLine();
+    ImGui::Checkbox(ui(kStrFlipV), &options_.flipVertical);
+}
+
+void BatchWindow::drawActions(float scale) {
+    const float buttonWidth = 150.0f * scale;
+
+    ImGui::BeginDisabled(running_ || selected_.empty());
+    if (ImGui::Button(ui(kStrStart), { buttonWidth, 0 }))
+        startBatch();
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!running_);
+    if (ImGui::Button(ui(kStrCancel), { buttonWidth, 0 }))
+        cancelRequested_ = true;
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(running_);
+    if (ImGui::Button(ui(kStrClose), { buttonWidth, 0 }))
+        close();
+    ImGui::EndDisabled();
+
+    const float progress = progressMax_ > 0
+        ? static_cast<float>(progressValue_) / static_cast<float>(progressMax_)
+        : 0.0f;
+    ImGui::ProgressBar(progress, { ImGui::GetContentRegionAvail().x, 0 });
+
+    if (startFailed_)
+        ImGui::TextColored({ 1.0f, 0.45f, 0.35f, 1.0f }, "%s", ui(kStrSelectFirst));
+    else if (running_)
+        ImGui::TextUnformatted(ui(kStrProcessing));
+    else if (finished_) {
+        ImGui::TextUnformatted(std::vformat(getUIString(kStrFinished),
+            std::make_format_args(result_.succeeded, result_.skipped, result_.failed)).c_str());
+        for (const auto& message : result_.messages)
+            ImGui::TextDisabled("%s", jarkUtils::wstringToUtf8(message).c_str());
+    }
+}
+
+void BatchWindow::startBatch() {
+    if (running_)
+        return;
+
+    std::vector<std::wstring> targets;
+    for (const auto index : selected_) {
+        if (index < files_.size())
+            targets.push_back(files_[index]);
+    }
+
+    if (targets.empty()) {
+        startFailed_ = true;
+        return;
+    }
+    startFailed_ = false;
+
+    // 按当前任务构造独立参数快照，杜绝跨标签页共享 options_ 导致的静默覆盖或调色/旋转参数串用，
+    // 同时将色彩管理全局设置快照进 options，避免工作线程无锁读取主线程可修改的全局状态。
+    jark::BatchOptions options{};
+    options.task = options_.task;
+    options.enableColorManagement = GlobalVar::settingParameter.enableColorManagement;
+    switch (options_.task) {
+    case jark::BatchTask::Convert:
+        options.outputDirectory = outputDirectory_;
+        options.outputExtension = options_.outputExtension;
+        options.jpegQuality = options_.jpegQuality;
+        options.overwrite = options_.overwrite;
+        options.applyAdjustments = options_.applyAdjustments;
+        if (options_.applyAdjustments) {
+            options.brightness = options_.brightness;
+            options.contrast = options_.contrast;
+            options.colorMode = options_.colorMode;
+            options.invertColors = options_.invertColors;
+        }
+        break;
+    case jark::BatchTask::ExportVideo:
+        options.outputDirectory = outputDirectory_;
+        options.outputExtension.clear();
+        options.overwrite = options_.overwrite;
+        break;
+    case jark::BatchTask::Scale:
+        options.outputDirectory = outputDirectory_;
+        options.outputExtension.clear();
+        options.jpegQuality = options_.jpegQuality;
+        options.overwrite = options_.overwrite;
+        options.scaleMode = options_.scaleMode;
+        options.scaleAlgorithm = options_.scaleAlgorithm;
+        options.scalePercent = options_.scalePercent;
+        options.scaleWidth = options_.scaleWidth;
+        options.scaleHeight = options_.scaleHeight;
+        options.scaleMaxEdge = options_.scaleMaxEdge;
+        break;
+    case jark::BatchTask::Rename:
+        options.renamePrefix = jarkUtils::utf8ToWstring(renamePrefix_);
+        options.renameStart = options_.renameStart;
+        options.renameDigits = options_.renameDigits;
+        options.overwrite = false; // 重命名面板不提供覆盖选项，永不继承其它页的覆盖勾选
+        break;
+    case jark::BatchTask::Rotate:
+        options.outputDirectory.clear(); // 旋转面板不提供输出目录，始终按就地旋转执行
+        options.outputExtension.clear();
+        options.jpegQuality = options_.jpegQuality;
+        options.rotationDegrees = options_.rotationDegrees;
+        options.flipHorizontal = options_.flipHorizontal;
+        options.flipVertical = options_.flipVertical;
+        break;
+    }
+
+    running_ = true;
+    cancelRequested_ = false;
+    finished_ = false;
+    progressValue_ = 0;
+    progressMax_ = targets.size();
+    result_ = {};
+
+    if (worker_.joinable())
+        worker_.join();
+    worker_ = std::jthread([this, targets, options]() {
+        try {
+            result_ = jark::runBatch(targets, options,
+                [this](size_t current, size_t total, const std::wstring&) {
+                    progressValue_ = current;
+                    progressMax_ = total ? total : 1;
+                    asyncRevision_.fetch_add(1, std::memory_order_release);
+                    return !cancelRequested_.load();
+                });
+        }
+        catch (const std::exception& error) {
+            result_.failed++;
+            result_.messages.push_back(jarkUtils::utf8ToWstring(error.what()));
+        }
+        {
+            // 处理可能改写了源文件（就地缩放等），预览要重新取尺寸
+            std::lock_guard lock(previewMutex_);
+            previewPath_.clear();
+        }
+        finished_ = true;
+        running_ = false; // 发布结果与预览状态，界面只在此后读取
+        asyncRevision_.fetch_add(1, std::memory_order_release);
+        });
+}

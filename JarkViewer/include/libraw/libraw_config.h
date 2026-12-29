@@ -1,7 +1,7 @@
 /* -*- C++ -*-
  * File: libraw_version.h
  * Copyright 2008-2013 LibRaw LLC (info@libraw.org)
- * Created: Mon Sept  8, 2008 
+ * Created: Mon Sept  8, 2008
  *
  * LibRaw C++ interface
  *
@@ -27,7 +27,7 @@ it under the terms of the one of two licenses as you choose:
 #define LIBRAW_USE_DNGLOSSYCODEC 1
 
 /* Define to 1 if LibRaw have been compiled with OpenMP support */
-/* #undef LIBRAW_USE_OPENMP */
+#define LIBRAW_USE_OPENMP 1
 
 /* Define to 1 if LibRaw have been compiled with LCMS support */
 #define LIBRAW_USE_LCMS 1

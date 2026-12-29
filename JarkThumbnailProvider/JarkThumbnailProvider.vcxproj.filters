@@ -36,6 +36,12 @@
     <ClCompile Include="..\JarkViewer\src\AsepriteDecoder.cpp">
       <Filter>Shared</Filter>
     </ClCompile>
+    <ClCompile Include="..\JarkViewer\src\FormatSniffer.cpp">
+      <Filter>Shared</Filter>
+    </ClCompile>
+    <ClCompile Include="..\JarkViewer\src\PcxDecoder.cpp">
+      <Filter>Shared</Filter>
+    </ClCompile>
     <ClCompile Include="..\JarkViewer\src\PsdDecoder.cpp">
       <Filter>Shared</Filter>
     </ClCompile>
@@ -68,6 +74,9 @@
     <ClInclude Include="..\JarkViewer\include\AdditionalImageFormats.h">
       <Filter>Shared</Filter>
     </ClInclude>
+    <ClInclude Include="..\JarkViewer\include\FormatSniffer.h">
+      <Filter>Shared</Filter>
+    </ClInclude>
     <ClInclude Include="..\JarkViewer\include\IconContainers.h">
       <Filter>Shared</Filter>
     </ClInclude>
@@ -75,6 +84,9 @@
       <Filter>Shared</Filter>
     </ClInclude>
     <ClInclude Include="..\JarkViewer\include\LayerCompositor.h">
+      <Filter>Shared</Filter>
+    </ClInclude>
+    <ClInclude Include="..\JarkViewer\include\PcxDecoder.h">
       <Filter>Shared</Filter>
     </ClInclude>
     <ClInclude Include="..\JarkViewer\include\PsdDecoder.h">

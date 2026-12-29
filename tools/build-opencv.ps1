@@ -32,7 +32,7 @@
         关掉之后整套 OpenCV 只依赖一个官方源码 tarball，构建可复现。
       改回开启只需把下面三行改回 ON 并重新构建，但先看一遍上面这段实测数据。
 
-    用 -Install 时把产物复制进工程：静态库进 JarkViewer/libopencv/，
+    用 -Install 时把产物复制进工程：静态库进 JarkViewer/lib/，
     头文件整目录替换 JarkViewer/include/opencv2/。
 
     PowerShell 7（pwsh）专用：下面的守卫会拒绝 Windows PowerShell 5.1 并提示怎么装 pwsh。
@@ -41,10 +41,12 @@
 .EXAMPLE
     pwsh tools/build-opencv.ps1                       # 只构建，产物留在构建目录
     pwsh tools/build-opencv.ps1 -Install              # 构建并替换工程里的库与头文件
-    pwsh tools/build-opencv.ps1 -Version 4.15.0 -Install
+    pwsh tools/build-opencv.ps1 -DependencyPrefix <匹配的外部依赖目录> -Install
 #>
 param(
-    [string]$Version = "4.14.0",
+    [string]$Version = "5.1.0",
+    [string]$DependencyPrefix = "",
+    [string]$BuildList = "core,imgproc,imgcodecs,highgui,photo,world",
     [string]$WorkDir = (Join-Path $env:TEMP "jarkviewer-opencv"),
     [string]$ExpectedOpenCvCommit = "",
     [string]$ExpectedContribCommit = "",
@@ -95,6 +97,10 @@ if (-not (Test-Path -LiteralPath $patch)) { throw "找不到补丁 $patch" }
 
 # 已知版本的官方提交哈希锁定，防止可变 Git 标签篡改。
 $pinnedCommits = @{
+    "5.1.0" = @{
+        OpenCv = "e4f78fbcf1a773fbed69e14500e8b734963eb585"
+        Contrib = "b67a855188a3d683813731010f6d39ac614733a4"
+    }
     "4.14.0" = @{
         OpenCv  = "0654a42e19215ef25b1d367d822f3c630447e7c7"
         Contrib = "a8e9acd62cabd30419dba83007f2ac0d07de5e2c"
@@ -194,6 +200,14 @@ $options = @(
     "-S", $srcDir, "-B", $buildDir
 )
 
+if ($BuildList) { $options += "-DBUILD_LIST=$BuildList" }
+if ($DependencyPrefix) {
+    $options += "-DCMAKE_PREFIX_PATH=$DependencyPrefix"
+    foreach ($codec in @('OPENEXR', 'OPENJPEG', 'JPEG', 'PNG', 'TIFF', 'WEBP', 'ZLIB')) {
+        $options = @($options | ForEach-Object { if ($_ -eq "-DBUILD_$codec=ON") { "-DBUILD_$codec=OFF" } else { $_ } })
+    }
+}
+
 Write-Host "=== 配置 OpenCV $Version ===" -ForegroundColor Cyan
 & $cmake "-G" $generator "-A" "x64" @options
 if ($LASTEXITCODE -ne 0) { throw "配置失败" }
@@ -213,7 +227,7 @@ Write-Host ""
 Write-Host ("产物 {0}  {1:N0} MB" -f $worldLib.Name, ($worldLib.Length / 1MB))
 
 if (-not $Install) {
-    Write-Host "未安装到工程。加 -Install 可替换 JarkViewer/libopencv 与 include/opencv2。" -ForegroundColor Yellow
+    Write-Host "未安装到工程。加 -Install 可替换 JarkViewer/lib 与 include/opencv2 中的 OpenCV 产物。" -ForegroundColor Yellow
     return
 }
 
@@ -221,10 +235,11 @@ if (-not $Install) {
 #    只搬工程真正链接的那些（与 ImageDatabase.h 的 #pragma 清单对应）：
 #    world 本体 + 它自带的 3rdparty。ade / libprotobuf / opencv_img_hash 用不到，不搬；
 #    ipphal / ippicvmt / ippiw / ittnotify 随 WITH_IPP / WITH_ITT 关闭而不再产生。
-$libNames = @("IlmImf", "libjpeg-turbo",
-    "libopenjp2", "libpng", "libtiff", "libwebp", "zlib", $worldLib.BaseName)
+$libNames = if ($DependencyPrefix) { @($worldLib.BaseName) } else {
+    @("IlmImf", "libjpeg-turbo", "libopenjp2", "libpng", "libtiff", "libwebp", "zlib", $worldLib.BaseName)
+}
 $stageDir = Join-Path $buildDir "stage-install"
-$stageLibDir = Join-Path $stageDir "libopencv"
+$stageLibDir = Join-Path $stageDir "lib"
 $stageIncludeDir = Join-Path $stageDir "opencv2"
 if (Test-Path -LiteralPath $stageDir) { Remove-Item -Recurse -Force -LiteralPath $stageDir }
 New-Item -ItemType Directory -Force -Path $stageLibDir | Out-Null
@@ -240,7 +255,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $installedInclude "opencv.hpp"))) {
 }
 Copy-Item -Recurse -LiteralPath $installedInclude -Destination $stageIncludeDir
 
-$targetLibDir = Join-Path $appRoot "libopencv"
+$targetLibDir = Join-Path $appRoot "lib"
 New-Item -ItemType Directory -Force -Path $targetLibDir | Out-Null
 foreach ($name in $libNames) {
     Copy-Item -LiteralPath (Join-Path $stageLibDir "$name.lib") -Destination (Join-Path $targetLibDir "$name.lib") -Force
@@ -281,6 +296,6 @@ Write-Host "  头文件 include\opencv2\"
 
 Write-Host ""
 Write-Host "装好了。接着做：" -ForegroundColor Green
-Write-Host "  1. 确认 ImageDatabase.h 里的 opencv_world<版本号>.lib 与 $($worldLib.BaseName).lib 一致"
-Write-Host "  2. pwsh tools/build-zlib-ng.ps1 -Install    # 把 libopencv/zlib.lib 换成 zlib-ng 的 compat 构建"
+Write-Host "  1. 确认 dependencies.props 里的 opencv_world<版本号>.lib 与 $($worldLib.BaseName).lib 一致"
+Write-Host "  2. 外部依赖保持与 DependencyPrefix 相同版本；升级整套库使用 install_dependency_bundle.py"
 Write-Host "  3. pwsh ./buildRelease.ps1"
