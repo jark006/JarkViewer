@@ -1118,6 +1118,9 @@
     <ClInclude Include="include\ffmpeg\libavutil\hwcontext_amf.h">
       <Filter>ThirdParty\ffmpeg\libavutil</Filter>
     </ClInclude>
+    <ClInclude Include="include\ffmpeg\libavutil\hwcontext_d3d11va.h">
+      <Filter>ThirdParty\ffmpeg\libavutil</Filter>
+    </ClInclude>
     <ClInclude Include="include\ffmpeg\libavutil\hwcontext_dxva2.h">
       <Filter>ThirdParty\ffmpeg\libavutil</Filter>
     </ClInclude>

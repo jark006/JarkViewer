@@ -255,6 +255,7 @@ Press `Ctrl + B` to process images in the current folder:
 - **XCF / Aseprite**: XCF files with special layer effects or Aseprite files with missing external assets may fail to open.
 - **KTX / VTF**: supports KTX 1 and VTF 7.0–7.5; KTX2 and some texture types are currently unsupported.
 - **WMF / EMF**: EMF+ is currently unsupported.
+- **PCX / PFM / SVG**: supports single-pixel PCX, little- and big-endian PFM, and SVG with XML declarations, DOCTYPE or leading comments.
 
 </details>
 

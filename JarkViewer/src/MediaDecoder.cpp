@@ -384,6 +384,7 @@ struct MediaDecoder::Impl {
     bool audioFlushSent = false;
     int64_t skipBeforeMs = -1;   // 精确落点：早于它的视频帧不回读、不转换、直接丢
     std::optional<int64_t> lastAudioPtsMs;
+    std::optional<int64_t> nextAudioPtsMs;
 
     // 打开一路解码器：视频那一路按需优先挂 D3D11VA 硬解，其余一律软解
     CodecContextPtr openStream(int streamIndex, bool enableHardware);
@@ -493,7 +494,8 @@ CodecContextPtr MediaDecoder::Impl::openStream(int streamIndex, bool enableHardw
             // 立即 unref，不需要这部分；没有额外 surface 时大 DPB 片源会耗尽帧池。
             if (gpuOutput)
                 context->extra_hw_frames = 8;
-            const int opened = avcodec_open2(context.get(), codec, nullptr);
+            const int opened = context->hw_device_ctx
+                ? avcodec_open2(context.get(), codec, nullptr) : AVERROR(ENOMEM);
             if (opened >= 0)
                 return context;
 
@@ -575,6 +577,8 @@ std::unique_ptr<MediaDecoder> MediaDecoder::open(std::span<const uint8_t> data, 
 
     auto decoder = std::unique_ptr<MediaDecoder>(new MediaDecoder());
     auto& impl = *decoder->impl_;
+    if (!impl.decodeFrame || !impl.cpuFrame || !impl.rgbFrame || !impl.packet)
+        return nullptr;
     impl.gpuOutput = outputDevice != nullptr;
 
     impl.bufferContext = BufferContext{ data.data(), data.size(), 0 };
@@ -1035,8 +1039,10 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                         0, nullptr);
 
                     impl.swrContext.reset(rawSwr);
-                    if (initResult < 0 || !impl.swrContext || swr_init(impl.swrContext.get()) < 0) {
-                        JARK_LOG("swr init failed: {}", ffmpegError(initResult));
+                    const int swrResult = initResult < 0 ? initResult
+                        : (impl.swrContext ? swr_init(impl.swrContext.get()) : AVERROR(ENOMEM));
+                    if (swrResult < 0) {
+                        JARK_LOG("swr init failed: {}", ffmpegError(swrResult));
                         impl.swrContext.reset();
                     }
 
@@ -1086,6 +1092,10 @@ bool MediaDecoder::readNext(Chunk& chunk) {
                                     chunk.ptsMs = 0;
                                 }
                             }
+
+                            const int64_t durationMs = static_cast<int64_t>(converted) * 1000 / kOutputSampleRate;
+                            impl.nextAudioPtsMs = chunk.ptsMs <= (std::numeric_limits<int64_t>::max)() - durationMs
+                                ? chunk.ptsMs + durationMs : chunk.ptsMs;
 
                             // 精确落点：早于目标的音频一律不出声（与视频的 skipBeforeMs 同一语义，
                             // 但**先 resample 再裁**——swr 的内部历史要连续喂着走，直接跳过输入帧
@@ -1169,6 +1179,39 @@ bool MediaDecoder::readNext(Chunk& chunk) {
             impl.audioFlushSent = true;
             avcodec_send_packet(impl.audioCodec.get(), nullptr);
             continue;
+        }
+
+        // avcodec 已排空后，重采样滤波器仍可能持有尾部样本；必须交出后才报告 End。
+        if (impl.swrContext) {
+            std::vector<int16_t> samples(static_cast<size_t>(kMaxAudioSamplesPerChunk) * kOutputChannels);
+            uint8_t* outputPlanes[] = { reinterpret_cast<uint8_t*>(samples.data()) };
+            const int converted = swr_convert(impl.swrContext.get(), outputPlanes,
+                kMaxAudioSamplesPerChunk, nullptr, 0);
+            if (converted > 0) {
+                samples.resize(static_cast<size_t>(converted) * kOutputChannels);
+                chunk = Chunk{};
+                chunk.type = Chunk::Type::Audio;
+                chunk.ptsMs = impl.nextAudioPtsMs.value_or(0);
+                const int64_t durationMs = static_cast<int64_t>(converted) * 1000 / kOutputSampleRate;
+                if (chunk.ptsMs <= (std::numeric_limits<int64_t>::max)() - durationMs)
+                    impl.nextAudioPtsMs = chunk.ptsMs + durationMs;
+                if (impl.skipBeforeMs >= 0 && chunk.ptsMs < impl.skipBeforeMs) {
+                    const uint64_t delta = static_cast<uint64_t>(impl.skipBeforeMs) - static_cast<uint64_t>(chunk.ptsMs);
+                    if (delta >= static_cast<uint64_t>(converted) * 1000 / kOutputSampleRate + 1)
+                        continue;
+                    const size_t skip = (std::min)(static_cast<size_t>(converted),
+                        static_cast<size_t>(delta * kOutputSampleRate / 1000));
+                    if (skip == static_cast<size_t>(converted))
+                        continue;
+                    samples.erase(samples.begin(), samples.begin() + skip * kOutputChannels);
+                    chunk.ptsMs += static_cast<int64_t>(skip) * 1000 / kOutputSampleRate;
+                }
+                chunk.audio = std::move(samples);
+                return true;
+            }
+            if (converted < 0)
+                JARK_LOG("swr drain failed: {}", ffmpegError(converted));
+            impl.swrContext.reset();
         }
 
         // 硬解一路连一帧都没解出来：有些驱动对不支持的档位既不报错也不出帧，到这儿才发现。
@@ -1277,6 +1320,7 @@ bool MediaDecoder::seek(int64_t ms) {
     impl.videoFlushSent = false;
     impl.audioFlushSent = false;
     impl.lastAudioPtsMs.reset();
+    impl.nextAudioPtsMs.reset();
     return true;
 }
 
@@ -1298,7 +1342,8 @@ namespace {
     }
 
     std::string formatBitRate(int64_t bitsPerSecond) {
-        return std::format("{} kb/s", (bitsPerSecond + 500) / 1000);
+        const int64_t value = (std::max)(int64_t{0}, bitsPerSecond);
+        return std::format("{} kb/s", value / 1000 + (value % 1000 >= 500));
     }
 
 } // namespace

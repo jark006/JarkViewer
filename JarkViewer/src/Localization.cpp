@@ -1,13 +1,23 @@
 #include "Localization.h"
 
 #include "jarkUtils.h"
+#include <atomic>
 
 namespace jark {
 
+namespace {
+std::atomic<Language>& activeLanguage() noexcept {
+    static std::atomic<Language> language{ languageFromSystem() };
+    return language;
+}
+}
+
 Language currentLanguage() noexcept {
-    // 设置文件里的 UI_LANG 是唯一数据源：设置页直接绑定该字段，
-    // 这里每次读取即可，无需额外同步状态。
-    return languageFromSetting(static_cast<int>(GlobalVar::settingParameter.UI_LANG));
+    return activeLanguage().load(std::memory_order_relaxed);
+}
+
+void setCurrentLanguage(Language language) noexcept {
+    activeLanguage().store(languageFromSetting(static_cast<int>(language)), std::memory_order_relaxed);
 }
 
 Language languageFromSetting(int value) noexcept {

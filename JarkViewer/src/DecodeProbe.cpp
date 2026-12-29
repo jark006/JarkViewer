@@ -94,6 +94,15 @@ namespace {
         ScopedValue& operator=(const ScopedValue&) = delete;
     };
 
+    struct ScopedLanguage {
+        uint32_t savedSetting = GlobalVar::settingParameter.UI_LANG;
+        jark::Language savedLanguage = jark::currentLanguage();
+        ~ScopedLanguage() {
+            GlobalVar::settingParameter.UI_LANG = savedSetting;
+            jark::setCurrentLanguage(savedLanguage);
+        }
+    };
+
     struct ScopedCurrentPath {
         std::filesystem::path saved;
         bool active = false;
@@ -430,10 +439,24 @@ namespace {
             227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246 };
         const uint32_t wideIds[] = { 1, 13, 30, 49, 62, 63, 64, 65, 66 };
 
-        ScopedValue languageGuard(GlobalVar::settingParameter.UI_LANG);
+        ScopedLanguage languageGuard;
+        std::atomic<bool> validLanguage{ true };
+        std::jthread reader([&] {
+            for (int i = 0; i < 10000; ++i) {
+                if (static_cast<size_t>(jark::currentLanguage()) >= jark::kLanguageCount ||
+                    getUIStringW(UIStringWideId::BatchEncodingFailed).empty())
+                    validLanguage.store(false, std::memory_order_relaxed);
+            }
+        });
+        for (int i = 0; i < 10000; ++i)
+            jark::setCurrentLanguage(static_cast<jark::Language>(i % jark::kLanguageCount));
+        reader.join();
+        report += std::format("[{}] 并发发布语言快照与后台宽字符文案读取\n",
+            validLanguage.load(std::memory_order_relaxed) ? "ok" : "FAIL");
 
         for (size_t index = 0; index < jark::kLanguageCount; ++index) {
             GlobalVar::settingParameter.UI_LANG = static_cast<uint32_t>(index);
+            jark::setCurrentLanguage(static_cast<jark::Language>(index));
             const auto language = static_cast<jark::Language>(index);
 
             report += std::format("\n[{}] ", jark::languageDisplayName(language));
@@ -1305,6 +1328,11 @@ namespace {
             return "AudioOutput::create failed (no output device?)";
 
         output->setVolume(0.0f); // 静音，只看时钟
+
+        const std::array<int16_t, 3> incompleteFrame{};
+        report += std::format("[{}] 拒绝无效采样率/声道数与不完整的 PCM 帧\n",
+            !AudioOutput::create(0, 2) && !AudioOutput::create(48000, 0) &&
+            !output->submit(incompleteFrame) ? "ok" : "FAIL");
 
         std::vector<int16_t> pending;
         MediaDecoder::Chunk chunk;
@@ -4052,6 +4080,8 @@ namespace {
                 ok ? std::string() : std::format("（解出来是：{}）", got));
         };
 
+        check(ExifParse::handleMathDiv("12/0").empty(), "EXIF 零分母不伪造有效数值", "12/0");
+
         const std::string english = "hyperdetailed ultra-detailed realistic, dark shot, rtx";
         const std::string chinese = "雾中古塔，水墨风格，极致细节，No.0123456789";
 
@@ -4183,9 +4213,10 @@ namespace {
         static_assert(std::size(widthLabels) == jark::kLanguageCount);
         static_assert(std::size(heightLabels) == jark::kLanguageCount);
         {
-            ScopedValue languageGuard(GlobalVar::settingParameter.UI_LANG);
+            ScopedLanguage languageGuard;
             for (size_t index = 0; index < jark::kLanguageCount; ++index) {
                 GlobalVar::settingParameter.UI_LANG = static_cast<uint32_t>(index);
+                jark::setCurrentLanguage(static_cast<jark::Language>(index));
                 const auto languageName = jark::languageDisplayName(static_cast<jark::Language>(index));
                 const std::string groupedText = ExifParse::exifDataToString(L"grouped-exif-test.tif", groupedExif);
                 const std::string widthLabel = widthLabels[index];

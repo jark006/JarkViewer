@@ -20,7 +20,14 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     Write-Host "Install:      winget install --id Microsoft.PowerShell" -ForegroundColor Yellow
     exit 1
 }
-$msbuild = "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
+$ErrorActionPreference = 'Stop'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$msbuild = $null
+if (Test-Path -LiteralPath $vswhere) {
+    $msbuild = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\**\Bin\amd64\MSBuild.exe' | Select-Object -First 1
+}
+if (-not $msbuild) { $msbuild = (Get-Command MSBuild.exe -ErrorAction SilentlyContinue).Source }
+if (-not $msbuild -or -not (Test-Path -LiteralPath $msbuild)) { throw '找不到 MSBuild，请安装 Visual Studio / Build Tools 的 C++ 工具链，或将 MSBuild 加入 PATH。' }
 $solution = Join-Path $PSScriptRoot "JarkViewer.slnx"
 
 $psi = [System.Diagnostics.ProcessStartInfo]::new($msbuild)

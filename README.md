@@ -255,6 +255,7 @@ Windows 任务栏图标会显示当前媒体的播放进度，暂停时以黄色
 - **XCF / Aseprite**：使用特殊图层效果的 XCF，或缺少外部素材的 Aseprite 文件可能无法打开。
 - **KTX / VTF**：支持 KTX 1 与 VTF 7.0–7.5；KTX2 和部分纹理类型暂不支持。
 - **WMF / EMF**：暂不支持 EMF+。
+- **PCX / PFM / SVG**：支持单像素 PCX、大小端 PFM，以及带 XML 声明、DOCTYPE 或注释前缀的 SVG。
 
 </details>
 

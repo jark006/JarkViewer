@@ -935,13 +935,13 @@ bool ImGui::CloseButton(ImGuiID id, const ImVec2& pos, const ImVec2& size)
     // （原先铺满整个按钮矩形、且用主题的按钮色）
     if (hovered)
     {
-        const ImU32 bg_col = held ? IM_COL32(176, 36, 22, 255) : IM_COL32(196, 43, 28, 255); // 系统标题栏关闭按钮的红
+        const ImU32 bg_col = GetColorU32(held ? IM_COL32(176, 36, 22, 255) : IM_COL32(196, 43, 28, 255)); // 系统标题栏关闭按钮的红
         const float fill_inset = ImTrunc(button_size.y * 0.14f);
         window->DrawList->AddRectFilled(bb.Min + ImVec2(fill_inset, fill_inset), bb.Max - ImVec2(fill_inset, fill_inset),
             bg_col, ImTrunc(g.FontSize * 0.22f));
     }
     RenderNavCursor(bb, id, ImGuiNavRenderCursorFlags_Compact);
-    const ImU32 cross_col = hovered ? IM_COL32_WHITE : GetColorU32(ImGuiCol_Text); // 红底上用白 ✕
+    const ImU32 cross_col = hovered ? GetColorU32(IM_COL32_WHITE) : GetColorU32(ImGuiCol_Text); // 红底上用白 ✕
     const ImVec2 cross_center = bb.GetCenter() - ImVec2(0.5f, 0.5f);
     const float cross_extent = g.FontSize * 0.5f * 0.7071f - 1.0f;
     const float cross_thickness = 1.0f * (float)(int)g.Style._MainScale; // FIXME-DPI

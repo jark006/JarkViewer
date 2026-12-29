@@ -98,7 +98,9 @@ def main():
     def decode_expected(code, text):
         failures = {Path(line.split(" | ", 1)[1]).name for line in text.splitlines()
                     if line.startswith("[  FAILED]") and " | " in line}
-        return code == 1 and failures == corrupt and "51 ok, 5 failed, 56 total" in text
+        total = len(list(corpus.iterdir()))
+        summary = f"{total - len(corrupt)} ok, {len(corrupt)} failed, {total} total"
+        return code == 1 and failures == corrupt and summary in text
 
     record(probe("decode-generated", [], sorted(corpus.iterdir()), validator=decode_expected))
     # 每种格式取八个不同位置的截断，失败必须干净返回，不能崩溃或一直等待。

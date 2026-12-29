@@ -51,6 +51,7 @@ void D3D11App::loadSettings() {
         GlobalVar::persistedLanguage = GlobalVar::settingParameter.UI_LANG;
         GlobalVar::settingParameter.UI_LANG = *GlobalVar::pendingLanguageOverride;
     }
+    jark::setCurrentLanguage(jark::languageFromSetting(static_cast<int>(GlobalVar::settingParameter.UI_LANG)));
 
     // 计算恢复位置：优先放回上次使用的显示器（有记录且那块屏还接着），记录的位置
     // 不在这块屏上（换过屏、最大化时存的空矩形）就放到它的工作区中央；没有记录或

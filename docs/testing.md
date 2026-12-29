@@ -45,6 +45,7 @@
 | 子窗口缩小时的内边缘色块 | `test_native_modal_windows.py --resize-edges`，在硬件与 WARP 下分别用深浅主题拖动设置窗口的左、右、下边框，采样右侧与底部内边缘 |
 | 文件名泰文字体回退 | `test_player_filename_fonts.py`（硬件/WARP、列表/音频画布字形和完整名称提示；可用 `--media` 只读验证真实文件） |
 | 命令行语言覆盖、多语言 | `test_language_override.ps1`（验证最高新编号印地语临时覆盖不落盘）、`--lang-test`（含占位符、EXIF 和天城文字体回退），文案改动检查对应界面 |
+| Low 审计的 PFM/PCX/SVG/DDS、音频尾部与 PE 资源 | `python -I tools/test_low_audit.py`；使用 TEMP 副本，逐像素核对两端解码、精确比较 44.1→48 kHz 尾部样本数、检查十一语言版本资源和 PE 中的 PDB 文件名 |
 | 字符串表、格式清单、工程列表、不变量检查 | `check_source_invariants.ps1`；修改检查逻辑时再跑 `verify_source_invariant_checks.ps1` |
 | 探针控制台/重定向、WP2 计时 | `test_probe_redirection.py` |
 

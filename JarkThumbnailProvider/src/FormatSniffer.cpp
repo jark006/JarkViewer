@@ -96,28 +96,41 @@ bool bmffHasBrand(std::span<const uint8_t> data, std::initializer_list<std::arra
 }
 
 bool looksLikeSvg(std::span<const uint8_t> data) noexcept {
-    const size_t limit = std::min<size_t>(data.size(), 512);
-    size_t offset = 0;
-    // 跳过可选的 UTF-8 BOM
-    if (limit >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
-        offset = 3;
-    }
-    while (offset < limit && isAsciiWhitespace(data[offset])) {
-        ++offset;
-    }
-
-    if (offset + 4 <= limit && std::memcmp(data.data() + offset, "<svg", 4) == 0) {
-        return true;
-    }
-
-    if (offset + 5 <= limit && std::memcmp(data.data() + offset, "<?xml", 5) == 0) {
-        for (size_t i = offset + 5; i + 4 <= limit; ++i) {
-            if (std::memcmp(data.data() + i, "<svg", 4) == 0) {
-                return true;
+    // 有界跳过 XML 声明、注释与 DOCTYPE；不匹配注释里的伪根元素。
+    const size_t limit = std::min<size_t>(data.size(), 64u << 10);
+    std::string_view text(reinterpret_cast<const char*>(data.data()), limit);
+    size_t pos = text.starts_with("\xEF\xBB\xBF") ? 3 : 0;
+    while (pos < limit) {
+        while (pos < limit && isAsciiWhitespace(data[pos])) ++pos;
+        const auto rest = text.substr(pos);
+        if (rest.starts_with("<!--")) {
+            const auto end = text.find("-->", pos + 4);
+            if (end == std::string_view::npos) return false;
+            pos = end + 3;
+        }
+        else if (rest.starts_with("<?xml")) {
+            const auto end = text.find("?>", pos + 5);
+            if (end == std::string_view::npos) return false;
+            pos = end + 2;
+        }
+        else if (rest.starts_with("<!DOCTYPE svg")) {
+            pos += 13;
+            int brackets = 0;
+            char quote = 0;
+            for (; pos < limit; ++pos) {
+                const char c = text[pos];
+                if (quote) { if (c == quote) quote = 0; }
+                else if (c == '\'' || c == '"') quote = c;
+                else if (c == '[') ++brackets;
+                else if (c == ']') { if (!brackets) return false; --brackets; }
+                else if (c == '>' && !brackets) { ++pos; break; }
             }
         }
+        else {
+            return rest.size() > 4 && rest.starts_with("<svg") &&
+                (isAsciiWhitespace(data[pos + 4]) || text[pos + 4] == '>' || text[pos + 4] == '/');
+        }
     }
-
     return false;
 }
 
@@ -142,7 +155,7 @@ bool looksLikePcx(std::span<const uint8_t> data) noexcept {
     const bool planesOk = planes >= 1 && planes <= 4;
 
     return versionOk && encoding <= 1 && bppOk && planesOk &&
-        xMax >= xMin && yMax >= yMin && xMax > 0 && yMax > 0 && bytesPerLine > 0;
+        xMax >= xMin && yMax >= yMin && bytesPerLine > 0;
 }
 }
 
@@ -222,7 +235,8 @@ Format sniffFormat(std::span<const uint8_t> data) noexcept {
         return Format::Blp;
     }
 
-    if (startsWith(data, { 'P', 'F', '\n' }) || startsWith(data, { 'P', 'f', '\n' })) {
+    if (data.size() >= 3 && data[0] == 'P' && (data[1] == 'F' || data[1] == 'f') &&
+        (data[2] == '\n' || (data[2] == '\r' && data.size() >= 4 && data[3] == '\n'))) {
         return Format::Pfm;
     }
 

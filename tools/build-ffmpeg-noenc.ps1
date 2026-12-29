@@ -42,7 +42,7 @@
 #>
 param(
     [string]$Version = "9.0.2",
-    [string]$VcpkgRoot = "D:\vcpkg",
+    [string]$VcpkgRoot = $env:VCPKG_ROOT,
     [string]$Triplet = "x64-windows-static",
     [string]$Msys2Root = "",
     [string]$WorkDir = (Join-Path $env:TEMP "jarkviewer-ffmpeg-noenc"),
@@ -64,6 +64,13 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appRoot = Join-Path $repoRoot "JarkViewer"
+if ([string]::IsNullOrWhiteSpace($VcpkgRoot)) {
+    $vcpkgCommand = Get-Command vcpkg.exe -ErrorAction SilentlyContinue
+    if ($vcpkgCommand) { $VcpkgRoot = Split-Path -Parent $vcpkgCommand.Source }
+}
+if (-not $VcpkgRoot -or -not (Test-Path -LiteralPath (Join-Path $VcpkgRoot 'vcpkg.exe'))) {
+    throw '找不到 vcpkg，请指定 -VcpkgRoot、设置 VCPKG_ROOT 或将 vcpkg.exe 加入 PATH。'
+}
 $installed = Join-Path $VcpkgRoot "installed\$Triplet"
 
 function To-UnixPath([string]$p) {          # D:\a\b  ->  /d/a/b
@@ -113,7 +120,7 @@ if (-not $pkgConfig) { throw "找不到 pkg-config.exe：外部库（dav1d / aom
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path -LiteralPath $vswhere)) { throw "找不到 vswhere.exe，请先安装 Visual Studio 或 Build Tools" }
-$vsPath = & $vswhere -latest -property installationPath
+$vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if ($LASTEXITCODE -ne 0 -or -not $vsPath) { throw "vswhere 未找到可用的 Visual Studio 安装路径" }
 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
 if (-not (Test-Path -LiteralPath $vcvars)) { throw "找不到 $vcvars" }

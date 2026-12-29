@@ -2,6 +2,8 @@
 .vscode
 .claude
 .codegraph
+*.vcxproj.user
+*.aps
 build
 x64
 

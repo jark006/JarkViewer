@@ -31,6 +31,8 @@ inline constexpr size_t kTraditionalChineseIndex = 1;
 inline constexpr size_t kEnglishIndex = 2;
 
 Language currentLanguage() noexcept;
+// 设置加载/界面切换后发布快照；后台线程不直接读取可复制的设置结构。
+void setCurrentLanguage(Language language) noexcept;
 
 // 设置文件中的整数 <-> 语言
 Language languageFromSetting(int value) noexcept;

@@ -321,10 +321,11 @@ bool compositeRasterLayers(std::span<const uint8_t> info, bool large, uint64_t d
     if (!reader.number(2, rawCount))
         return false;
     const int count = std::bit_cast<int16_t>(static_cast<uint16_t>(rawCount));
-    std::vector<RasterLayer> layers(static_cast<size_t>(count < 0 ? -count : count));
+    const size_t layerCount = static_cast<size_t>(count < 0 ? -count : count);
     constexpr size_t kMaxPsdLayers = 4096;
-    if (layers.empty() || layers.size() > kMaxPsdLayers || layers.size() > reader.rest().size() / 34)
+    if (!layerCount || layerCount > kMaxPsdLayers || layerCount > reader.rest().size() / 34)
         return false;
+    std::vector<RasterLayer> layers(layerCount);
     for (auto& layer : layers) {
         if (!readRasterLayer(reader, large, layer))
             return false;

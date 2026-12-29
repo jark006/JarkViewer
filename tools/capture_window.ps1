@@ -52,6 +52,8 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     exit 1
 }
 
+$ErrorActionPreference = 'Stop'
+
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
 using System; using System.Collections.Generic; using System.Runtime.InteropServices;
@@ -130,6 +132,10 @@ public class JarkCapture {
 # coordinates and the capture ends up as a downscaled top-left crop of a high-DPI window.
 [void][JarkCapture]::SetProcessDPIAware()
 
+function Assert-Foreground([IntPtr]$hwnd) {
+    if ([JarkCapture]::GetForegroundWindow() -ne $hwnd) { throw '测试窗口已失去前台，停止输入。' }
+}
+
 function Activate-Window([IntPtr]$hwnd) {
     for ($i = 0; $i -lt 10; $i++) {
         if ([JarkCapture]::ForceForeground($hwnd)) { return $true }
@@ -138,6 +144,10 @@ function Activate-Window([IntPtr]$hwnd) {
     return $false
 }
 
+$leftPressed = $false
+$rightPressed = $false
+$originalForeground = [JarkCapture]::GetForegroundWindow()
+$originalCursor = [System.Windows.Forms.Cursor]::Position
 $proc = Start-Process -FilePath $Exe -ArgumentList $Argument -PassThru
 try {
     $hwnd = [IntPtr]::Zero
@@ -156,7 +166,8 @@ try {
     $initialWindows = [JarkCapture]::Windows($proc.Id)
 
     if ($Keys -ne "") {
-        [void](Activate-Window $hwnd)
+        if (-not (Activate-Window $hwnd)) { throw "测试窗口无法取得前台，停止输入。" }
+        Assert-Foreground $hwnd
         [System.Windows.Forms.SendKeys]::SendWait($Keys)
         Start-Sleep -Milliseconds $AfterKeysMs
     }
@@ -175,7 +186,7 @@ try {
     if ($GeneralTab) { $clickSequence += "30,18" }
     if ($Click -ne "") { $clickSequence += $Click }
     foreach ($clickPoint in $clickSequence) {
-        [void](Activate-Window $hwnd)
+        if (-not (Activate-Window $hwnd)) { throw "测试窗口无法取得前台，停止输入。" }
 
         $windowRect = New-Object JarkCapture+RECT
         [void][JarkCapture]::GetWindowRect($hwnd, [ref]$windowRect)
@@ -190,15 +201,17 @@ try {
         [void][JarkCapture]::SetCursorPos($point.X, $point.Y)
         Start-Sleep -Milliseconds 200
         [JarkCapture]::mouse_event([JarkCapture]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+        $leftPressed = $true
         Start-Sleep -Milliseconds 60
         [JarkCapture]::mouse_event([JarkCapture]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+        $leftPressed = $false
         Start-Sleep -Milliseconds $AfterKeysMs
     }
 
     if ($RightClick -ne "") {
         # Right click at logical client coordinates (opens the app's Win32 context menu);
         # -MenuKeys then drives the popup (e.g. "b{ENTER}" picks 批量处理 by accelerator).
-        [void](Activate-Window $hwnd)
+        if (-not (Activate-Window $hwnd)) { throw "测试窗口无法取得前台，停止输入。" }
 
         $windowRect = New-Object JarkCapture+RECT
         [void][JarkCapture]::GetWindowRect($hwnd, [ref]$windowRect)
@@ -213,12 +226,15 @@ try {
         [void][JarkCapture]::SetCursorPos($point.X, $point.Y)
         Start-Sleep -Milliseconds 250
         [JarkCapture]::mouse_event([JarkCapture]::RIGHTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+        $rightPressed = $true
         Start-Sleep -Milliseconds 80
         [JarkCapture]::mouse_event([JarkCapture]::RIGHTUP, 0, 0, 0, [UIntPtr]::Zero)
+        $rightPressed = $false
         Start-Sleep -Milliseconds 600
 
         if ($MenuKeys -ne "") {
-            [System.Windows.Forms.SendKeys]::SendWait($MenuKeys)
+            Assert-Foreground $hwnd
+        [System.Windows.Forms.SendKeys]::SendWait($MenuKeys)
             Start-Sleep -Milliseconds $AfterKeysMs
         }
     }
@@ -226,7 +242,7 @@ try {
     if ($Hover -ne "") {
         # Hover without clicking: physical client coordinates (for the DPI-aware main window,
         # client pixels == physical pixels), used to check hover-only overlays.
-        [void](Activate-Window $hwnd)
+        if (-not (Activate-Window $hwnd)) { throw "测试窗口无法取得前台，停止输入。" }
 
         $parts = $Hover.Split(",")
         $point = New-Object JarkCapture+POINT
@@ -246,7 +262,7 @@ try {
         # Left-button drags in physical client coordinates, "x1,y1,x2,y2" per segment,
         # segments separated by ";". Moved in steps so intermediate WM_MOUSEMOVE arrive;
         # an empty segment (same start/end) acts as a plain click.
-        [void](Activate-Window $hwnd)
+        if (-not (Activate-Window $hwnd)) { throw "测试窗口无法取得前台，停止输入。" }
 
         $segments = $Drag.Split(";")
         for ($index = 0; $index -lt $segments.Count; $index++) {
@@ -268,13 +284,16 @@ try {
                 # plain click: keep it short so repeated segments register as a double click
                 Start-Sleep -Milliseconds 60
                 [JarkCapture]::mouse_event([JarkCapture]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+                $leftPressed = $true
                 Start-Sleep -Milliseconds 60
             }
             else {
                 Start-Sleep -Milliseconds 150
                 [JarkCapture]::mouse_event([JarkCapture]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+                $leftPressed = $true
                 for ($step = 1; $step -le 6; $step++) {
                     Start-Sleep -Milliseconds 60
+                    Assert-Foreground $hwnd
                     [void][JarkCapture]::SetCursorPos(
                         [int]($from.X + ($to.X - $from.X) * $step / 6),
                         [int]($from.Y + ($to.Y - $from.Y) * $step / 6))
@@ -284,6 +303,7 @@ try {
 
             if (-not $holdThisSegment) {
                 [JarkCapture]::mouse_event([JarkCapture]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+                $leftPressed = $false
                 if ($SegmentDelayMs -ge 0) { Start-Sleep -Milliseconds $SegmentDelayMs }
                 else { Start-Sleep -Milliseconds $AfterKeysMs }
             }
@@ -295,8 +315,9 @@ try {
 
     # Second key batch, sent after the pause above: "open dialog -> click -> press Esc/next key"
     if ($Keys2 -ne "") {
-        [void](Activate-Window $hwnd)
+        if (-not (Activate-Window $hwnd)) { throw "测试窗口无法取得前台，停止输入。" }
         Start-Sleep -Milliseconds $Keys2DelayMs
+        Assert-Foreground $hwnd
         [System.Windows.Forms.SendKeys]::SendWait($Keys2)
         Start-Sleep -Milliseconds $AfterKeysMs
     }
@@ -310,13 +331,15 @@ try {
     $bitmap = New-Object System.Drawing.Bitmap($width, $height)
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     if ($Screen) {
-        [void](Activate-Window $hwnd)
+        if (-not (Activate-Window $hwnd)) { throw "测试窗口无法取得前台，停止输入。" }
         Start-Sleep -Milliseconds 400
         # 最大化窗口的 Left/Top 可能是负数，取屏幕内可见部分
-        $srcX = [Math]::Max(0, $rect.Left)
-        $srcY = [Math]::Max(0, $rect.Top)
-        $visibleW = [Math]::Min($width, [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - $srcX)
-        $visibleH = [Math]::Min($height, [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height - $srcY)
+        $desktop = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $srcX = [Math]::Max($desktop.Left, $rect.Left)
+        $srcY = [Math]::Max($desktop.Top, $rect.Top)
+        $visibleW = [Math]::Min($rect.Right, $desktop.Right) - $srcX
+        $visibleH = [Math]::Min($rect.Bottom, $desktop.Bottom) - $srcY
+        if ($visibleW -le 0 -or $visibleH -le 0) { throw '窗口不在可见桌面内。' }
         $graphics.CopyFromScreen($srcX, $srcY, $srcX - $rect.Left, $srcY - $rect.Top,
             (New-Object System.Drawing.Size($visibleW, $visibleH)))
         $printed = $true
@@ -334,10 +357,18 @@ try {
     if ($DragHold) {
         # -DragHold 时鼠标还按着，截图已存盘，这里补一个抬起，别把系统鼠标留在按下状态
         [JarkCapture]::mouse_event([JarkCapture]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+        $leftPressed = $false
     }
 
     "captured=$printed size=${width}x${height} out=$Out"
 }
 finally {
+    if ($leftPressed) { [JarkCapture]::mouse_event([JarkCapture]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero) }
+    if ($rightPressed) { [JarkCapture]::mouse_event([JarkCapture]::RIGHTUP, 0, 0, 0, [UIntPtr]::Zero) }
+    $foreground = [JarkCapture]::GetForegroundWindow()
+    if ($foreground -eq $hwnd) {
+        [void][JarkCapture]::SetCursorPos($originalCursor.X, $originalCursor.Y)
+        if ($originalForeground -ne [IntPtr]::Zero) { [void][JarkCapture]::SetForegroundWindow($originalForeground) }
+    }
     if (-not $proc.HasExited) { $proc.Kill() }
 }

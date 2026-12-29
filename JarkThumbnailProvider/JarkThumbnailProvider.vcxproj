@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Build">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
       <Configuration>Debug</Configuration>
@@ -51,8 +51,8 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <WarningLevel>Level4</WarningLevel>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
@@ -69,12 +69,13 @@
       <AdditionalDependencies>opencv_world4140.lib;libopenjp2.lib;libpng.lib;libtiff.lib;libwebp.lib;IlmImf.lib;libjpeg-turbo.lib;windowscodecs.lib;ole32.lib;shlwapi.lib;ntdll.lib;userenv.lib;lunasvg.lib;plutovg.lib;heif.lib;libde265.lib;x265-static.lib;avif.lib;yuv.lib;dav1d.lib;aom.lib;jxl.lib;jxl_cms.lib;jxl_extras_codec.lib;jxl_threads.lib;hwy.lib;webp2.lib;imageio.lib;DirectXTex.lib;raw_r.lib;jasper.lib;lcms2.lib;liblepton.lib;turbojpeg.lib;jpeg.lib;minizips.lib;bz2.lib;zlib.lib;brotlidec.lib;brotlienc.lib;brotlicommon.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>JarkThumbnailProvider.def</ModuleDefinitionFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;NDEBUG;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <WarningLevel>Level4</WarningLevel>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;NDEBUG;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
@@ -85,43 +86,53 @@
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <ExceptionHandling>Sync</ExceptionHandling>
       <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
       <WholeProgramOptimization>true</WholeProgramOptimization>
-      <DebugInformationFormat>None</DebugInformationFormat>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
       <AdditionalDependencies>opencv_world4140.lib;libopenjp2.lib;libpng.lib;libtiff.lib;libwebp.lib;IlmImf.lib;libjpeg-turbo.lib;windowscodecs.lib;ole32.lib;shlwapi.lib;ntdll.lib;userenv.lib;lunasvg.lib;plutovg.lib;heif.lib;libde265.lib;x265-static.lib;avif.lib;yuv.lib;dav1d.lib;aom.lib;jxl.lib;jxl_cms.lib;jxl_extras_codec.lib;jxl_threads.lib;hwy.lib;webp2.lib;imageio.lib;DirectXTex.lib;raw_r.lib;jasper.lib;lcms2.lib;liblepton.lib;turbojpeg.lib;jpeg.lib;minizips.lib;bz2.lib;zlib.lib;brotlidec.lib;brotlienc.lib;brotlicommon.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>JarkThumbnailProvider.def</ModuleDefinitionFile>
-      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
       <LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\JarkViewer\include\PsdDecoder.h" />
-    <ClInclude Include="..\JarkViewer\include\AdditionalImageFormats.h" />
-    <ClInclude Include="..\JarkViewer\include\ImageBinaryReader.h" />
-    <ClInclude Include="..\JarkViewer\include\LayerCompositor.h" />
-    <ClInclude Include="..\JarkViewer\include\IconContainers.h" />
-    <ClInclude Include="include\BitmapOut.h" />
-    <ClInclude Include="include\ClassFactory.h" />
-    <ClInclude Include="include\FormatSniffer.h" />
-    <ClInclude Include="include\ThumbDecoders.h" />
-    <ClInclude Include="include\ThumbnailProvider.h" />
-    <ClInclude Include="include\ThumbTypes.h" />
+    <None Include="JarkThumbnailProvider.def" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\JarkViewer\src\PsdDecoder.cpp" />
-    <ClCompile Include="..\JarkViewer\src\AdditionalImageFormats.cpp" />
-    <ClCompile Include="..\JarkViewer\src\TextureContainers.cpp" />
-    <ClCompile Include="..\JarkViewer\src\XcfDecoder.cpp" />
-    <ClCompile Include="..\JarkViewer\src\AsepriteDecoder.cpp" />
     <ClCompile Include="src\BitmapOut.cpp" />
     <ClCompile Include="src\ClassFactory.cpp" />
     <ClCompile Include="src\dllmain.cpp" />
     <ClCompile Include="src\FormatSniffer.cpp" />
     <ClCompile Include="src\ThumbDecoders.cpp" />
     <ClCompile Include="src\ThumbnailProvider.cpp" />
-    <None Include="JarkThumbnailProvider.def" />
+    <ClCompile Include="..\JarkViewer\src\AdditionalImageFormats.cpp" />
+    <ClCompile Include="..\JarkViewer\src\AsepriteDecoder.cpp" />
+    <ClCompile Include="..\JarkViewer\src\PsdDecoder.cpp" />
+    <ClCompile Include="..\JarkViewer\src\TextureContainers.cpp" />
+    <ClCompile Include="..\JarkViewer\src\XcfDecoder.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="include\BitmapOut.h" />
+    <ClInclude Include="include\ClassFactory.h" />
+    <ClInclude Include="include\FormatSniffer.h" />
+    <ClInclude Include="include\ThumbDecoders.h" />
+    <ClInclude Include="include\ThumbnailProvider.h" />
+    <ClInclude Include="include\ThumbTypes.h" />
+    <ClInclude Include="..\JarkViewer\include\AdditionalImageFormats.h" />
+    <ClInclude Include="..\JarkViewer\include\IconContainers.h" />
+    <ClInclude Include="..\JarkViewer\include\ImageBinaryReader.h" />
+    <ClInclude Include="..\JarkViewer\include\LayerCompositor.h" />
+    <ClInclude Include="..\JarkViewer\include\PsdDecoder.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="JarkThumbnailProvider.rc" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

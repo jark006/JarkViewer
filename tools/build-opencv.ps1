@@ -45,7 +45,7 @@
 #>
 param(
     [string]$Version = "4.14.0",
-    [string]$WorkDir = "D:\workSpace\vs",
+    [string]$WorkDir = (Join-Path $env:TEMP "jarkviewer-opencv"),
     [string]$ExpectedOpenCvCommit = "",
     [string]$ExpectedContribCommit = "",
     [switch]$AllowUnpinnedVersion,
@@ -74,10 +74,21 @@ $contribDir = Join-Path $WorkDir "opencv_contrib-$Version"
 $buildDir = Join-Path $WorkDir ("opencv-" + $Version + "_build")
 $installDir = Join-Path $buildDir "install"
 
-$cmake = "C:\Program Files\CMake\bin\cmake.exe"
+$cmake = (Get-Command cmake.exe -ErrorAction SilentlyContinue).Source
+if (-not $cmake) { $cmake = Join-Path $env:ProgramFiles "CMake/bin/cmake.exe" }
 if (-not (Test-Path -LiteralPath $cmake)) {
     $cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
     if (-not $cmake) { throw "找不到 cmake.exe，请安装 CMake（或改脚本里的路径）" }
+}
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere)) { throw '找不到 vswhere.exe，请安装 Visual Studio / Build Tools。' }
+$vsMajor = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+if ($LASTEXITCODE -ne 0 -or -not $vsMajor) { throw '找不到 Visual Studio C++ 工具链。' }
+$generator = switch (($vsMajor -split '\.')[0]) {
+    '18' { 'Visual Studio 18 2026' }
+    '17' { 'Visual Studio 17 2022' }
+    default { throw "未支持的 Visual Studio 版本：$vsMajor，请使用 2022 或 2026。" }
 }
 
 if (-not (Test-Path -LiteralPath $patch)) { throw "找不到补丁 $patch" }
@@ -184,7 +195,7 @@ $options = @(
 )
 
 Write-Host "=== 配置 OpenCV $Version ===" -ForegroundColor Cyan
-& $cmake "-G" "Visual Studio 18 2026" "-A" "x64" @options
+& $cmake "-G" $generator "-A" "x64" @options
 if ($LASTEXITCODE -ne 0) { throw "配置失败" }
 
 Write-Host "=== 编译 ===" -ForegroundColor Cyan

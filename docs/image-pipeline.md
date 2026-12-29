@@ -146,3 +146,5 @@ EXIF 字段词典只维护标准键名到 `UIStringId` 的映射，已知字段�
 UserComment 的字符集前缀与正文分别处理。UTF-16 先认 BOM，无 BOM 时尝试两种端序并以文本可信度评分，文件端序只作平局参考；Exiv2 返回的字节序不一定与 TIFF 头一致。无前缀且中间含零字节的正文也需考虑 UTF-16。回归为 `--exif-test`。
 
 `TextRenderer` 用系统字体与 stb_truetype 绘制图像中的文字，按真实字形度量排版并缓存字形；字体数据按路径在进程内共享，实例仍为界面线程专用。ImGui 负责 UI 文字，不把其职责重新塞进 TextRenderer。
+
+PCX 头部允许坐标原点处的单像素图。PFM 两端均识别 LF/CRLF 头部，大小端仅影响浮点字节序，扫描线恒为自底向上；scale 必须有限且非零，专用校验失败不再交给通用解码器重新接受。SVG 嗅探在 64 KiB 内跳过 XML 声明、注释和 DOCTYPE，核对真实 svg 根元素边界。单层 3D DDS 交付静态图。HEIF ICC 限 16 MiB；XMP、IPTC 文本各限 16 MiB，并跳过超大单值。PNG 文本只接受规范中的压缩标志和方法。

@@ -277,15 +277,30 @@ $mainCpp = Read-Source "JarkViewer/src/main.cpp"
 $rc = Get-Content -Raw -LiteralPath (Join-Path $Root "JarkViewer/JarkViewer.rc") -Encoding Unicode
 $appVersion = [regex]::Match($mainCpp, 'appVersion = L"v([0-9]+\.[0-9]+)').Groups[1].Value
 $appVersionCode = [regex]::Match($mainCpp, 'appVersionCode\s*=\s*([0-9]+)').Groups[1].Value
-$stringVersion = [regex]::Match($rc, 'VALUE "FileVersion", "([0-9.]+)"').Groups[1].Value
-$numberVersion = [regex]::Match($rc, 'FILEVERSION ([0-9,]+)').Groups[1].Value
-$stringMajorMinor = ($stringVersion -split '\.')[0..1] -join '.'
-$numberParts = $numberVersion -split ','
-$numberMajorMinor = $numberParts[0..1] -join '.'
-$rcCode = if ($numberParts.Count -ge 3) { [int]$numberParts[0] * 10000 + [int]$numberParts[1] * 100 + [int]$numberParts[2] } else { -1 }
-Report ($appVersion -ne "" -and $stringMajorMinor -eq $appVersion -and $numberMajorMinor -eq $appVersion -and
-    $appVersionCode -ne "" -and [int]$appVersionCode -eq $rcCode) `
-    "版本号一致（main 展示 v$appVersion / code $appVersionCode / rc 串 $stringVersion / rc 数 $numberVersion）"
+$versionProblems = @()
+foreach ($resource in @('JarkViewer/JarkViewer.rc', 'JarkThumbnailProvider/JarkThumbnailProvider.rc')) {
+    $resourceText = Get-Content -Raw -LiteralPath (Join-Path $Root $resource) -Encoding Unicode
+    $fileVersion = [regex]::Match($resourceText, 'FILEVERSION\s+([0-9,]+)').Groups[1].Value
+    $productVersion = [regex]::Match($resourceText, 'PRODUCTVERSION\s+([0-9,]+)').Groups[1].Value
+    $numberParts = $fileVersion -split ','
+    $rcCode = if ($numberParts.Count -eq 4) { [int]$numberParts[0] * 10000 + [int]$numberParts[1] * 100 + [int]$numberParts[2] } else { -1 }
+    $strings = @([regex]::Matches($resourceText, 'VALUE "(?:FileVersion|ProductVersion)", "([0-9.]+)"'))
+    $blocks = [regex]::Matches($resourceText, 'BLOCK "[0-9a-fA-F]{8}"').Count
+    $badStrings = @($strings | Where-Object { $_.Groups[1].Value -ne ($numberParts -join '.') })
+    foreach ($block in [regex]::Matches($resourceText, '(?s)BLOCK "[0-9a-fA-F]{8}"\s+BEGIN(.*?)END')) {
+        foreach ($field in @('FileVersion', 'ProductVersion')) {
+            $values = [regex]::Matches($block.Groups[1].Value, ('VALUE "' + $field + '", "([0-9.]+)"'))
+            if ($values.Count -ne 1 -or $values[0].Groups[1].Value -ne ($numberParts -join '.')) { $badStrings += $block }
+        }
+    }
+    if ($appVersion -eq '' -or ($numberParts[0..1] -join '.') -ne $appVersion -or
+        $appVersionCode -eq '' -or [int]$appVersionCode -ne $rcCode -or
+        $fileVersion -ne $productVersion -or $blocks -eq 0 -or $strings.Count -ne 2 * $blocks -or $badStrings.Count) {
+        $versionProblems += $resource
+    }
+}
+Report ($versionProblems.Count -eq 0) "版本号一致（main 展示 v$appVersion / code $appVersionCode / 两个资源全部语言块 FileVersion、ProductVersion）"
+$versionProblems | ForEach-Object { Write-Host "    版本不一致: $_" }
 
 # 11. VS 工程文件列表（漏收录的文件在 VS 里看不到、IntelliSense 也跳不过去；改文件名后
 #     .filters 里的旧条目会指向不存在的路径）。两个工程都查。
@@ -316,7 +331,8 @@ foreach ($project in @(@{Name = "JarkViewer"; Dir = "JarkViewer" },
 
     $staleInProject = @($projectItems | Where-Object {
             -not (Test-Path -LiteralPath (Join-Path $Root "$($project.Dir)/$_")) })
-    $filtersMismatch = @($projectItems | Where-Object { -not $filterItems.Contains($_) })
+    $filtersMismatch = @($projectItems | Where-Object { -not $filterItems.Contains($_) }) +
+        @($filterItems | Where-Object { -not $projectItems.Contains($_) })
 
     Report ($ownMissing.Count -eq 0) "$($project.Name)：工程收录了所有自有源码/头文件（漏收 $($ownMissing.Count)）"
     Report ($staleInProject.Count -eq 0) "$($project.Name)：工程条目都指向存在的文件（失效 $($staleInProject.Count)）"
@@ -332,7 +348,7 @@ foreach ($project in @(@{Name = "JarkViewer"; Dir = "JarkViewer" },
 #     那句"请改用 pwsh"。守卫被删/被改则等于放 5.1 进来跑（buildRelease 会静默退化成
 #     Debug 构建）。这两个都是"改了看不出来、只有在 5.1 上跑才炸"的约定。
 $psScripts = @(Get-ChildItem -LiteralPath $Root -Filter *.ps1 -File) +
-    @(Get-ChildItem -LiteralPath (Join-Path $Root "tools") -Filter *.ps1 -File)
+    @(Get-ChildItem -LiteralPath (Join-Path $Root "tools") -Filter *.ps1 -File -Recurse)
 $psGuard = '$PSVersionTable.PSEdition -ne ' + "'Core'"
 $psProblems = @()
 foreach ($script in $psScripts) {

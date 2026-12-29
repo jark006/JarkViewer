@@ -4,16 +4,17 @@
 .DESCRIPTION
     只读收集操作系统、DWM/主题、显卡驱动、MPO/HAGS、多显示器分辨率/刷新率/DPI 缩放，
     以及常见图形叠加层/桌面美化工具信息，并输出到当前目录（或脚本所在目录）的文本报告中。
-    兼容 Windows 10/11 自带的 Windows PowerShell 5.1 与 PowerShell 7+，无需管理员权限。
+    使用 PowerShell 7+，无需管理员权限。
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\collect_env_report.ps1
+    pwsh -ExecutionPolicy Bypass -File .\collect_env_report.ps1
 #>
 
 param(
     [string]$OutFile = ""
 )
 
-$ErrorActionPreference = "SilentlyContinue"
+if ($PSVersionTable.PSEdition -ne 'Core') { throw '请使用 PowerShell 7 (pwsh) 运行本脚本。' }
+$ErrorActionPreference = 'Stop'
 
 $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
 if ([string]::IsNullOrWhiteSpace($OutFile)) {
@@ -213,11 +214,13 @@ public static class JarkMonitorProbe {
 
     public static List<string> Probe() {
         var result = new List<string>();
+        IntPtr previousDpi = IntPtr.Zero;
         try {
             // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
-            SetThreadDpiAwarenessContext(new IntPtr(-4));
+            previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
         } catch { }
 
+        try {
         var dpiSet = new HashSet<uint>();
         int idx = 0;
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr hMon, IntPtr hdc, ref RECT rect, IntPtr data) {
@@ -259,6 +262,9 @@ public static class JarkMonitorProbe {
 
         result.Insert(0, string.Format("显示器数量: {0}  |  是否多屏异 DPI: {1}", idx, dpiSet.Count > 1 ? "是" : "否"));
         return result;
+        } finally {
+            if (previousDpi != IntPtr.Zero) SetThreadDpiAwarenessContext(previousDpi);
+        }
     }
 }
 "@

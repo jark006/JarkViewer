@@ -56,7 +56,7 @@ Remove-Item Env:JARKVIEWER_CRASH_DUMP
 
 该环境变量由 `--probe` 路径注册异常处理，生成完整内存 dump。并发复现时每个进程使用独立 dump/报告路径。`.ecxr` 必需，否则默认线程可能不是崩溃线程。
 
-系统模块可用符号服务器；本工程源码定位需要匹配 PDB。临时启用 `DebugInformationFormat=ProgramDatabase` 与 `GenerateDebugInformation=true` 后重新构建，保留对应 exe/PDB；工程中的条目元数据未必能被命令行 `/p:` 覆盖。诊断完成后恢复临时工程改动。
+系统模块可用符号服务器；本工程源码定位需要匹配 PDB。两个工程的 Release 构建均在产物旁生成 PDB，PE 的 CodeView 路径通过 `/PDBALTPATH:%_PDB%` 只保留文件名。按构建保存匹配的 exe/DLL/PDB；PDB 供开发诊断使用，不放入面向用户的发布包。
 
 ## 硬件解码
 

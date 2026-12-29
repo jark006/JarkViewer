@@ -271,6 +271,7 @@ private:
                   std::string(jark::languageDisplayName(jark::Language::Portuguese)),
                   std::string(jark::languageDisplayName(jark::Language::Hindi)) },
                 &parameter.UI_LANG, 0);
+            jark::setCurrentLanguage(jark::languageFromSetting(static_cast<int>(parameter.UI_LANG)));
 
             ImGui::Spacing();
             ImGui::Separator();

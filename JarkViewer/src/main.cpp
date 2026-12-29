@@ -2120,7 +2120,8 @@ public:
                 return;
             }
         }
-        jark::drawImageToCanvas(asset.displayPyramid.back(), canvas, view);
+        if (!asset.displayPyramid.empty())
+            jark::drawImageToCanvas(asset.displayPyramid.back(), canvas, view);
     }
 
     bool presentLargeImage(const cv::Mat& source, const jark::ViewState& view, cv::Size canvasSize,

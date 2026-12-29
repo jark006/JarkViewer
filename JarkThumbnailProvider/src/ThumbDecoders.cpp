@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -1456,6 +1457,8 @@ bool parsePfmToken(std::span<const uint8_t> data, size_t& offset, std::string& t
         const uint8_t ch = data[offset];
         if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
             ++offset;
+            if (ch == '\r' && offset < data.size() && data[offset] == '\n')
+                ++offset;
             break;
         }
         token.push_back(static_cast<char>(ch));
@@ -1505,10 +1508,13 @@ bool decodePfm(std::span<const uint8_t> data, ThumbBitmap& out) {
         return false;
     }
 
-    if (!parsePfmToken(data, offset, token)) return false;
-    const int width = std::atoi(token.c_str());
-    if (!parsePfmToken(data, offset, token)) return false;
-    const int height = std::atoi(token.c_str());
+    const auto dimension = [&](int& value) {
+        if (!parsePfmToken(data, offset, token)) return false;
+        const auto result = std::from_chars(token.data(), token.data() + token.size(), value);
+        return result.ec == std::errc{} && result.ptr == token.data() + token.size();
+    };
+    int width = 0, height = 0;
+    if (!dimension(width) || !dimension(height)) return false;
     if (!parsePfmToken(data, offset, token)) return false;
     float scale = std::strtof(token.c_str(), nullptr);
 

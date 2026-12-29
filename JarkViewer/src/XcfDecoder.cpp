@@ -124,7 +124,7 @@ struct Xcf {
                 case 11: layer->applyMask = p.u32() != 0; break;
                 case 15: layer->x = p.i32(); layer->y = p.i32(); break;
                 case 29: layer->group = true; break;
-                case 30: require(size % 4 == 0 && size <= 256); while (p.remaining()) layer->path.push_back(p.u32()); break;
+                case 30: require(size % 4 == 0 && size <= 256); layer->path.clear(); while (p.remaining()) layer->path.push_back(p.u32()); break;
                 case 33: layer->opacity = p.f32(); require(std::isfinite(layer->opacity) && layer->opacity >= 0 && layer->opacity <= 1); break;
                 case 35: layer->compositeMode = p.i32(); break;
                 case 36: layer->compositeSpace = p.i32(); break;

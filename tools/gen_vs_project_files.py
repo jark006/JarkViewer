@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 r"""按磁盘上的文件重排 JarkViewer 的 VS 工程文件列表与筛选器目录树。
 
-做三件事（都在 JarkViewer/ 下）：
+同时维护 JarkViewer/ 与 JarkThumbnailProvider/，保留缩略图工程的共享源码引用：
   1. JarkViewer.vcxproj 的 ClInclude / ClCompile / ResourceCompile / Image 条目按
      「自有代码 → 第三方 → 资源」重新生成，新增/移动/删除文件后跑一次即可；
   2. JarkViewer.vcxproj.filters 按模块目录树重新生成（App / Ui / Image / Media /
@@ -19,9 +19,10 @@ r"""按磁盘上的文件重排 JarkViewer 的 VS 工程文件列表与筛选器
 
 import argparse
 import os
-import re
 import sys
+import tempfile
 import uuid
+import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_DIR = os.path.join(ROOT, "JarkViewer")
@@ -61,7 +62,7 @@ THIRD_PARTY_DIRS = {
 # 平台相关/外来头文件：本机 Windows 环境解不了，不进工程（仍可由包含路径使用）
 EXCLUDED = (
     "cuda", "drm", "vaapi", "va_intel", "vulkan", "opencl", "mediacodec",
-    "videotoolbox", "vdpau", "jni.h", "qsv", "metal", "hwcontext_d3d1",
+    "videotoolbox", "vdpau", "jni.h", "qsv", "metal", "hwcontext_d3d12",
 )
 
 # 资源
@@ -76,6 +77,16 @@ def rel(path):
 def classify(relative):
     """返回 (筛选器, 条目类型)；条目类型 None 表示不收录。"""
     lower = relative.lower()
+    if lower.endswith((".def", ".manifest")):
+        return "Resources", "None"
+    if os.path.basename(PROJECT_DIR) == "JarkThumbnailProvider":
+        if lower == "jarkthumbnailprovider.rc":
+            return "Resources", "ResourceCompile"
+        if lower.startswith("..\\"):
+            return "Shared", "ClCompile" if lower.endswith(".cpp") else "ClInclude"
+        if lower.startswith(("src\\", "include\\")):
+            return "Core", "ClCompile" if lower.endswith((".cpp", ".c")) else "ClInclude"
+        return None, None
     if lower in (x.lower() for x in RESOURCE_FILES):
         return "Resources", "ResourceCompile"
     if lower in (x.lower() for x in IMAGE_FILES):
@@ -128,6 +139,18 @@ def collect():
                     (excluded if any(x in relative.lower() for x in EXCLUDED) else unclassified).append(relative)
                 continue
             items.setdefault(kind, []).append(relative)
+    tree = ET.parse(VCXPROJ)
+    for node in tree.getroot().iter():
+        if node.tag.rsplit("}", 1)[-1] == "None" and node.get("Include"):
+            items.setdefault("None", []).append(node.get("Include"))
+    # 缩略图工程显式复用查看器源码；保留这些跨工程条目，扫描其本地源码。
+    if os.path.basename(PROJECT_DIR) == "JarkThumbnailProvider":
+        tree = ET.parse(VCXPROJ)
+        for node in tree.getroot().iter():
+            kind = node.tag.rsplit("}", 1)[-1]
+            entry = node.get("Include", "")
+            if kind in ("ClCompile", "ClInclude") and entry.startswith("..\\"):
+                items.setdefault(kind, []).append(entry)
     for kind in items:
         items[kind].sort(key=lambda p: (group_order(p)[0], group_order(p)[1], p.lower()))
     return items, unclassified, excluded
@@ -147,7 +170,7 @@ def group_order(relative):
 
 def build_item_groups(items):
     lines = []
-    for kind in ("ClCompile", "ClInclude", "ResourceCompile", "Image"):
+    for kind in ("ClCompile", "ClInclude", "ResourceCompile", "Image", "None"):
         entries = items.get(kind, [])
         if not entries:
             continue
@@ -182,7 +205,7 @@ def build_filters(items):
         out.append("    </Filter>")
     out.append("  </ItemGroup>")
 
-    for kind in ("ClCompile", "ClInclude", "ResourceCompile", "Image"):
+    for kind in ("ClCompile", "ClInclude", "ResourceCompile", "Image", "None"):
         entries = items.get(kind, [])
         if not entries:
             continue
@@ -199,23 +222,56 @@ def build_filters(items):
 
 
 def rewrite_vcxproj(items):
-    text = open(VCXPROJ, encoding="utf-8").read()
-    text = re.sub(r"\n  <ItemGroup>\n(?:    <(?:ClCompile|ClInclude|ResourceCompile|Image) [^\n]*\n)*  </ItemGroup>",
-                  "\n", text)
-    text = re.sub(r"\n  <ItemGroup>\n  </ItemGroup>", "", text)
-    marker = '  <Import Project="$(VCTargetsPath)\\Microsoft.Cpp.targets" />'
-    if marker not in text:
+    namespace = "http://schemas.microsoft.com/developer/msbuild/2003"
+    ET.register_namespace("", namespace)
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    root = ET.parse(VCXPROJ, parser=parser).getroot()
+    kinds = {"ClCompile", "ClInclude", "ResourceCompile", "Image"}
+    saved = {}
+    for group in list(root):
+        if group.tag != f"{{{namespace}}}ItemGroup":
+            continue
+        for node in list(group):
+            kind = node.tag.rsplit("}", 1)[-1] if isinstance(node.tag, str) else ""
+            if kind in kinds and node.get("Include"):
+                saved[(kind, node.get("Include"))] = node
+                group.remove(node)
+        if not len(group):
+            root.remove(group)
+    marker = next((node for node in root if node.tag == f"{{{namespace}}}Import" and
+                   node.get("Project") == "$(VCTargetsPath)\\Microsoft.Cpp.targets"), None)
+    if marker is None:
         raise SystemExit("找不到 Import 行，vcxproj 结构变了，需手工调整脚本")
-    text = text.replace(marker, build_item_groups(items) + "\n" + marker)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text
+    index = list(root).index(marker)
+    for kind in ("ClCompile", "ClInclude", "ResourceCompile", "Image"):
+        if not items.get(kind):
+            continue
+        group = ET.Element(f"{{{namespace}}}ItemGroup")
+        for entry in items[kind]:
+            node = saved.get((kind, entry))
+            if node is None:
+                node = ET.Element(f"{{{namespace}}}{kind}", Include=entry)
+            group.append(node)
+        root.insert(index, group)
+        index += 1
+    ET.indent(root, space="  ")
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true", help="只报告差异，不写文件")
-    args = parser.parse_args()
+def write_atomically(path, text):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                                         dir=os.path.dirname(path), delete=False) as output:
+            temporary = output.name
+            output.write(text)
+        os.replace(temporary, path)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
 
+
+def update_project(check):
     items, unclassified, excluded = collect()
     groups = build_item_groups(items)
     filters = build_filters(items)
@@ -235,13 +291,28 @@ def main():
     changed = (current_vcxproj != vcxproj) or (current_filters != filters)
     print("需要更新" if changed else "已是最新")
 
-    if args.check:
+    if check:
         return 1 if changed else 0
     if changed:
-        open(VCXPROJ, "w", encoding="utf-8", newline="\n").write(vcxproj)
-        open(FILTERS, "w", encoding="utf-8", newline="\n").write(filters)
+        write_atomically(VCXPROJ, vcxproj)
+        write_atomically(FILTERS, filters)
         print("已写入 %s / %s" % (os.path.basename(VCXPROJ), os.path.basename(FILTERS)))
     return 0
+
+
+def main():
+    global PROJECT_DIR, VCXPROJ, FILTERS
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="只报告差异，不写文件")
+    args = parser.parse_args()
+    result = 0
+    for name in ("JarkViewer", "JarkThumbnailProvider"):
+        PROJECT_DIR = os.path.join(ROOT, name)
+        VCXPROJ = os.path.join(PROJECT_DIR, name + ".vcxproj")
+        FILTERS = VCXPROJ + ".filters"
+        print(name)
+        result |= update_project(args.check)
+    return result
 
 
 if __name__ == "__main__":

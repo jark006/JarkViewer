@@ -181,7 +181,7 @@ std::string ExifParse::handleMathDiv(std::string_view str) {
         long long denominator = std::stoll(std::string(str.substr(slashPos + 1)));
 
         if (denominator == 0)
-            denominator = 1;
+            return "";
 
         double value = static_cast<double>(numerator) / denominator;
         if (negative)
@@ -578,7 +578,14 @@ std::string ExifParse::xmpDataToString(wstring_view path, const Exiv2::XmpData& 
 
     string xmpStr = std::format("\n\n{}:", getUIString(UIStringId::XMPData));
     for (const auto& tag : xmpData) {
-        xmpStr += "\n" + tag.key() + ": " + tag.value().toString();
+        constexpr size_t kMaxMetadataText = 16u << 20;
+        constexpr size_t kMaxMetadataValue = 1u << 20;
+        if (tag.size() > kMaxMetadataValue || tag.count() > kMaxMetadataValue / 32)
+            continue;
+        const auto line = "\n" + tag.key() + ": " + tag.value().toString();
+        if (line.size() > kMaxMetadataText - xmpStr.size())
+            break;
+        xmpStr += line;
     }
     return xmpStr;
 }
@@ -590,7 +597,14 @@ std::string ExifParse::iptcDataToString(wstring_view path, const Exiv2::IptcData
 
     string itpcStr = std::format("\n\n{}:", getUIString(UIStringId::IPTCData));
     for (const auto& tag : IptcData) {
-        itpcStr += "\n" + tag.key() + ": " + tag.value().toString();
+        constexpr size_t kMaxMetadataText = 16u << 20;
+        constexpr size_t kMaxMetadataValue = 1u << 20;
+        if (tag.size() > kMaxMetadataValue || tag.count() > kMaxMetadataValue / 32)
+            continue;
+        const auto line = "\n" + tag.key() + ": " + tag.value().toString();
+        if (line.size() > kMaxMetadataText - itpcStr.size())
+            break;
+        itpcStr += line;
     }
     return itpcStr;
 }

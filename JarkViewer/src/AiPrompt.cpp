@@ -137,11 +137,11 @@ namespace {
                                 reinterpret_cast<const char*>(rest.data()), rest.size()));
                         }
                     }
-                    else if (std::memcmp(type, "zTXt", 4) == 0 && rest.size() >= 1) {
+                    else if (std::memcmp(type, "zTXt", 4) == 0 && rest.size() >= 1 && rest[0] == 0) {
                         if (auto inflated = inflateZlib(rest.subspan(1), remainingBudget))
                             chunk.text = latin1ToUtf8(*inflated);
                     }
-                    else if (std::memcmp(type, "iTXt", 4) == 0 && rest.size() >= 3) {
+                    else if (std::memcmp(type, "iTXt", 4) == 0 && rest.size() >= 3 && rest[0] <= 1 && rest[1] == 0) {
                         const bool compressed = rest[0] == 1;
                         std::span<const uint8_t> body = rest.subspan(2); // 跳过压缩标记与方法
 

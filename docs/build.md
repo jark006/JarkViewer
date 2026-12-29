@@ -11,7 +11,7 @@ pwsh ./buildRelease.ps1
 ./x64/Release/JarkViewer.exe
 ```
 
-`buildRelease.ps1` 当前写明了 Visual Studio 18 Community 的 MSBuild 路径。换机器时先检查该路径；找不到工具链不能算构建通过。Release 主程序在 `x64/Release/JarkViewer.exe`，查看器中间文件在 `JarkViewer/x64/<Configuration>`。
+`buildRelease.ps1` 优先通过 `vswhere.exe` 查找带 C++ 工具链的 Visual Studio / Build Tools，再尝试 PATH 中的 `MSBuild.exe`；未找到时明确失败。Release 主程序在 `x64/Release/JarkViewer.exe`，查看器中间文件在 `JarkViewer/x64/<Configuration>`。
 
 设置桌面/锁屏背景模块使用 Windows SDK 自带的 C++/WinRT 头文件和 `windowsapp.lib`，不增加第三方运行库、应用包身份或 UWP 工程。调用 WinRT 异步接口的工作线程初始化为 MTA，查看器主 UI 继续沿用 STA。
 
@@ -41,7 +41,7 @@ HEIF 相关库至少保留此前修复版本：libheif ≥ 1.22.0、libde265 ≥
 
 ## 定制库的重建入口
 
-优先使用仓库脚本；默认版本、工具路径、CMake/configure 参数以脚本为准。`-Install` 会替换工程使用的库，操作前检查工作区改动。
+优先使用仓库脚本；默认版本、工具路径、CMake/configure 参数以脚本为准。OpenCV 默认工作目录在 TEMP，通过 PATH/标准安装目录探测 CMake，并用 vswhere 选择 VS 2022/2026 生成器。FFmpeg 的 vcpkg 根目录按 `-VcpkgRoot`、`VCPKG_ROOT`、PATH 中的 `vcpkg.exe` 依次确定。`-Install` 会替换工程使用的库，操作前检查工作区改动。
 
 ```powershell
 pwsh tools/build-opencv.ps1 -Install
@@ -94,7 +94,7 @@ python -I tools/gen_vs_project_files.py --check
 pwsh tools/check_source_invariants.ps1
 ```
 
-生成器维护 `JarkViewer.vcxproj` 和 `.filters` 的文件列表及模块分组。新增模块可能需要更新生成器的分类；缩略图工程的条目另行维护，源码不变量检查会检查两个工程。第三方库通常只列头文件，vendored ImGui 源码参与编译，平台无关性差的外部头由生成器排除。
+生成器维护两个工程的 `.vcxproj` 与 `.filters` 文件列表，保留缩略图工程显式引用的共享源码和工程条目元数据；XML 解析后同目录临时写入并原子替换。新增查看器模块可能需要更新生成器的分类。源码不变量检查双向核对两个工程的条目。第三方库通常只列头文件，vendored ImGui 源码参与编译，平台无关性差的外部头由生成器排除。
 
 `/m` 只控制工程之间的并行；同一工程内部依赖每个 Debug/Release 配置的 `MultiProcessorCompilation=true`（`/MP`）。不要删除该配置。MSBuild 的 `/p:MultiProcessorCompilation=false` 不能可靠覆盖工程中的条目元数据，做对照实验须确认实际编译命令。
 

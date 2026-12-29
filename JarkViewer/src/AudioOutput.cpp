@@ -42,8 +42,7 @@ public:
     }
 
     // 音频线程回调：此刻 XAudio2 已经不再读这块内存（缓冲区被取走/播完才会回调），
-    // 所以这里可以安全地放它走。还在排队的只做个记号（由提交线程回收，免得
-    // 在音频线程里做分配/释放）；已经被冲掉的直接就地释放。
+    // 所以这里只标记；包括已冲掉的缓冲区也交给提交线程回收。
     void STDMETHODCALLTYPE OnBufferEnd(void* context) noexcept override {
         if (!context || !pendingMutex || !pendingBuffers || !retiredBuffers)
             return;
@@ -53,7 +52,8 @@ public:
             it->second->consumed.store(true);
             return;
         }
-        retiredBuffers->erase(context);
+        if (const auto it = retiredBuffers->find(context); it != retiredBuffers->end())
+            it->second->consumed.store(true);
     }
 
     void STDMETHODCALLTYPE OnBufferStart(void*) noexcept override {}
@@ -115,6 +115,12 @@ struct AudioOutput::Impl {
             else
                 ++it;
         }
+        for (auto it = retiredBuffers.begin(); it != retiredBuffers.end();) {
+            if (it->second->consumed.load())
+                it = retiredBuffers.erase(it);
+            else
+                ++it;
+        }
     }
 
     // 冲队列：把还在排队的缓冲区挪进「已退休」，等各自的 OnBufferEnd 上门再释放
@@ -159,6 +165,9 @@ AudioOutput::~AudioOutput() {
 }
 
 std::unique_ptr<AudioOutput> AudioOutput::create(int sampleRate, int channels) {
+    if (sampleRate < XAUDIO2_MIN_SAMPLE_RATE || sampleRate > XAUDIO2_MAX_SAMPLE_RATE ||
+        channels <= 0 || channels > XAUDIO2_MAX_AUDIO_CHANNELS)
+        return nullptr;
     auto output = std::unique_ptr<AudioOutput>(new AudioOutput());
     auto& impl = *output->impl_;
 
@@ -205,7 +214,8 @@ bool AudioOutput::submit(std::span<const int16_t> samples) {
         return false;
 
     const size_t frames = samples.size() / static_cast<size_t>(impl_->channels);
-    if (frames == 0)
+    if (frames == 0 || samples.size() % static_cast<size_t>(impl_->channels) != 0 ||
+        samples.size() > XAUDIO2_MAX_BUFFER_BYTES / sizeof(int16_t))
         return false;
 
     auto buffer = std::make_shared<SubmittedBuffer>();

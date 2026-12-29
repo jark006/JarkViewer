@@ -62,7 +62,7 @@ Pixels ktxPixels(uint32_t type, uint32_t typeSize, uint32_t format, uint32_t int
         default: throw InvalidImage(); // ETC/EAC/ASTC 不属于 DirectXTex 的 BC 解码链。
         }
     }
-    bool srgb = internal == 0x8c41 || internal == 0x8c43;
+    bool srgb = internal == 0x8c40 || internal == 0x8c41 || internal == 0x8c42 || internal == 0x8c43;
     if (type == 0x1401 && typeSize == 1) { // GL_UNSIGNED_BYTE
         switch (format) {
         case 0x1908: return packed(4, { 0, 1, 2, 3 }, srgb);

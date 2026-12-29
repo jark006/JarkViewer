@@ -165,7 +165,7 @@ using HeifImagePtr = std::unique_ptr<heif_image, HeifImageDeleter>;
 
 static std::vector<uint8_t> readHeifIccProfile(const heif_image_handle* handle) {
     const size_t profileSize = heif_image_handle_get_raw_color_profile_size(handle);
-    if (profileSize == 0)
+    if (profileSize == 0 || profileSize > (16u << 20))
         return {};
 
     std::vector<uint8_t> profile(profileSize);
@@ -1329,7 +1329,7 @@ ImageAsset ImageDatabase::loadDDS(wstring_view path, std::span<const uint8_t> bu
     const bool is1D = (metadata.dimension == TEX_DIMENSION_TEXTURE1D);
     const bool isCube = metadata.IsCubemap();
 
-    if (is3D) {
+    if (is3D && metadata.depth > 1) {
         // Volume Texture：每个 z 切片作一帧，1 FPS 动图，丢弃 mip > 0
         asset.format = ImageFormat::Animated;
         asset.frames.reserve(metadata.depth);
@@ -2671,7 +2671,8 @@ static bool parsePFMHeader(std::span<const uint8_t> buf, int& width, int& height
     size_t offset = 2;
 
     // 先检查边界再访问
-    while (offset < maxOffset && (buf[offset] == '\n' || buf[offset] == ' ')) offset++;
+    while (offset < maxOffset && (buf[offset] == '\n' || buf[offset] == '\r' ||
+        buf[offset] == ' ' || buf[offset] == '\t')) offset++;
     if (offset >= maxOffset) {
         JARK_LOG("PFM header truncated at dimension line!");
         return false;
@@ -2758,7 +2759,7 @@ cv::Mat ImageDatabase::loadPFM(wstring_view path, std::span<const uint8_t> buf) 
 
     // 校验宽高为正数
     if (width <= 0 || height <= 0) {
-        JARK_LOG("Invalid PFM dimensions: width=%d, height=%d", width, height);
+        JARK_LOG("Invalid PFM dimensions: width={}, height={}", width, height);
         return {};
     }
 
@@ -4512,6 +4513,11 @@ ImageAsset ImageDatabase::myLoader(const wstring& path) try {
     if (sniffedFormat == jark::FileFormat::PaintZip ||
         (sniffedFormat == jark::FileFormat::Livp && extFormat == jark::FileFormat::PaintZip)) {
         auto asset = decodeByFormat(jark::FileFormat::PaintZip, path, fileBuf);
+        return isDecodeFailed(asset) ? failedAsset(PlaceholderKind::DecodeFailed) : asset;
+    }
+    // PFM 的有限 scale、尺寸与数据长度由专用解码器校验；通用兜底会重新接受非法 scale。
+    if (sniffedFormat == jark::FileFormat::Pfm) {
+        auto asset = decodeByFormat(sniffedFormat, path, fileBuf);
         return isDecodeFailed(asset) ? failedAsset(PlaceholderKind::DecodeFailed) : asset;
     }
     pushCandidate(sniffedFormat);

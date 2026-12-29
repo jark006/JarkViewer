@@ -157,7 +157,7 @@ Test-Break "应用层重新调用旧式系统弹窗" @{
         'MessageBoxW(nullptr, L"legacy", L"legacy", MB_OK);')
 }
 
-$resourceSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../JarkViewer/JarkViewer.rc') -Raw -Encoding UTF8
+$resourceSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../JarkViewer/JarkViewer.rc') -Raw -Encoding Unicode
 $numericVersion = [regex]::Match($resourceSource, 'FILEVERSION\s+\d+,\d+,\d+,\d+').Value
 Test-Break "版本号数字版与字符串版不一致" @{
     "JarkViewer/JarkViewer.rc" = @($numericVersion, "FILEVERSION 0,0,0,0")
@@ -165,6 +165,23 @@ Test-Break "版本号数字版与字符串版不一致" @{
 
 $mainSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../JarkViewer/src/main.cpp') -Raw -Encoding UTF8
 $versionCode = [regex]::Match($mainSource, 'appVersionCode = \d+').Value
+$lastLanguageBlock = [regex]::Match($resourceSource, '(?s)BLOCK "043904b0"\s+BEGIN.*?END').Value
+foreach ($field in @('FileVersion', 'ProductVersion')) {
+    Test-Break "版本号检查覆盖最后语言块 $field" @{
+        "JarkViewer/JarkViewer.rc" = @($lastLanguageBlock,
+            $lastLanguageBlock.Replace(('VALUE "' + $field + '", "2.1.0.0"'), ('VALUE "' + $field + '", "2.1.0.1"')))
+    }
+}
+Test-Break "缩略图 DLL 版本号不一致" @{
+    "JarkThumbnailProvider/JarkThumbnailProvider.rc" = @('FILEVERSION 2,1,0,0', 'FILEVERSION 2,1,0,1')
+}
+Test-Break ".filters 多余条目" @{
+    "JarkViewer/JarkViewer.vcxproj.filters" = @('</Project>', '<ItemGroup><ClInclude Include="include\obsolete.h" /></ItemGroup></Project>')
+}
+Test-Break "递归诊断脚本缺 PowerShell 7 守卫" @{
+    "tools/diagnostics/collect_env_report.ps1" = @("`$PSVersionTable.PSEdition -ne 'Core'", '$false')
+}
+
 Test-Break "更新比较用的版本码与资源版本不一致" @{
     "JarkViewer/src/main.cpp" = @($versionCode, "appVersionCode = 20900")
 }
