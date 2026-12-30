@@ -432,7 +432,7 @@ typedef enum {
    * codestream behavior.
    */
   JXL_ENC_FRAME_SETTING_STRIP_ALPHA = 41,
-
+  
   /** Enable or disable LF Smoothing for lossless JPEG recompression.
    * -1 = default, 0 = disable smoothing, 1 = enable smoothing.
    */

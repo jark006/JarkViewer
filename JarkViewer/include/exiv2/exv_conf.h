@@ -75,6 +75,6 @@
 #define EXV_HAVE_LENSDATA
 
 // Define if you have the iconv function.
-#define EXV_HAVE_ICONV
+/* #undef EXV_HAVE_ICONV */
 
 #endif /* !_EXV_CONF_H_ */

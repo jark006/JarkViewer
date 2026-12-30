@@ -132,21 +132,6 @@
 #	define JAS_ATTRIBUTE_DISABLE_UBSAN
 #endif
 
-/*
-Indicate that a function takes a printf-style format string (as its
-fmt_index-th parameter) followed by the corresponding arguments (starting
-at its first_arg_index-th parameter, or zero for a va_list), so that the
-compiler can check the arguments against the format string.
-On MinGW, which printf-style formats are supported depends on which C
-library implementation of printf is used, so no checking is requested there.
-*/
-#if defined(__GNUC__) && !defined(__MINGW32__)
-#	define JAS_ATTRIBUTE_PRINTF(fmt_index, first_arg_index) \
-	  __attribute__((format(printf, fmt_index, first_arg_index)))
-#else
-#	define JAS_ATTRIBUTE_PRINTF(fmt_index, first_arg_index)
-#endif
-
 #ifdef __has_builtin
 #define jas_has_builtin(x) __has_builtin(x)
 #else

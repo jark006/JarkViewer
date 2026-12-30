@@ -52,11 +52,12 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalOptions>/utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/guard:cf /utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
       <!-- /MP：多处理器编译。没有它，一个工程内部的 .cpp 是串行编译的（MSBuild 的 /m 只在工程之间并行），
            全量重编只有一个核在动。实测 8 个源文件：开之前全程 max cl=1，开之后按核数并发。 -->
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
@@ -69,17 +70,18 @@
       <AdditionalDependencies>windowscodecs.lib;ole32.lib;shlwapi.lib;ntdll.lib;userenv.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>JarkThumbnailProvider.def</ModuleDefinitionFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/guard:cf /CETCOMPAT /PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;NDEBUG;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalOptions>/utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/guard:cf /utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
       <!-- /MP：多处理器编译。没有它，一个工程内部的 .cpp 是串行编译的（MSBuild 的 /m 只在工程之间并行），
            全量重编只有一个核在动。实测 8 个源文件：开之前全程 max cl=1，开之后按核数并发。 -->
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
@@ -98,7 +100,7 @@
       <AdditionalDependencies>windowscodecs.lib;ole32.lib;shlwapi.lib;ntdll.lib;userenv.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>JarkThumbnailProvider.def</ModuleDefinitionFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/guard:cf /CETCOMPAT /PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
       <LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>
     </Link>
   </ItemDefinitionGroup>

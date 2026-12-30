@@ -74,13 +74,13 @@
       <WarningLevel>Level4</WarningLevel>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>false</IntrinsicFunctions>
-      <SDLCheck>false</SDLCheck>
+      <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>UNICODE;_UNICODE;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
-      <AdditionalOptions>/utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/guard:cf /utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
       <!-- /MP：多处理器编译。没有它，一个工程内部的 .cpp 是串行编译的（MSBuild 的 /m 只在工程之间并行），
            全量重编只有一个核在动。实测 8 个源文件：开之前全程 max cl=1，开之后按核数并发。 -->
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
@@ -100,7 +100,7 @@
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <OptimizeReferences>false</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/guard:cf /CETCOMPAT /PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
       <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateWindowsMetadata>false</GenerateWindowsMetadata>
       <StackReserveSize>8388608</StackReserveSize>
@@ -120,13 +120,13 @@
       <WarningLevel>Level4</WarningLevel>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <SDLCheck>false</SDLCheck>
+      <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>UNICODE;_UNICODE;NDEBUG;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
-      <AdditionalOptions>/utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/guard:cf /utf-8 /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
       <!-- /MP：多处理器编译。没有它，一个工程内部的 .cpp 是串行编译的（MSBuild 的 /m 只在工程之间并行），
            全量重编只有一个核在动。实测 8 个源文件：开之前全程 max cl=1，开之后按核数并发。 -->
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
@@ -149,7 +149,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/guard:cf /CETCOMPAT /PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
       <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateWindowsMetadata>false</GenerateWindowsMetadata>
       <LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>
@@ -323,6 +323,7 @@
     <ClInclude Include="include\absl\base\internal\strerror.h" />
     <ClInclude Include="include\absl\base\internal\sysinfo.h" />
     <ClInclude Include="include\absl\base\internal\thread_identity.h" />
+    <ClInclude Include="include\absl\base\internal\throw_delegate.h" />
     <ClInclude Include="include\absl\base\internal\tracing.h" />
     <ClInclude Include="include\absl\base\internal\tsan_mutex_interface.h" />
     <ClInclude Include="include\absl\base\internal\unaligned_access.h" />
@@ -388,6 +389,7 @@
     <ClInclude Include="include\absl\container\node_hash_map.h" />
     <ClInclude Include="include\absl\container\node_hash_set.h" />
     <ClInclude Include="include\absl\crc\crc32c.h" />
+    <ClInclude Include="include\absl\crc\internal\cpu_detect.h" />
     <ClInclude Include="include\absl\crc\internal\crc.h" />
     <ClInclude Include="include\absl\crc\internal\crc32_x86_arm_combined_simd.h" />
     <ClInclude Include="include\absl\crc\internal\crc32c.h" />
@@ -400,6 +402,7 @@
     <ClInclude Include="include\absl\debugging\failure_signal_handler.h" />
     <ClInclude Include="include\absl\debugging\internal\address_is_readable.h" />
     <ClInclude Include="include\absl\debugging\internal\addresses.h" />
+    <ClInclude Include="include\absl\debugging\internal\borrowed_fixup_buffer.h" />
     <ClInclude Include="include\absl\debugging\internal\bounded_utf8_length_sequence.h" />
     <ClInclude Include="include\absl\debugging\internal\decode_rust_punycode.h" />
     <ClInclude Include="include\absl\debugging\internal\demangle.h" />
@@ -597,6 +600,7 @@
     <ClInclude Include="include\absl\strings\internal\ostringstream.h" />
     <ClInclude Include="include\absl\strings\internal\pow10_helper.h" />
     <ClInclude Include="include\absl\strings\internal\resize_uninitialized.h" />
+    <ClInclude Include="include\absl\strings\internal\stl_type_traits.h" />
     <ClInclude Include="include\absl\strings\internal\str_format\arg.h" />
     <ClInclude Include="include\absl\strings\internal\str_format\bind.h" />
     <ClInclude Include="include\absl\strings\internal\str_format\checker.h" />

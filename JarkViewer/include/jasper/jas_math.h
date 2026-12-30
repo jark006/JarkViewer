@@ -414,19 +414,6 @@ typedef struct {
 	uint_least32_t value;
 } jas_safeui32_t;
 
-JAS_ATTRIBUTE_PURE
-static inline bool jas_safeui32_is_valid(jas_safeui32_t x)
-{
-	return x.valid;
-}
-
-JAS_ATTRIBUTE_PURE
-static inline uint_fast32_t jas_safeui32_get_value(jas_safeui32_t x)
-{
-	assert(x.valid);
-	return x.value;
-}
-
 JAS_ATTRIBUTE_CONST
 static inline jas_safeui32_t jas_safeui32_from_ulong(unsigned long x)
 {
@@ -441,28 +428,12 @@ static inline jas_safeui32_t jas_safeui32_from_ulong(unsigned long x)
 	return result;
 }
 
-JAS_ATTRIBUTE_CONST
-static inline jas_safeui32_t jas_safeui32_from_intmax(intmax_t x)
-{
-	jas_safeui32_t result;
-	if (x >= 0 && JAS_CAST(uintmax_t, x) <= JAS_SAFEUI32_MAX) {
-		result.valid = true;
-		result.value = JAS_CAST(uint_least32_t, x);
-	} else {
-		result.valid = false;
-		result.value = 0;
-	}
-	return result;
-}
-
+JAS_ATTRIBUTE_PURE
 static inline bool jas_safeui32_to_intfast32(jas_safeui32_t x,
   int_fast32_t* y)
 {
-	if (!x.valid) {
-		return false;
-	}
 	const long I32_MAX = 0x7fffffffL;
-	if (x.value <= JAS_CAST(uint_least32_t, I32_MAX)) {
+	if (x.value <= I32_MAX) {
 		*y = x.value;
 		return true;
 	} else {
@@ -475,7 +446,7 @@ static inline jas_safeui32_t jas_safeui32_add(jas_safeui32_t x,
   jas_safeui32_t y)
 {
 	jas_safeui32_t result;
-	if (x.valid && y.valid && y.value <= JAS_SAFEUI32_MAX - x.value) {
+	if (x.valid && y.valid && y.value <= UINT_LEAST32_MAX - x.value) {
 		result.valid = true;
 		result.value = x.value + y.value;
 	} else {
@@ -505,7 +476,7 @@ static inline jas_safeui32_t jas_safeui32_mul(jas_safeui32_t x,
   jas_safeui32_t y)
 {
 	jas_safeui32_t result;
-	if (!x.valid || !y.valid || (x.value && y.value > JAS_SAFEUI32_MAX /
+	if (!x.valid || !y.valid || (x.value && y.value > UINT_LEAST32_MAX /
 	  x.value)) {
 		result.valid = false;
 		result.value = 0;
@@ -520,33 +491,17 @@ static inline jas_safeui32_t jas_safeui32_mul(jas_safeui32_t x,
 * Safe 64-bit signed integer arithmetic (i.e., with overflow checking).
 \******************************************************************************/
 
-#define JAS_SAFEI64_MAX (0x7fffffffffffffffLL)
-#define JAS_SAFEI64_MIN (-JAS_SAFEI64_MAX - 1)
-
 typedef struct {
 	bool valid;
 	int_least64_t value;
 } jas_safei64_t;
-
-JAS_ATTRIBUTE_PURE
-static inline bool jas_safei64_is_valid(jas_safei64_t x)
-{
-	return x.valid;
-}
-
-JAS_ATTRIBUTE_PURE
-static inline int_fast64_t jas_safei64_get_value(jas_safei64_t x)
-{
-	assert(x.valid);
-	return x.value;
-}
 
 JAS_ATTRIBUTE_CONST
 static inline
 jas_safei64_t jas_safei64_from_intmax(intmax_t x)
 {
 	jas_safei64_t result;
-	if (x >= JAS_SAFEI64_MIN && x <= JAS_SAFEI64_MAX) {
+	if (x >= INT_LEAST64_MIN && x <= INT_LEAST64_MAX) {
 		result.valid = true;
 		result.value = JAS_CAST(int_least64_t, x);
 	} else {
@@ -561,10 +516,9 @@ static inline
 jas_safei64_t jas_safei64_add(jas_safei64_t x, jas_safei64_t y)
 {
 	jas_safei64_t result;
-	if ((!x.valid || !y.valid) ||
-	  ((y.value > 0) && (x.value > (JAS_SAFEI64_MAX - y.value))) ||
-	  ((y.value < 0) && (x.value < (JAS_SAFEI64_MIN - y.value)))) {
-		result.valid = false;
+	if (((y.value > 0) && (x.value > (INT_LEAST64_MAX - y.value))) ||
+	  ((y.value < 0) && (x.value < (INT_LEAST64_MIN - y.value)))) {
+		result.value = false;
 		result.value = 0;
 	} else {
 		result.valid = true;
@@ -578,9 +532,8 @@ static inline
 jas_safei64_t jas_safei64_sub(jas_safei64_t x, jas_safei64_t y)
 {
 	jas_safei64_t result;
-	if ((!x.valid || !y.valid) ||
-	  (y.value > 0 && x.value < JAS_SAFEI64_MIN + y.value) ||
-	  (y.value < 0 && x.value > JAS_SAFEI64_MAX + y.value)) {
+	if ((y.value > 0 && x.value < INT_LEAST64_MIN + y.value) ||
+	(y.value < 0 && x.value > INT_LEAST64_MAX + y.value)) {
 		result.valid = false;
 		result.value = 0;
 	} else {
@@ -595,26 +548,23 @@ static inline
 jas_safei64_t jas_safei64_mul(jas_safei64_t x, jas_safei64_t y)
 {
 	jas_safei64_t result;
-	if (!x.valid || !y.valid) {
-		goto error;
-	}
 	if (x.value > 0) {  /* x.value is positive */
 		if (y.value > 0) {  /* x.value and y.value are positive */
-			if (x.value > (JAS_SAFEI64_MAX / y.value)) {
+			if (x.value > (INT_LEAST64_MAX / y.value)) {
 				goto error;
 			}
 		} else { /* x.value positive, y.value nonpositive */
-			if (y.value < (JAS_SAFEI64_MIN / x.value)) {
+			if (y.value < (INT_LEAST64_MIN / x.value)) {
 				goto error;
 			}
 		} /* x.value positive, y.value nonpositive */
 	} else { /* x.value is nonpositive */
 		if (y.value > 0) { /* x.value is nonpositive, y.value is positive */
-			if (x.value < (JAS_SAFEI64_MIN / y.value)) {
+			if (x.value < (INT_LEAST64_MIN / y.value)) {
 				goto error;
 			}
 		} else { /* x.value and y.value are nonpositive */
-			if ( (x.value != 0) && (y.value < (JAS_SAFEI64_MAX / x.value))) {
+			if ( (x.value != 0) && (y.value < (INT_LEAST64_MAX / x.value))) {
 				goto error;
 			}
 		} /* End if x.value and y.value are nonpositive */
@@ -658,32 +608,17 @@ jas_i32_t jas_safei64_to_i32(jas_safei64_t x, jas_i32_t invalid_value)
 * Safe 64-bit unsigned integer arithmetic (i.e., with overflow checking).
 \******************************************************************************/
 
-#define JAS_SAFEUI64_MAX (0xffffffffffffffffULL)
-
 typedef struct {
 	bool valid;
 	uint_least64_t value;
 } jas_safeui64_t;
-
-JAS_ATTRIBUTE_PURE
-static inline bool jas_safeui64_is_valid(jas_safeui64_t x)
-{
-	return x.valid;
-}
-
-JAS_ATTRIBUTE_PURE
-static inline uint_fast64_t jas_safeui64_get_value(jas_safeui64_t x)
-{
-	assert(x.valid);
-	return x.value;
-}
 
 JAS_ATTRIBUTE_CONST
 static inline
 jas_safeui64_t jas_safeui64_from_intmax(intmax_t x)
 {
 	jas_safeui64_t result;
-	if (x >= 0 && JAS_CAST(uintmax_t, x) <= JAS_SAFEUI64_MAX) {
+	if (x >= 0 && x <= UINT_LEAST64_MAX) {
 		result.valid = true;
 		result.value = JAS_CAST(uint_least64_t, x);
 	} else {
@@ -698,7 +633,7 @@ static inline
 jas_safeui64_t jas_safeui64_add(jas_safeui64_t x, jas_safeui64_t y)
 {
 	jas_safeui64_t result;
-	if (x.valid && y.valid && y.value <= JAS_SAFEUI64_MAX - x.value) {
+	if (x.valid && y.valid && y.value <= UINT_LEAST64_MAX - x.value) {
 		result.valid = true;
 		result.value = x.value + y.value;
 	} else {
@@ -728,7 +663,7 @@ static inline
 jas_safeui64_t jas_safeui64_mul(jas_safeui64_t x, jas_safeui64_t y)
 {
 	jas_safeui64_t result;
-	if (!x.valid || !y.valid || (x.value && y.value > JAS_SAFEUI64_MAX /
+	if (!x.valid || !y.valid || (x.value && y.value > UINT_LEAST64_MAX /
 	  x.value)) {
 		result.valid = false;
 		result.value = 0;
@@ -800,7 +735,7 @@ static inline
 jas_i32_t jas_safeui64_to_i32(jas_safeui64_t x, jas_i32_t invalid_value)
 {
 	jas_i32_t result;
-	if (x.valid && x.value <= JAS_I32_MAX) {
+	if (x.valid && x.value >= JAS_I32_MIN && x.value <= JAS_I32_MAX) {
 		result = JAS_CAST(jas_i32_t, x.value);
 	} else {
 		result = invalid_value;

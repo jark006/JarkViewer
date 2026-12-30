@@ -78,7 +78,6 @@
 #include "jasper/jas_debug.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <stdarg.h>
 
 #ifdef __cplusplus
@@ -104,26 +103,6 @@ extern "C" {
 #else
 #define	JAS_LOGDEBUGF(n, ...)
 #endif
-
-/*!
-@brief
-Check a condition that must always hold, even if assertions are disabled
-(i.e., NDEBUG is defined).
-
-@details
-If the condition does not hold, an error message is printed to standard
-error and the program is terminated by calling abort.
-This macro is intended for checking conditions whose violation indicates
-a bug, such as a function being called in violation of its preconditions.
-*/
-#define JAS_ASSERT_ALWAYS(cond) \
-	do { \
-		if (!(cond)) { \
-			fprintf(stderr, "%s:%d: %s: assertion failed: %s\n", __FILE__, \
-			  __LINE__, __func__, #cond); \
-			abort(); \
-		} \
-	} while (0)
 
 /*!
 @brief

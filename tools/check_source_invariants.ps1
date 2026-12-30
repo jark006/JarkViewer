@@ -436,6 +436,19 @@ Report ($additionalMissing.Count -eq 0) "新增图像格式同步导航、嗅探
 Report ($thumbnailExtensions -notmatch 'L"(?:ico|icon|cur|ani)"') "Windows 图标和光标扩展名不注册 JarkViewer 缩略图处理器"
 $viewerProject = Read-Source "JarkViewer/JarkViewer.vcxproj"
 $thumbnailProject = Read-Source "JarkThumbnailProvider/JarkThumbnailProvider.vcxproj"
+$dependencyTriplet = Read-Source "tools/dependencies/triplets/x64-jarkviewer.cmake"
+$compileBlocks = @(
+    [regex]::Matches($viewerProject, '(?s)<ClCompile>.*?</ClCompile>') |
+        ForEach-Object { $_.Value }
+    [regex]::Matches($thumbnailProject, '(?s)<ClCompile>.*?</ClCompile>') |
+        ForEach-Object { $_.Value }
+)
+$linkBlocks = @(
+    [regex]::Matches($viewerProject, '(?s)<Link>.*?</Link>') |
+        ForEach-Object { $_.Value }
+    [regex]::Matches($thumbnailProject, '(?s)<Link>.*?</Link>') |
+        ForEach-Object { $_.Value }
+)
 $sharedMissing = @(@('AdditionalImageFormats', 'TextureContainers', 'XcfDecoder', 'AsepriteDecoder') | Where-Object {
     $viewerProject -notmatch ('ClCompile Include="src\\' + $_ + '\.cpp"') -or
     $thumbnailProject -notmatch ('ClCompile Include="\.\.\\JarkViewer\\src\\' + $_ + '\.cpp"')
@@ -456,10 +469,26 @@ $playerFrameWait = [regex]::Match($videoPlayerCpp, '(?ms)DWORD VideoPlayerApp::f
 Report (($viewerFrameWait -ne '') -and ($playerFrameWait -ne '') -and ($viewerFrameWait -notmatch 'anyWindowVisible\(\)') -and ($playerFrameWait -notmatch 'hasVisibleWindows\(\)')) `
     "静止模态窗口不强制看图/播放器主循环以显示刷新率持续空刷"
 
-# 20. 安全加固基线（H-01 / H-07 / H-36 / H-40 / M-39）：栈保护 /GS、禁用 /fp:fast、完整应用清单、FFmpeg 禁网、缩略图解包无预读线程、主窗禁 detach。
+# 20. 安全加固基线（H-01 / H-02 / H-07 / H-36 / H-40 / M-39）：栈保护 /GS、CFG/CET/SDL、禁用 /fp:fast、完整应用清单、FFmpeg 禁网、缩略图解包无预读线程、主窗禁 detach。
 Report (($viewerProject -notmatch '<BufferSecurityCheck>false</BufferSecurityCheck>') -and
     ($thumbnailProject -notmatch '<BufferSecurityCheck>false</BufferSecurityCheck>')) `
     "两个工程均未关闭缓冲区安全检查 /GS"
+Report (($compileBlocks.Count -eq 4) -and
+    (@($compileBlocks | Where-Object {
+        ($_ -match '<SDLCheck>true</SDLCheck>') -and
+        ($_ -match '/guard:cf') -and
+        ($_ -notmatch '(?i)Qspectre')
+    }).Count -eq 4)) `
+    "两个工程均启用 /sdl 安全编译检查"
+Report (($linkBlocks.Count -eq 4) -and
+    (@($linkBlocks | Where-Object {
+        ($_ -match '/guard:cf') -and ($_ -match '/CETCOMPAT') -and ($_ -notmatch '(?i)Qspectre')
+    }).Count -eq 4)) `
+    "两个工程链接阶段启用 CFG 和 CETCOMPAT"
+Report (($dependencyTriplet -match 'VCPKG_C_FLAGS_RELEASE\s+"/guard:cf"') -and
+    ($dependencyTriplet -match 'VCPKG_CXX_FLAGS_RELEASE\s+"/guard:cf"') -and
+    ($dependencyTriplet -match 'VCPKG_LINKER_FLAGS_RELEASE\s+"/guard:cf"')) `
+    "vcpkg Release triplet 为第三方静态库编译和链接启用 CFG"
 Report (($viewerProject -notmatch '<FloatingPointModel>Fast</FloatingPointModel>') -and
     ($thumbnailProject -notmatch '<FloatingPointModel>Fast</FloatingPointModel>')) `
     "两个工程均不使用 /fp:fast（保证 std::isfinite 等 IEEE 754 安全门禁语义）"

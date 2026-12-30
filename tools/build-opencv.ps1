@@ -159,6 +159,10 @@ else {
 $options = @(
     "-DCMAKE_INSTALL_PREFIX=$installDir",
     "-DCMAKE_CONFIGURATION_TYPES=Release",
+    '-DCMAKE_C_FLAGS_RELEASE=/O2 /DNDEBUG /guard:cf',
+    '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /DNDEBUG /guard:cf',
+    '-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/guard:cf',
+    '-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/guard:cf',
     "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_WITH_STATIC_CRT=ON",
     "-DBUILD_opencv_world=ON",
     "-DOPENCV_EXTRA_MODULES_PATH=$contribDir/modules",

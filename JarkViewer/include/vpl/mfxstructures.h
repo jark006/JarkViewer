@@ -1679,9 +1679,8 @@ typedef struct {
     */
     mfxU16      ExtBRC;
     /*!
-       Specifies the depth of the look ahead rate control algorithm. The depth value is the number of frames that the encoder analyzes before encoding.
-       Non-zero values are clipped to a minimum of 8 and a maximum dynamically adjusted from 127 based on encoder configurations such as
-       AsyncDepth and GopRefDist. To disable look ahead, the application should set this field to 0.
+       Specifies the depth of the look ahead rate control algorithm. The depth value is the number of frames that the encoder analyzes before encoding. Values are in the 10 to 100 range, inclusive.
+       To instruct the encoder to use the default value the application should zero this field.
     */
     mfxU16      LookAheadDepth;
     /*!
@@ -2155,15 +2154,13 @@ enum {
     /*!
        This extended buffer defines video signal type. See the mfxExtVideoSignalInfo structure for details. The application can attach this
        buffer to the mfxVideoParam structure for the input of video processing if the input video signal information changes in sequence
-       base. For encoding, the application can attach this buffer to the mfxVideoParam structure for encoding initialization to describe
-       the range of the RGB input surface.
+       base.
     */
     MFX_EXTBUFF_VIDEO_SIGNAL_INFO_IN            = MFX_MAKEFOURCC('V','S','I','I'),
     /*!
        This extended buffer defines video signal type. See the mfxExtVideoSignalInfo structure for details. The application can attach this
        buffer to the mfxVideoParam structure for the output of video processing if the output video signal information changes in sequence
-       base. For encoding, the application can attach this buffer to the mfxVideoParam structure for encoding initialization to describe
-       the video signal information of the encoded output.
+       base.
     */
     MFX_EXTBUFF_VIDEO_SIGNAL_INFO_OUT           = MFX_MAKEFOURCC('V','S','I','O'),
     /*!
@@ -2703,15 +2700,7 @@ typedef struct {
         mfx3DLutVideoBuffer  VideoBuffer;      /*!< The 3DLUT video buffer. mfx3DLutVideoBuffer describes the details of 3DLUT video buffer.*/
     };
     mfx3DLutInterpolationMethod     InterpolationMethod;       /*!< Indicates 3DLUT Interpolation Method. mfx3DLutInterpolationMethod enumerator.*/
-#ifdef ONEVPL_EXPERIMENTAL
-    mfxU32                          LutUpdated;                /*!< Indicates whether the 3DLUT content has changed since the previous frame.
-                                                                    Only relevant when BufferType is MFX_RESOURCE_DX11_TEXTURE with a row-major Texture3D resource.
-                                                                    0 = LUT content NOT changed, 1 = LUT content changed. Default at init: 1.
-                                                                    Can be attached per-frame via input surface Data.ExtParam.*/
-    mfxU32                          reserved[2];               /*!< Reserved for future extension.*/
-#else
     mfxU32                          reserved[3];               /*!< Reserved for future extension.*/
-#endif
 } mfxExtVPP3DLut;
 MFX_PACK_END()
 
@@ -3098,22 +3087,11 @@ MFX_PACK_BEGIN_USUAL_STRUCT()
 
    @note If ColourDescriptionPresent is zero, the color description information (including ColourPrimaries, TransferCharacteristics,
          and MatrixCoefficients) does not present in the bitstream.
-
-   For RGB input encoding, the Header.BufferId selects what the structure describes:
-   @li MFX_EXTBUFF_VIDEO_SIGNAL_INFO_IN - The RGB input surface. Only VideoFullRange is used. The default is full range.
-   @li MFX_EXTBUFF_VIDEO_SIGNAL_INFO_OUT - The encoded output. VideoFullRange, ColourDescriptionPresent, ColourPrimaries,
-       TransferCharacteristics, and MatrixCoefficients are used. The default is studio range.
-   @li MFX_EXTBUFF_VIDEO_SIGNAL_INFO - The encoded output, same as MFX_EXTBUFF_VIDEO_SIGNAL_INFO_OUT. The input is treated as full range.
-       Provided for backward compatibility.
-
-   @note MFX_EXTBUFF_VIDEO_SIGNAL_INFO_IN and MFX_EXTBUFF_VIDEO_SIGNAL_INFO_OUT must be attached together, or
-         MFX_EXTBUFF_VIDEO_SIGNAL_INFO must be attached alone. Other combinations are rejected.
 */
 typedef struct {
-    mfxExtBuffer    Header; /*!< Extension buffer header. Header.BufferId must be one of MFX_EXTBUFF_VIDEO_SIGNAL_INFO,
-                                 MFX_EXTBUFF_VIDEO_SIGNAL_INFO_IN or MFX_EXTBUFF_VIDEO_SIGNAL_INFO_OUT. */
+    mfxExtBuffer    Header; /*!< Extension buffer header. Header.BufferId must be equal to MFX_EXTBUFF_VIDEO_SIGNAL_INFO. */
     mfxU16          VideoFormat;
-    mfxU16          VideoFullRange; /*!< Sample value range: 0 for studio (limited) range, 1 for full range. */
+    mfxU16          VideoFullRange;
     mfxU16          ColourDescriptionPresent;
     mfxU16          ColourPrimaries;
     mfxU16          TransferCharacteristics;
@@ -3646,8 +3624,7 @@ MFX_PACK_END()
 enum {
     MFX_TRANSFERMATRIX_UNKNOWN = 0, /*!< Transfer matrix is not specified */
     MFX_TRANSFERMATRIX_BT709   = 1, /*!< Transfer matrix from ITU-R BT.709 standard. */
-    MFX_TRANSFERMATRIX_BT601   = 2, /*!< Transfer matrix from ITU-R BT.601 standard. */
-    MFX_TRANSFERMATRIX_BT2020  = 9  /*!< Transfer matrix from ITU-R BT.2020 standard. */
+    MFX_TRANSFERMATRIX_BT601   = 2  /*!< Transfer matrix from ITU-R BT.601 standard. */
 };
 
 /*! The NominalRange enumerator itemizes pixel's value nominal range. */
@@ -5264,8 +5241,6 @@ typedef enum {
     MFX_AI_SUPER_RESOLUTION_ALGORITHM_DEFAULT = 0,        /*!< Super Resolution algorithm by default. The library selects the most appropriate super resolution algorithm.*/
     MFX_AI_SUPER_RESOLUTION_ALGORITHM_1       = 1,        /*!< Super Resolution algorithm1.*/
     MFX_AI_SUPER_RESOLUTION_ALGORITHM_2       = 2,        /*!< Super Resolution algorithm2, MFX_AI_SUPER_RESOLUTION_ALGORITHM_2 video quality is expected to be better than MFX_AI_SUPER_RESOLUTION_ALGORITHM_1.*/
-    MFX_AI_SUPER_RESOLUTION_ALGORITHM_XPU_SPEED = 3,      /*!< Super Resolution algorithm optimized for speed on XPU, with inference primarily performed on the NPU. Valid only with MFX_AI_SUPER_RESOLUTION_MODE_DEFAULT.*/
-    MFX_AI_SUPER_RESOLUTION_ALGORITHM_XPU_QUALITY = 4,    /*!< Super Resolution algorithm optimized for quality on XPU, with inference primarily performed on the NPU. Valid only with MFX_AI_SUPER_RESOLUTION_MODE_DEFAULT.*/
 } mfxAISuperResolutionAlgorithm;
 #endif
 
@@ -5280,8 +5255,6 @@ MFX_PACK_BEGIN_STRUCT_W_PTR()
     of them are attached during runtime, the mfxExtVPPAISuperResolution will override the upscaling mode and use super resolution.
     If the application needs to switch on and off, the application can set the MFX_AI_SUPER_RESOLUTION_MODE_DISABLED to switch off, MFX_AI_SUPER_RESOLUTION_MODE_DEFAULT
     to switch on.
-    MFX_AI_SUPER_RESOLUTION_ALGORITHM_XPU_SPEED and MFX_AI_SUPER_RESOLUTION_ALGORITHM_XPU_QUALITY are valid only when SRMode is
-    MFX_AI_SUPER_RESOLUTION_MODE_DEFAULT.
 */
 typedef struct {
     mfxExtBuffer                Header;               /*!< Extension buffer header. Header.BufferId must be equal to MFX_EXTBUFF_VPP_AI_SUPER_RESOLUTION.*/
@@ -5334,23 +5307,8 @@ typedef struct {
     mfxU16                              EnableScd;                        /*!< Indicates if enabling scene change detection(SCD) of the library. Recommend to enable this flag for
                                                                                better quality. Value 0 means disable SCD, Value 1 means enable SCD.*/
 
-#ifdef ONEVPL_EXPERIMENTAL
-    mfxU32                              TimestepCount;                    /*!< Number of values in pTimesteps. Must be no greater than
-                                                                               (FRC_ratio - 1), where FRC_ratio is determined by the
-                                                                               output/input frame rate. When both TimestepCount is 0 and
-                                                                               pTimesteps is NULL, the implementation uses its default schedule. */
-    mfxU32                              reserved1[23];                    /*!< Reserved for future use. */
-    mfxF32*                             pTimesteps;                       /*!< Pointer to a strictly increasing array of TimestepCount values,
-                                                                               each in the open interval (0, 1). On mfxVideoParam this sets
-                                                                               the session default. On an input surface's mfxFrameData it
-                                                                               overrides the schedule for that frame pair. The runtime value
-                                                                               has priority over the session value. The pointer and array must
-                                                                               remain valid until the corresponding RunFrameVPPAsync call returns. */
-    mfxHDL                              reserved2[7];                     /*!< Reserved for future use. */
-#else
     mfxU32                              reserved1[24];                    /*!< Reserved for future use. */
     mfxHDL                              reserved2[8];                     /*!< Reserved for future use. */
-#endif
 } mfxExtVPPAIFrameInterpolation;
 MFX_PACK_END()
 
@@ -5499,7 +5457,7 @@ typedef struct {
 MFX_PACK_END()
 
 MFX_PACK_BEGIN_USUAL_STRUCT()
-/*! The structure is used to configure encoder pre-processing presets (temporal filter and block QP) applied before encoding. */
+/*! The structure is used to configure encoder pre-processing presets (temporal filter) applied before encoding. */
 typedef struct {
     mfxExtBuffer        Header;         /*!< Extension buffer header. Header.BufferId must be equal to MFX_EXTBUFF_ENC_PREPROCESSING. */
     /*!
@@ -5510,18 +5468,7 @@ typedef struct {
         the external application.
     */
     mfxU16              TFLevel;
-    /*!    
-        Block QP (BQ) preset level. Value range of 0 to 4 (inclusive). Zero means the filter is disabled;
-        values from 1 to 4 represent the filtering level, where a higher value yields better encoding quality
-        at the cost of increased latency, which may vary across platform configurations.
-        This feature is not supported in constant QP mode (CQP), or when reference frames are managed by
-        the external application.
-	    TFLevel and BQLevel can be set independently. When both are non-zero, the resources shared by
-        the two features (such as the reference frames used for pre-processing) are allocated according
-        to the higher of the two levels, i.e. max(TFLevel, BQLevel).
-    */
-    mfxU16              BQLevel;
-    mfxU16              reserved[26];   /*!< Reserved for future use. */
+    mfxU16              reserved[27];   /*!< Reserved for future use. */
 } mfxExtEncPreProcessing;
 MFX_PACK_END()
 #endif

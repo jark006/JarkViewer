@@ -10,10 +10,24 @@
 #include <dxgi1_6.h>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 
 namespace {
 
 constexpr UINT kModalFrameMessage = WM_APP + 0x31;
+
+std::optional<std::string> readEnvironmentVariable(const char* name) {
+    char* value = nullptr;
+    size_t valueSize = 0;
+    const errno_t result = ::_dupenv_s(&value, &valueSize, name);
+    if (result != 0 || value == nullptr) {
+        std::free(value);
+        return std::nullopt;
+    }
+    std::string resultValue(value);
+    std::free(value);
+    return resultValue;
+}
 
 }
 
@@ -228,8 +242,8 @@ HRESULT D3D11App::CreateDeviceResources() {
         D3D_FEATURE_LEVEL_9_2,
         D3D_FEATURE_LEVEL_9_1
     };
-    const char* driverOverride = ::getenv("JARKVIEWER_D3D_DRIVER");
-    const std::string_view requestedDriver = driverOverride ? driverOverride : "";
+    const auto driverOverride = readEnvironmentVariable("JARKVIEWER_D3D_DRIVER");
+    const std::string_view requestedDriver = driverOverride ? *driverOverride : std::string_view{};
     const bool forcedWarp = requestedDriver == "warp";
     const bool simulateHardwareFailure = requestedDriver == "hardware-unavailable";
     bool softwareDevice = forcedWarp;
@@ -292,8 +306,8 @@ HRESULT D3D11App::CreateDeviceResources() {
             softwareDevice ? "WARP software" : "hardware", static_cast<uint32_t>(m_featureLevel));
         // WARP 的全帧 mip/Lanczos 着色器在 CPU 上开销大，软件设备优先用面积平均/可视块。
         // 0/1 临时覆盖分别强制 shader/CPU，供同机对照；不写回用户设置。
-        const char* cpuCanvasOverride = ::getenv("JARKVIEWER_CPU_CANVAS");
-        const std::string_view canvasMode = cpuCanvasOverride ? cpuCanvasOverride : "";
+        const auto cpuCanvasOverride = readEnvironmentVariable("JARKVIEWER_CPU_CANVAS");
+        const std::string_view canvasMode = cpuCanvasOverride ? *cpuCanvasOverride : std::string_view{};
         const bool cpuCanvas = canvasMode == "1" || (softwareDevice && canvasMode != "0");
         if (!cpuCanvas) {
             auto renderer = std::make_unique<jark::GpuCanvasRenderer>();
@@ -663,10 +677,10 @@ void D3D11App::refreshDisplayTiming() {
     info.cbSize = sizeof(info);
     const bool hasMonitor = monitor && GetMonitorInfoW(monitor, &info);
     jark::FramePacer::Interval interval{};
-    const char* rateOverride = ::getenv("JARKVIEWER_TEST_REFRESH_RATE");
-    if (rateOverride && *rateOverride) {
+    const auto rateOverride = readEnvironmentVariable("JARKVIEWER_TEST_REFRESH_RATE");
+    if (rateOverride && !rateOverride->empty()) {
         char* end = nullptr;
-        const double rate = std::strtod(rateOverride, &end);
+        const double rate = std::strtod(rateOverride->c_str(), &end);
         const double nanoseconds = 1e9 / rate;
         if (end && !*end && std::isfinite(rate) && rate > 0 &&
             nanoseconds >= 1 && nanoseconds < static_cast<double>(INT64_MAX))
@@ -736,19 +750,19 @@ void D3D11App::refreshDisplayTiming() {
     JARK_LOG("显示节拍：{} rate={:.4f}Hz interval={:.6f}ms{}",
         hasMonitor ? jarkUtils::wstringToUtf8(info.szDevice) : "unknown",
         interval.count() ? 1e9 / interval.count() : 0.0, interval.count() / 1e6,
-        rateOverride && *rateOverride ? "（测试覆盖）" : "");
+        rateOverride && !rateOverride->empty() ? "（测试覆盖）" : "");
 }
 
 void D3D11App::refreshDisplayHdrInfo(HMONITOR monitor, float sdrWhiteNitsFromConfig) {
     DisplayHdrInfo next{};
     next.sdrWhiteLevel = sdrWhiteNitsFromConfig > 0.0f ? std::clamp(sdrWhiteNitsFromConfig, 80.0f, 480.0f) : 200.0f;
 
-    const char* hdrOverride = ::getenv("JARKVIEWER_TEST_HDR_DISPLAY");
-    if (hdrOverride && *hdrOverride) {
+    const auto hdrOverride = readEnvironmentVariable("JARKVIEWER_TEST_HDR_DISPLAY");
+    if (hdrOverride && !hdrOverride->empty()) {
         int enabled = 0;
         float maxNits = 400.0f;
         float sdrNits = next.sdrWhiteLevel;
-        const int parsed = std::sscanf(hdrOverride, "%d,%f,%f", &enabled, &maxNits, &sdrNits);
+        const int parsed = ::sscanf_s(hdrOverride->c_str(), "%d,%f,%f", &enabled, &maxNits, &sdrNits);
         if (parsed >= 1) {
             next.hdrEnabled = enabled != 0;
             next.maxLuminance = (std::max)(80.0f, maxNits);
@@ -841,7 +855,7 @@ void D3D11App::PresentFrame() {
 
     auto& ui = jark::ui::UiHost::instance();
     if (ui.ready()) {
-        static const bool skipUi = ::getenv("JARKVIEWER_NO_UI") != nullptr;
+        static const bool skipUi = readEnvironmentVariable("JARKVIEWER_NO_UI").has_value();
         if (!skipUi) {
             if (m_hdrSwapChainActive && m_pUiSdrRTV && m_pUiSdrSRV && m_gpuCanvas) {
                 const float clearTransparent[4]{ 0.0f, 0.0f, 0.0f, 0.0f };

@@ -13,6 +13,12 @@ pwsh ./buildRelease.ps1
 
 `buildRelease.ps1` 优先通过 `vswhere.exe` 查找带 C++ 工具链的 Visual Studio / Build Tools，再尝试 PATH 中的 `MSBuild.exe`；未找到时明确失败。Release 主程序在 `x64/Release/JarkViewer.exe`，查看器中间文件在 `JarkViewer/x64/<Configuration>`。
 
+### 发布安全编译加固
+
+两个工程的 Debug/Release 配置均启用 `/sdl`，自有源码编译阶段和最终链接阶段均启用 `/guard:cf`，链接阶段同时标记 `/CETCOMPAT`。Release 产物应使用 `dumpbin /headers /loadconfig` 核对 Control Flow Guard、CET compatible、Security Cookie 和编译特征中的 `/sdl` 记录。
+
+当前发布策略排除 `/Qspectre`，Spectre 推测执行缓解不计入 H-02 的完成范围。`x64-jarkviewer.cmake` 为 vcpkg 的 Release C/C++ 编译和链接注入 `/guard:cf`。OpenCV、FFmpeg、WP2、PSD SDK 和 Lepton 的重建脚本也显式加入 CFG 选项。最终二进制的 CFG/CET 标记与静态库目标文件的 CFG 段分别核对。
+
 设置桌面/锁屏背景模块使用 Windows SDK 自带的 C++/WinRT 头文件和 `windowsapp.lib`，不增加第三方运行库、应用包身份或 UWP 工程。调用 WinRT 异步接口的工作线程初始化为 MTA，查看器主 UI 继续沿用 STA。
 
 检查更新使用同一套 SDK 的 Windows.Data.Json（`windowsapp.lib`）和 `winhttp.lib`；不增加第三方 JSON/网络依赖。网络与 JSON 解析均在 MTA 工作线程运行。
@@ -96,10 +102,11 @@ pwsh tools/check_source_invariants.ps1
 # 使用固定提交的 vcpkg 源码；安装目录请自行选择新的短路径。
 & "$env:VCPKG_ROOT/vcpkg.exe" install --triplet x64-jarkviewer --x-manifest-root=tools/dependencies --x-install-root=<独立短安装目录>
 pwsh tools/build-opencv.ps1 -DependencyPrefix <安装目录/x64-jarkviewer> -WorkDir <TEMP构建目录>
-pwsh tools/build-ffmpeg-noenc.ps1 -NoNetwork -VcpkgRoot <vcpkg源码目录> -InstalledRoot <安装目录> -Triplet x64-jarkviewer -WorkDir <TEMP构建目录>
+pwsh tools/build-ffmpeg-noenc.ps1 -NoNetwork -VcpkgRoot <vcpkg源码目录> -InstalledRoot <安装目录> -Triplet x64-jarkviewer -SourceDir <已应用 vcpkg 补丁的 FFmpeg 源码目录> -WorkDir <TEMP构建目录>
 pwsh tools/build-webp2.ps1 -SourceDir <WP2源码目录> -WorkDir <TEMP构建目录>
 pwsh tools/build-psd-sdk.ps1 -SourceDir <PSD SDK源码目录> -WorkDir <TEMP构建目录>
 pwsh tools/build-lepton.ps1 -SourceDir <Lepton源码目录>
+python -I tools/install_dependency_bundle.py --prefix <安装目录/x64-jarkviewer> --opencv <OpenCV安装目录> --ffmpeg <FFmpeg构建目录> --webp2 <webp2.lib> --psd <Psd.lib> --lepton <liblepton.lib>
 ```
 
 FFmpeg 的 NoNetwork 构建关闭网络层、全部协议、avdevice/avfilter、SDL2 及无用编码依赖，仅输出 avcodec/avformat/avutil/swresample/swscale；解码仍通过已有内存 AVIO，保留 D3D11VA 和音视频解码能力。WP2 关闭 TRACE/BITTRACE；两者均保留静态 CRT。PSD SDK 和 Rust Lepton 的头文件与库同步，Rust 构建使用 crt-static。
@@ -108,4 +115,4 @@ FFmpeg 的 NoNetwork 构建关闭网络层、全部协议、avdevice/avfilter、
 
 Lepton 在独立的 `liblepton` 仓库构建，Cargo.toml 使用 lepton_jpeg 0.5.9。主仓库的 `tools/dependencies/lepton-Cargo.lock` 保存本轮锁文件，恢复固定依赖集时将其复制为该仓库的 Cargo.lock；构建脚本使用 `--locked` 与静态 CRT，避免编译时隐式升级依赖。
 
-ImGui 使用 1.93.1 docking，与 `tools/imgui-jarkviewer.patch` 配套，保留关闭按钮悬停样式、视口和 DX11 资源生命周期改动。tinyxml2 11.0.0 通过命名空间别名保留调用方接口，解析预算仍为 128 层，并隔离 OpenCV 内置解析器的 ABI。第三方版本升级不实施暂缓的 H-02、H-03 或 H-27 后半段：OpenCV 继续应用现有取消尺寸硬上限的补丁，不改变 CPU 透明图显示金字塔策略。
+ImGui 使用 1.93.1 docking，与 `tools/imgui-jarkviewer.patch` 配套，保留关闭按钮悬停样式、视口和 DX11 资源生命周期改动。tinyxml2 11.0.0 通过命名空间别名保留调用方接口，解析预算仍为 128 层，并隔离 OpenCV 内置解析器的 ABI。第三方版本升级不改变 H-03 或 H-27 后半段的暂缓范围：OpenCV 继续应用现有取消尺寸硬上限的补丁，不改变 CPU 透明图显示金字塔策略。

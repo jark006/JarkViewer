@@ -47,6 +47,7 @@ param(
     [string]$Triplet = "x64-windows-static",
     [string]$InstalledRoot = "",
     [string]$Msys2Root = "",
+    [string]$SourceDir = "",
     [string]$WorkDir = (Join-Path $env:TEMP "jarkviewer-ffmpeg-noenc"),
     [switch]$Install,
     [switch]$NoNetwork
@@ -131,21 +132,26 @@ if (-not (Test-Path -LiteralPath $vcvars)) { throw "找不到 $vcvars" }
 
 # ---- 2. 找打好补丁的 FFmpeg 源码 ---------------------------------------------
 $srcRoot = Join-Path $VcpkgRoot "buildtrees\ffmpeg\src"
-$srcDir = Get-ChildItem $srcRoot -Directory -ErrorAction SilentlyContinue |
-    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "configure") } |
-    Sort-Object Name -Descending |
-    Where-Object { $_.Name -like "*$Version*" } | Select-Object -First 1
-if (-not $srcDir) {
+if ([string]::IsNullOrWhiteSpace($SourceDir)) {
     $srcDir = Get-ChildItem $srcRoot -Directory -ErrorAction SilentlyContinue |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "configure") } |
-        Sort-Object Name -Descending | Select-Object -First 1
+        Sort-Object Name -Descending |
+        Where-Object { $_.Name -like "*$Version*" } | Select-Object -First 1
+    if (-not $srcDir) {
+        $srcDir = Get-ChildItem $srcRoot -Directory -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "configure") } |
+            Sort-Object Name -Descending | Select-Object -First 1
+    }
+    if (-not $srcDir) {
+        throw "在 $srcRoot 下找不到 FFmpeg 源码。先在 vcpkg 里装一次，或传入 -SourceDir：`n" +
+              "  vcpkg install ffmpeg[all,amf,...]:$Triplet`n" +
+              "（补丁版源码是 MSVC 构建的前提，官方 tarball 编不出来）"
+    }
+    $srcDir = $srcDir.FullName
 }
-if (-not $srcDir) {
-    throw "在 $srcRoot 下找不到 FFmpeg 源码。先在 vcpkg 里装一次：`n" +
-          "  vcpkg install ffmpeg[all,amf,...]:$Triplet`n" +
-          "（补丁版源码是 MSVC 构建的前提，官方 tarball 编不出来）"
+if (-not [string]::IsNullOrWhiteSpace($SourceDir)) {
+    $srcDir = (Resolve-Path -LiteralPath $SourceDir).Path
 }
-$srcDir = $srcDir.FullName
 # vcpkg 补丁标记：0040 那支会给 libavformat/avformat.h 加 av_stream_get_first_dts
 if (-not (Select-String -LiteralPath (Join-Path $srcDir "libavformat\avformat.h") -Pattern "av_stream_get_first_dts" -Quiet)) {
     throw "$srcDir 看起来不是 vcpkg 打过补丁的源码（缺 av_stream_get_first_dts 标记），拿它编必然失败。"
@@ -197,8 +203,8 @@ sh "$JV_FFMPEG_SRC_DIR/configure" \
     --enable-cross-compile --extra-cflags=-DHAVE_UNISTD_H=0 \
     --pkg-config="$JV_FFMPEG_PKG_CONFIG" \
     --pkg-config-flags=--static --enable-optimizations \
-    --extra-cflags=-MT --extra-cxxflags=-MT \
-    --extra-ldflags=-libpath:"$JV_FFMPEG_LIB_DIR" \
+    --extra-cflags=-MT --extra-cflags=/guard:cf --extra-cxxflags=-MT --extra-cxxflags=/guard:cf \
+    --extra-ldflags=-libpath:"$JV_FFMPEG_LIB_DIR" --extra-ldflags=/guard:cf \
     --arch=x86_64 --enable-asm --enable-x86asm \
     --disable-encoders \
     --enable-encoder=opus --enable-encoder=adpcm_g722

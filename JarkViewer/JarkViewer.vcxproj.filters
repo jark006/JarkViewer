@@ -905,6 +905,9 @@
     <ClInclude Include="include\absl\base\internal\thread_identity.h">
       <Filter>ThirdParty\absl\base\internal</Filter>
     </ClInclude>
+    <ClInclude Include="include\absl\base\internal\throw_delegate.h">
+      <Filter>ThirdParty\absl\base\internal</Filter>
+    </ClInclude>
     <ClInclude Include="include\absl\base\internal\tracing.h">
       <Filter>ThirdParty\absl\base\internal</Filter>
     </ClInclude>
@@ -1100,6 +1103,9 @@
     <ClInclude Include="include\absl\crc\crc32c.h">
       <Filter>ThirdParty\absl\crc</Filter>
     </ClInclude>
+    <ClInclude Include="include\absl\crc\internal\cpu_detect.h">
+      <Filter>ThirdParty\absl\crc\internal</Filter>
+    </ClInclude>
     <ClInclude Include="include\absl\crc\internal\crc.h">
       <Filter>ThirdParty\absl\crc\internal</Filter>
     </ClInclude>
@@ -1134,6 +1140,9 @@
       <Filter>ThirdParty\absl\debugging\internal</Filter>
     </ClInclude>
     <ClInclude Include="include\absl\debugging\internal\addresses.h">
+      <Filter>ThirdParty\absl\debugging\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\debugging\internal\borrowed_fixup_buffer.h">
       <Filter>ThirdParty\absl\debugging\internal</Filter>
     </ClInclude>
     <ClInclude Include="include\absl\debugging\internal\bounded_utf8_length_sequence.h">
@@ -1725,6 +1734,9 @@
       <Filter>ThirdParty\absl\strings\internal</Filter>
     </ClInclude>
     <ClInclude Include="include\absl\strings\internal\resize_uninitialized.h">
+      <Filter>ThirdParty\absl\strings\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\absl\strings\internal\stl_type_traits.h">
       <Filter>ThirdParty\absl\strings\internal</Filter>
     </ClInclude>
     <ClInclude Include="include\absl\strings\internal\str_format\arg.h">

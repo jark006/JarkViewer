@@ -247,7 +247,7 @@ namespace heif {
     heif_mastering_display_colour_volume get_mastering_display_colour_volume() const noexcept;
 
     void set_mastering_display_colour_volume(const heif_mastering_display_colour_volume&) noexcept;
-
+    
     bool has_nominal_diffuse_white_luminance() const noexcept;
 
     // Returns a zero if the image has no such information.
@@ -794,7 +794,7 @@ namespace heif {
   {
     heif_image_handle_set_mastering_display_colour_volume(m_image_handle.get(), &mdcv);
   }
-
+  
   inline bool ImageHandle::has_nominal_diffuse_white_luminance() const noexcept
   {
     return heif_image_handle_has_nominal_diffuse_white_luminance(m_image_handle.get()) != 0;

@@ -605,12 +605,6 @@ int jas_image_depalettize(jas_image_t *image, unsigned cmptno,
 
 /*!
 @brief Read a component sample for an image.
-
-@details
-This function only works correctly if every sample value of the
-component can be represented by an int.
-It cannot distinguish a sample value of -1 from a failure.
-The function jas_image_getcmptsample does not have these limitations.
 */
 JAS_EXPORT
 int jas_image_readcmptsample(jas_image_t *image, unsigned cmptno, unsigned x,
@@ -618,49 +612,10 @@ int jas_image_readcmptsample(jas_image_t *image, unsigned cmptno, unsigned x,
 
 /*!
 @brief Write a component sample for an image.
-
-@details
-This function only works correctly if every sample value of the
-component can be represented by an int_fast32_t.
-It does not report failure.
-The function jas_image_setcmptsample does not have these limitations.
 */
 JAS_EXPORT
 void jas_image_writecmptsample(jas_image_t *image, unsigned cmptno,
   unsigned x, unsigned y, int_fast32_t v);
-
-/*!
-@brief Read a sample of an image component.
-
-@details
-This function works for all component precisions that the library
-supports.
-
-@returns
-On success, zero is returned and the sample is stored in *value.
-On failure (an invalid component number or position, or an I/O
-error), -1 is returned.
-*/
-JAS_EXPORT
-int jas_image_getcmptsample(jas_image_t *image, unsigned cmptno,
-  jas_image_coord_t x, jas_image_coord_t y, jas_seqent_t *value);
-
-/*!
-@brief Write a sample of an image component.
-
-@details
-This function works for all component precisions that the library
-supports.
-
-@returns
-On success, zero is returned.
-On failure (an invalid component number or position, a value that
-cannot be represented with the component's precision and signedness,
-or an I/O error), -1 is returned.
-*/
-JAS_EXPORT
-int jas_image_setcmptsample(jas_image_t *image, unsigned cmptno,
-  jas_image_coord_t x, jas_image_coord_t y, jas_seqent_t value);
 
 /*!
 @brief Get an image component by its type.

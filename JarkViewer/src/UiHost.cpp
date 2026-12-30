@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <dxgi1_2.h>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 
@@ -502,7 +503,14 @@ ImVec2 jark::ui::fitWindowSizeToMonitorWorkArea(const ImVec2& desired) {
 }
 
 void UiHost::requestUiFrames(int frames) {
-    static const bool skipUi = ::getenv("JARKVIEWER_NO_UI") != nullptr;
+    static const bool skipUi = [] {
+        char* value = nullptr;
+        size_t valueSize = 0;
+        const errno_t result = ::_dupenv_s(&value, &valueSize, "JARKVIEWER_NO_UI");
+        const bool present = result == 0 && value != nullptr;
+        std::free(value);
+        return present;
+    }();
     if (skipUi || !initialized_ || frames <= 0)
         return;
     if (frames > pendingUiFrames_)

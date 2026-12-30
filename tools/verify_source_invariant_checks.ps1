@@ -267,6 +267,18 @@ Test-Break "看图静止模态窗口退回持续 0ms 空刷" @{
 Test-Break "工程重新关闭栈保护 /GS" @{
     "JarkViewer/JarkViewer.vcxproj" = @('<BufferSecurityCheck>true</BufferSecurityCheck>', '<BufferSecurityCheck>false</BufferSecurityCheck>')
 }
+Test-Break "工程重新关闭 /sdl 安全编译检查" @{
+    "JarkViewer/JarkViewer.vcxproj" = @('<SDLCheck>true</SDLCheck>', '<SDLCheck>false</SDLCheck>')
+}
+Test-Break "工程移除 CFG 编译选项" @{
+    "JarkViewer/JarkViewer.vcxproj" = @('/guard:cf /utf-8 /Zc:__cplusplus', '/utf-8 /Zc:__cplusplus')
+}
+Test-Break "工程移除 CET 链接选项" @{
+    "JarkViewer/JarkViewer.vcxproj" = @('/guard:cf /CETCOMPAT /PDBALTPATH:%_PDB%', '/guard:cf /PDBALTPATH:%_PDB%')
+}
+Test-Break "vcpkg triplet 移除第三方 CFG 编译选项" @{
+    "tools/dependencies/triplets/x64-jarkviewer.cmake" = @('set(VCPKG_CXX_FLAGS_RELEASE "/guard:cf")', 'set(VCPKG_CXX_FLAGS_RELEASE "")')
+}
 Test-Break "工程重新启用 /fp:fast" @{
     "JarkViewer/JarkViewer.vcxproj" = @('<FloatingPointModel>Precise</FloatingPointModel>', '<FloatingPointModel>Fast</FloatingPointModel>')
 }
