@@ -1,6 +1,6 @@
 """核对 --probe 尊重 stdout/stderr 重定向，并对照真实窗口的原图接管时间。
 
-python -I tools/test_probe_redirection.py --image D:/Downloads/test/wp2/AndroidWallpaper.wp2
+python -I tools/test_probe_redirection.py --image D:/Downloads/test/wp2/android-wallpaper-current.wp2
 使用 TEMP 内独立 exe/设置；原图只读。适用于会大量输出诊断的第三方解码器。
 """
 
