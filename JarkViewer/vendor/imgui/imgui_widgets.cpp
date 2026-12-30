@@ -907,18 +907,14 @@ bool ImGui::ArrowButton(const char* str_id, ImGuiDir dir)
 }
 
 // Button to close a window
-// [JarkViewer 本地修改] size 为 0 时保持原行为（FontSize 见方）；标题栏会传系统标题栏按钮的尺寸，
-// 此时 ✕ 字形仍然按字号大小绘制（系统也是这样：按钮大、字形不变）。
-bool ImGui::CloseButton(ImGuiID id, const ImVec2& pos, const ImVec2& size)
+bool ImGui::CloseButton(ImGuiID id, const ImVec2& pos)
 {
     ImGuiContext& g = *GImGui;
     ImGuiWindow* window = g.CurrentWindow;
 
-    const ImVec2 button_size = (size.x > 0.0f && size.y > 0.0f) ? size : ImVec2(g.FontSize, g.FontSize);
-
     // Tweak 1: Shrink hit-testing area if button covers an abnormally large proportion of the visible region. That's in order to facilitate moving the window away. (#3825)
     // This may better be applied as a general hit-rect reduction mechanism for all widgets to ensure the area to move window is always accessible?
-    const ImRect bb(pos, pos + button_size);
+    const ImRect bb(pos, pos + ImVec2(g.FontSize, g.FontSize));
     ImRect bb_interact = bb;
     const float area_to_visible_ratio = window->OuterRectClipped.GetArea() / bb.GetArea();
     if (area_to_visible_ratio < 1.5f)
@@ -939,7 +935,7 @@ bool ImGui::CloseButton(ImGuiID id, const ImVec2& pos, const ImVec2& size)
     if (hovered)
     {
         const ImU32 bg_col = GetColorU32(held ? IM_COL32(176, 36, 22, 255) : IM_COL32(196, 43, 28, 255)); // 系统标题栏关闭按钮的红
-        const float fill_inset = ImTrunc(button_size.y * 0.14f);
+        const float fill_inset = ImTrunc(g.FontSize * 0.14f);
         window->DrawList->AddRectFilled(bb.Min + ImVec2(fill_inset, fill_inset), bb.Max - ImVec2(fill_inset, fill_inset),
             bg_col, ImTrunc(g.FontSize * 0.22f));
     }

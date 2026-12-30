@@ -108,4 +108,4 @@ FFmpeg 的 NoNetwork 构建关闭网络层、全部协议、avdevice/avfilter、
 
 Lepton 在独立的 `liblepton` 仓库构建，Cargo.toml 使用 lepton_jpeg 0.5.9。主仓库的 `tools/dependencies/lepton-Cargo.lock` 保存本轮锁文件，恢复固定依赖集时将其复制为该仓库的 Cargo.lock；构建脚本使用 `--locked` 与静态 CRT，避免编译时隐式升级依赖。
 
-ImGui 使用 1.93.1 docking，与 `tools/imgui-jarkviewer.patch` 配套，保留关闭按钮、视口和 DX11 资源生命周期改动。tinyxml2 11.0.0 通过命名空间别名保留调用方接口，解析预算仍为 128 层，并隔离 OpenCV 内置解析器的 ABI。第三方版本升级不实施暂缓的 H-02、H-03 或 H-27 后半段：OpenCV 继续应用现有取消尺寸硬上限的补丁，不改变 CPU 透明图显示金字塔策略。
+ImGui 使用 1.93.1 docking，与 `tools/imgui-jarkviewer.patch` 配套，保留关闭按钮悬停样式、视口和 DX11 资源生命周期改动。tinyxml2 11.0.0 通过命名空间别名保留调用方接口，解析预算仍为 128 层，并隔离 OpenCV 内置解析器的 ABI。第三方版本升级不实施暂缓的 H-02、H-03 或 H-27 后半段：OpenCV 继续应用现有取消尺寸硬上限的补丁，不改变 CPU 透明图显示金字塔策略。

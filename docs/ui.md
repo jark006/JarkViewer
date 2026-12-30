@@ -16,7 +16,7 @@
 - 图标统一定义在 `UiHost.h` 的 `jark::ui::icon`，优先普通几何字形；使用 Fluent/MDL2 私用码位前用图标探针确认存在。
 - 同窗口控件标签须有独立 ImGui ID，必要时附 `##名字`。样式 Push/Pop 不依赖循环中会被点击修改的状态，避免失配触发错误恢复闪红框。
 
-vendored ImGui 用 `[JarkViewer 本地修改]` 标记系统风格关闭按钮和 DX11 次级视口交换链配置。升级 ImGui 时检查并迁移这些改动。Dock 页签沿用 ImGui 默认的关闭行为。
+vendored ImGui 用 `[JarkViewer 本地修改]` 标记关闭按钮的红色圆角悬停底、白色叉号和 DX11 次级视口交换链配置。工具窗口标题栏由 Win32 绘制，Dock 页签保留 ImGui 默认的关闭交互。升级 ImGui 时检查并迁移这些改动。
 
 ## 输入、IME 与出帧
 
