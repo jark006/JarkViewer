@@ -29,7 +29,7 @@ param(
     [string]$Dump = "$env:TEMP\jv-crash.dmp",
     [int]$Attempts = 6,
     [int]$AttachDelayMs = 900,
-    [string]$Cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe",
+    [string]$Cdb = "",
     [string]$LogDir = "$env:TEMP"
 )
 
@@ -44,7 +44,22 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     exit 1
 }
 
+if (-not $Cdb) {
+    # 旧 SDK 调试器可能干扰新 Windows 的并发库状态；优先使用当前 WinDbg。
+    $package = Get-AppxPackage Microsoft.WinDbg -ErrorAction SilentlyContinue |
+        Sort-Object Version -Descending | Select-Object -First 1
+    if ($package) {
+        $candidate = Join-Path $package.InstallLocation 'amd64/cdb.exe'
+        if (Test-Path -LiteralPath $candidate) { $Cdb = $candidate }
+    }
+    if (-not $Cdb) { $Cdb = (Get-Command cdb.exe -ErrorAction SilentlyContinue).Source }
+    if (-not $Cdb) { $Cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" }
+}
 if (-not (Test-Path -LiteralPath $Cdb)) { throw "cdb.exe not found: $Cdb" }
+if ([Environment]::OSVersion.Version.Build -ge 26100 -and
+    (Get-Item -LiteralPath $Cdb).VersionInfo.FileBuildPart -lt 26100) {
+    throw 'Windows 11 24H2+ requires a current WinDbg cdb; the old SDK cdb failed the concurrent library tool control.'
+}
 if ([string]::IsNullOrWhiteSpace($Dump) -or $Dump -match '[;"\r\n\0]') {
     throw "Invalid dump path (must not contain ';', quotes, or control characters): $Dump"
 }

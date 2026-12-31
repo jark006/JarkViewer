@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <d3d10.h>
+#include <d3d11sdklayers.h>
 #include <dxgi1_6.h>
 #include <cmath>
 #include <cstdlib>
@@ -230,6 +231,11 @@ HRESULT D3D11App::CreateDeviceResources() {
 
     // 创建 D3D11 设备
     UINT creationFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    // Release 原生回归也需要验证 GPU 交付；进程级覆盖不写设置，缺少调试层时明确失败。
+    const auto debugOverride = readEnvironmentVariable("JARKVIEWER_D3D_DEBUG");
+    const bool validationRequested = debugOverride && *debugOverride == "1";
+    if (validationRequested)
+        creationFlags |= D3D11_CREATE_DEVICE_DEBUG;
 #ifdef _DEBUG
     creationFlags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
@@ -271,6 +277,20 @@ HRESULT D3D11App::CreateDeviceResources() {
     if (FAILED(hr)) {
         JARK_LOG("D3D11 设备创建失败 hr=0x{:08X}", static_cast<uint32_t>(hr));
         return hr;
+    }
+
+    if (validationRequested) {
+        ID3D11InfoQueue* diagnostics = nullptr;
+        hr = m_pD3DDevice->QueryInterface(IID_PPV_ARGS(&diagnostics));
+        if (FAILED(hr)) {
+            JARK_LOG("D3D11 debug layer unavailable hr=0x{:08X}", static_cast<uint32_t>(hr));
+            return hr;
+        }
+        // cdb 捕获这些断点并保存所有线程栈；警告仍保留在调试输出，不能当作数据竞态检测。
+        diagnostics->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_CORRUPTION, TRUE);
+        diagnostics->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_ERROR, TRUE);
+        diagnostics->Release();
+        JARK_LOG("D3D11 debug layer enabled: break on corruption/error");
     }
 
     if (SUCCEEDED(hr)) {

@@ -72,6 +72,8 @@ Remove-Item Env:JARKVIEWER_CRASH_DUMP
 
 硬解共用 D3D11 设备的并发问题可在独立复制的实况语料目录里连翻，核对硬解实例、回退和 dump。文件参数相对工作目录解析，不能在仓库根目录用只有语料目录才存在的短文件名。
 
+原生线程/窗口生命周期检测使用 [Windows 原生入口](testing.md#windows-原生生命周期检测)。`JARKVIEWER_D3D_DEBUG=1` 在 Release 中启用 D3D11 调试层并在 corruption/error 上断点，不写入设置；需要 Windows Graphics Tools。检测与 `catch_crash.ps1` 默认优先使用当前 WinDbg，保留匹配 PDB、真实程序退出事件和首个异常 dump。旧 SDK cdb 在较新 Windows 上可能影响并发库状态，怀疑 FFmpeg/OpenCV 内部问题时先对照新版调试器与无调试器执行，不能仅凭旧调试器栈修改库。
+
 ## 翻页、颜色与播放
 
 - **翻页慢 / 内存**：按 Tab 或中键查看 EXIF 面板的缓存条数/字节/预算、解码、淘汰与预取跳过。解码次数持续超出浏览数量说明在反复淘汰；预取跳过增长说明当前图过大。进一步开日志并跑 `--cache-test` / `test_cache_budget.ps1`。

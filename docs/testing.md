@@ -331,6 +331,27 @@ python -I tools/test_thread_sanitizer.py --distribution Ubuntu --out <TEMP新目
 
 缓存测试仅对 Win32 资源模型使用平台适配，算法源码不改写；不覆盖 HWND、D3D11、FFmpeg 和未插桩的 OpenCV 库内部。不能把该结果解释为整个 Windows 应用均不存在数据竞态。物理跨副屏验证需要至少两块启用的显示器；单屏环境应记录受限。
 
+### Windows 原生生命周期检测
+
+```powershell
+python -I tools/test_native_verifier.py --rounds 4 --plain-rounds 2 --gui --out "$env:TEMP/jv-native-new"
+python -I tools/test_native_verifier.py --cases "libraries*,gui-*" --gui --rounds 8 --plain-rounds 0
+```
+
+需要 MSVC x64、Application Verifier、当前 WinDbg 的 x64 cdb、Pillow/numpy 和命令行 FFmpeg。脚本优先探测已安装的 WinDbg，可用 `--cdb <路径>` 显式指定。Windows 11 24H2 及以后拒绝旧于 26100 的 SDK cdb：本机相同库测试在 22621 调试器下三次异常，29661 调试器下四次通过，脱离调试器两次通过。旧调试器中的未初始化指针/flush 栈不能直接作为 FFmpeg 缺陷证据；切换工具并保留同二进制对照，再判断归属。
+
+工具对照可重跑 `python -I tools/fixtures/native_verifier/compare_debuggers.py --metadata <上次原生报告目录/metadata.json> --old-cdb <旧cdb路径>`。它核对已构建库压力程序的 SHA-256，然后原样复制，用旧工具三次、当前工具四次、无调试器两次执行。旧工具失败原样保留在结果中；脚本退出码检查当前工具、无调试器和清理是否成功，不把旧工具异常算作应用回归失败。
+
+入口给 TEMP 副本使用随机 exe 名，只为这些名称启用 Heaps、Handles、Locks、Threadpool，避免影响正常 JarkViewer.exe。结束时关闭自己的 Verifier 设置并核对 IFEO 没有活动值；Windows 可能保留空键。配置工具通过 PowerShell 7 的 ShellExecute 启动，需要本机允许 Application Verifier 的配置权限。所有程序、设置、生成语料、调试输出、Verifier 日志和 dump 位于 TEMP；不访问真实语料。
+
+故意双重关闭句柄、错误释放锁和访问已释放堆的三项对照必须被捕获；并发 CRT 清零/线程创建作为工具健全性检查。随后直接链接工程当前静态库，在四条原生线程中检查 FFmpeg 分配、H.264 八帧线程的打开/flush/销毁，以及 OpenCV PNG 编解码像素和 AREA 重采样。它不改写库算法，也不重新编译或替换库。
+
+实际 Release 进程反复执行 `--video-test`（视频与纯音频的暂停、双向 seek、拖动、EOF、软件回退和关闭后保留 GPU 帧），再检查缓存、缩略图、批处理取消、背景准备取消和重采样。`--plain-rounds` 在相同 Verifier 配置下脱离调试器重复媒体测试，减少调试器改变时序造成的盲区。每项检查实际退出码和显式 `--out` 报告；调试器在首个异常/Verifier 断点保存全部线程栈与完整内存 dump，不能用 cdb 自身的零退出码代替程序结果。
+
+`--gui` 串行驱动真实 HWND，在同一 PID 内反复图片→播放器→图片交接，穿插暂停、连续 seek、resize、模态刷新等待及等待期间退出；保留每次 HWND/PID/标题、窗口截图和呈现日志。Release 使用 `JARKVIEWER_D3D_DEBUG=1` 开启 D3D11 调试层，在 corruption/error 级消息上断点，硬件与 WARP 分别检查。缺少 Graphics Tools 调试层会失败，不能当作 GPU 验证通过。输入前检查前台，退出后恢复原前台。
+
+Application Verifier 检查实际执行到的 Win32 堆、句柄、锁和线程池契约，D3D11 调试层检查资源/API 使用；两者都不是数据竞态检测器。覆盖不包含未执行的 OpenCV/FFmpeg 分支、第三方自定义分配器的全部内存操作、GPU shader/驱动内部及物理多屏；也不包含流式或区域解码。通过仅表示本次压力范围内没有发现所检测的问题，不能表述为“整个 Windows 应用无竞态”。Windows MSVC ASan 可作为单独的地址错误检测方案，但要检查库内部的普通访存必须重建并插桩对应库；现有 Release 的 Verifier 结果不等于 ASan/TSan 插桩结果。
+
 ## 优化审计回归
 
 `python -I tools/test_optimization_audit.py` 使用 TEMP 的 exe/DLL 副本，执行标注历史、缓存、频谱、压缩位图、排序、缩略图、打印、SVG、ICC 和重采样自检，并直接调用本轮 Shell DLL 验证棋盘格 AREA 平均与透明预乘边缘。退出码与生成目录中的 report.json 都要检查。标注自检覆盖超出 100 步后保留内容与完整重做像素；缓存自检用可控的最后引用析构核对锁外释放。
