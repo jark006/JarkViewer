@@ -12,6 +12,8 @@
 #include <wrl/client.h>
 #include <opencv2/opencv.hpp>
 #include "ImageDatabase.h"
+#include "ImageDecodeBudget.h"
+#include "ImageResampler.h"
 #include "MappedFileReader.h"
 #include "FormatSniffer.h"
 #include "PackedImage.h"
@@ -705,7 +707,10 @@ cv::Mat thumbnailImage(cv::Mat image) {
             // 极端长宽比（> 512:1）按比例缩放时短边可能四舍五入为 0 引发 cv::resize 异常，必须显式钳制至 >= 1。
             const int targetW = std::clamp(static_cast<int>(std::lround(image.cols * scale)), 1, static_cast<int>(kEdge));
             const int targetH = std::clamp(static_cast<int>(std::lround(image.rows * scale)), 1, static_cast<int>(kEdge));
-            cv::resize(image, image, cv::Size(targetW, targetH), 0.0, 0.0, cv::INTER_AREA);
+            if (image.type() == CV_8UC4)
+                image = resizeStraightAlphaArea(image, cv::Size(targetW, targetH));
+            else
+                cv::resize(image, image, cv::Size(targetW, targetH), 0.0, 0.0, cv::INTER_AREA);
         }
         // 缩小后再补 alpha，避免为一次缩略图分配整幅巨图的四通道副本。
         if (image.channels() == 1) cv::cvtColor(image, image, cv::COLOR_GRAY2BGRA);
@@ -735,6 +740,7 @@ bool oversizedOpaqueJxl(const std::wstring& path) {
 }
 
 cv::Mat decodeLocalThumbnail(ImageDatabase& database, const std::wstring& path) {
+    ImageDecodeScope decodeScope(DecodePurpose::Thumbnail);
     if (oversizedOpaqueJxl(path)) {
         JARK_LOG("巨幅 JXL 缩略图：跳过重复完整解码，等待已解码显示层级");
         return {};

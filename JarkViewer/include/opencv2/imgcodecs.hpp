@@ -782,6 +782,17 @@ protected:
 
 //! @} imgcodecs
 
+// JarkViewer: per-thread limits for one decode operation. Restore the previous
+// value after use; changing these limits never changes another decoder thread.
+struct JarkDecodeLimits {
+    uint64 maxPixels = uint64(16) << 30;
+    uint64 maxBytes = uint64(8) << 30;
+    uint64 usedBytes = 0;
+    bool (*reserve)(void*, uint64) = nullptr;
+    void* context = nullptr;
+};
+CV_EXPORTS JarkDecodeLimits setJarkDecodeLimits(const JarkDecodeLimits& limits) noexcept;
+
 } // cv
 
 #endif //OPENCV_IMGCODECS_HPP

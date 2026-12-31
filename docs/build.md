@@ -47,7 +47,8 @@ pwsh tools/build-ffmpeg-noenc.ps1 -NoNetwork -InstalledRoot <安装目录> -Trip
 入口是 [build-opencv.ps1](../tools/build-opencv.ps1) 和 [opencv-jarkviewer.patch](../tools/opencv-jarkviewer.patch)。保留以下项目行为：
 
 - 静态 world + contrib + nonfree、Release、`/MT`；项目使用独立 FFmpeg，OpenCV 自带 FFmpeg/GStreamer 关闭。
-- 补丁移除 imgcodecs 的宽、高、总像素硬上限，并将 Win32 HighGUI 光标由 `IDC_CROSS` 改为 `IDC_ARROW`。升级后确认补丁仍成功应用。
+- 补丁保留 imgcodecs 的有限宽高/总像素检查，并在七个输出分配前入口应用线程独立的 `JarkDecodeLimits`；Win32 HighGUI 光标由 `IDC_CROSS` 改为 `IDC_ARROW`。旧 WorkDir 含取消硬上限的补丁时使用新的 TEMP 目录，避免覆盖已有源码。
+- libpng 的六个错误跳转位置使用正常函数入口包装 MSVC `longjmp`，保持 CFG 下损坏 PNG 的拒绝路径。外部 zlib 显式选择匹配的静态库；关闭未使用的 ADE/G-API，保留 HarfBuzz 文字能力并同步 `libharfbuzz.lib`。
 - IPP / IPP-IW / ITT 当前关闭，以减小静态产物；不要依据旧版本印象改变性能配置，应针对当前实际调用做基准。
 - 可用 `-Version`、`-WorkDir` 指定版本和构建目录；其它裁剪参数的理由见脚本，不在文档复制整份配置。
 
@@ -115,4 +116,4 @@ FFmpeg 的 NoNetwork 构建关闭网络层、全部协议、avdevice/avfilter、
 
 Lepton 在独立的 `liblepton` 仓库构建，Cargo.toml 使用 lepton_jpeg 0.5.9。主仓库的 `tools/dependencies/lepton-Cargo.lock` 保存本轮锁文件，恢复固定依赖集时将其复制为该仓库的 Cargo.lock；构建脚本使用 `--locked` 与静态 CRT，避免编译时隐式升级依赖。
 
-ImGui 使用 1.93.1 docking，与 `tools/imgui-jarkviewer.patch` 配套，保留关闭按钮悬停样式、视口和 DX11 资源生命周期改动。tinyxml2 11.0.0 通过命名空间别名保留调用方接口，解析预算仍为 128 层，并隔离 OpenCV 内置解析器的 ABI。第三方版本升级不改变 H-03 或 H-27 后半段的暂缓范围：OpenCV 继续应用现有取消尺寸硬上限的补丁，不改变 CPU 透明图显示金字塔策略。
+ImGui 使用 1.93.1 docking，与 `tools/imgui-jarkviewer.patch` 配套，保留关闭按钮悬停样式、视口和 DX11 资源生命周期改动。tinyxml2 11.0.0 通过命名空间别名保留调用方接口，解析预算仍为 128 层，并隔离 OpenCV 内置解析器的 ABI。第三方升级需继续保留 OpenCV 有限尺寸检查及 `JarkDecodeLimits` 的七个分配前入口，源码、`imgcodecs.hpp` 与静态库必须匹配。CPU 透明图显示层级沿用直通 alpha 的有界面积降采样。

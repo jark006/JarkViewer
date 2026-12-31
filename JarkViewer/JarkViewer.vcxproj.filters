@@ -519,6 +519,9 @@
     <ClCompile Include="src\ImageDatabase.cpp">
       <Filter>Image</Filter>
     </ClCompile>
+    <ClCompile Include="src\ImageDecodeBudget.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
     <ClCompile Include="src\ImageResampler.cpp">
       <Filter>Image</Filter>
     </ClCompile>
@@ -690,6 +693,9 @@
       <Filter>Image</Filter>
     </ClInclude>
     <ClInclude Include="include\ImageDatabase.h">
+      <Filter>Image</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ImageDecodeBudget.h">
       <Filter>Image</Filter>
     </ClInclude>
     <ClInclude Include="include\ImageResampler.h">

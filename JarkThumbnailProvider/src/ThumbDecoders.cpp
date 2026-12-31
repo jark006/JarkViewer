@@ -2,6 +2,7 @@
 #include <opencv2/imgproc.hpp>
 #include "IconContainers.h"
 #include "opencv2/imgcodecs.hpp"
+#include "ImageDecodeBudget.h"
 #include "ThumbDecoders.h"
 
 #include "FormatSniffer.h"
@@ -1597,6 +1598,7 @@ uint8_t toneMapLinearToSrgbByte(double v) noexcept {
 }
 
 bool decodeOpenCv(Format format, std::span<const uint8_t> data, ThumbBitmap& out) {
+    jark::ImageDecodeScope decodeScope(jark::DecodePurpose::Thumbnail);
     if (data.empty() || data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
         return false;
     }

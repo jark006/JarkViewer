@@ -48,7 +48,8 @@ def main():
     input_dir.mkdir(exist_ok=True)
     isolated_image = input_dir / image.name
     shutil.copy2(image, isolated_image)
-    report = dict(image=str(image), input_sha256=digest, warp=args.warp,
+    report = dict(image=str(image), input_sha256=digest,
+                  executable_sha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(), warp=args.warp,
                   smoothing_enabled=not args.no_smoothing, zooms=[])
     try:
         start = time.monotonic()

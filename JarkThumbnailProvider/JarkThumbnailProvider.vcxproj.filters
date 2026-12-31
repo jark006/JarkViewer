@@ -39,6 +39,9 @@
     <ClCompile Include="..\JarkViewer\src\FormatSniffer.cpp">
       <Filter>Shared</Filter>
     </ClCompile>
+    <ClCompile Include="..\JarkViewer\src\ImageDecodeBudget.cpp">
+      <Filter>Shared</Filter>
+    </ClCompile>
     <ClCompile Include="..\JarkViewer\src\PcxDecoder.cpp">
       <Filter>Shared</Filter>
     </ClCompile>
@@ -81,6 +84,9 @@
       <Filter>Shared</Filter>
     </ClInclude>
     <ClInclude Include="..\JarkViewer\include\ImageBinaryReader.h">
+      <Filter>Shared</Filter>
+    </ClInclude>
+    <ClInclude Include="..\JarkViewer\include\ImageDecodeBudget.h">
       <Filter>Shared</Filter>
     </ClInclude>
     <ClInclude Include="..\JarkViewer\include\LayerCompositor.h">

@@ -35,7 +35,7 @@ OWN_GROUPS = {
     "App": {"main", "D3D11App", "FramePacer", "UiHost", "DialogService", "InfoScreen", "DecodeProbe", "VideoPlayerApp"},
     "Ui": {"NavigationOverlay", "SettingWindow", "PrintWindow", "BatchWindow",
            "EditorWindow", "RenameWindow"},
-    "Image": {"ImageDatabase", "FormatSniffer", "PcxDecoder", "VectorImage", "SVGPreprocessor",
+    "Image": {"ImageDatabase", "ImageDecodeBudget", "FormatSniffer", "PcxDecoder", "VectorImage", "SVGPreprocessor",
               "CanvasRenderer", "GpuCanvasRenderer", "ImageResampler", "TextRenderer", "ImageAnnotator",
               "ImageAdjust", "ColorManager", "HdrImage", "PackedImage", "PsdDecoder", "blpDecoder", "videoDecoder",
               "AdditionalImageFormats", "ImageBinaryReader", "LayerCompositor", "TextureContainers", "XcfDecoder", "AsepriteDecoder"},

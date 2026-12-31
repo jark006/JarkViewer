@@ -85,11 +85,67 @@ bool shouldResample(const ViewState& view) {
     return view.zoom != view.zoomBase; // 1:1 时最近邻采到的就是原像素，没有重采样的余地
 }
 
+cv::Mat resizeStraightAlphaArea(const cv::Mat& source, cv::Size size) {
+    if (source.empty() || source.type() != CV_8UC4 || size.empty() ||
+        size.width > source.cols || size.height > source.rows)
+        return {};
+    if (size == source.size())
+        return source;
+    bool hasAlpha = false;
+    for (int y = 0; y < source.rows && !hasAlpha; ++y) {
+        const auto* row = source.ptr<cv::Vec4b>(y);
+        for (int x = 0; x < source.cols; ++x)
+            if (row[x][3] != 255) { hasAlpha = true; break; }
+    }
+    cv::Mat output(size, CV_8UC4);
+    if (!hasAlpha) {
+        // 没有透明度时直接使用 OpenCV 的向量化 AREA，避免为不透明 PNG 重复加权。
+        cv::resize(source, output, size, 0, 0, cv::INTER_AREA);
+        return output;
+    }
+    // 以目标像素为单位累加，既不复制裁剪块，也不建立整图 CV_32FC4。
+    // 整数坐标表示面积权重；奇数尺寸和跨块边缘共用同一坐标系，不产生接缝。
+    const double area = static_cast<double>(source.cols) * source.rows;
+    cv::parallel_for_(cv::Range(0, size.height), [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end; ++y) {
+            auto* destination = output.ptr<cv::Vec4b>(y);
+            const int64_t top = static_cast<int64_t>(y) * source.rows;
+            const int64_t bottom = top + source.rows;
+            const int firstY = static_cast<int>(top / size.height);
+            const int lastY = static_cast<int>((bottom - 1) / size.height);
+            for (int x = 0; x < size.width; ++x) {
+                const int64_t left = static_cast<int64_t>(x) * source.cols;
+                const int64_t right = left + source.cols;
+                const int firstX = static_cast<int>(left / size.width);
+                const int lastX = static_cast<int>((right - 1) / size.width);
+                cv::Vec4d sum{};
+                for (int sy = firstY; sy <= lastY; ++sy) {
+                    const auto* pixels = source.ptr<cv::Vec4b>(sy);
+                    const int64_t weightY = (std::min)(bottom, static_cast<int64_t>(sy + 1) * size.height) -
+                        (std::max)(top, static_cast<int64_t>(sy) * size.height);
+                    for (int sx = firstX; sx <= lastX; ++sx) {
+                        const int64_t weightX = (std::min)(right, static_cast<int64_t>(sx + 1) * size.width) -
+                            (std::max)(left, static_cast<int64_t>(sx) * size.width);
+                        const double alphaWeight = static_cast<double>(weightX) * weightY * pixels[sx][3];
+                        sum[3] += alphaWeight;
+                        for (int channel = 0; channel < 3; ++channel)
+                            sum[channel] += pixels[sx][channel] * alphaWeight;
+                    }
+                }
+                for (int channel = 0; channel < 3; ++channel)
+                    destination[x][channel] = sum[3] > 0.0 ? cv::saturate_cast<uint8_t>(sum[channel] / sum[3]) : 0;
+                destination[x][3] = cv::saturate_cast<uint8_t>(sum[3] / area);
+            }
+        }
+    });
+    return output;
+}
+
 std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source, int maxEdge) {
     std::vector<cv::Mat> pyramid;
     // 浮点 HDR 的 alpha 已预乘，可以直接按面积平均采样。
     const int type = source.type();
-    if (source.empty() || (type != CV_8UC1 && type != CV_8UC3 && type != CV_32FC3 && type != CV_32FC4) ||
+    if (source.empty() || (type != CV_8UC1 && type != CV_8UC3 && type != CV_8UC4 && type != CV_32FC3 && type != CV_32FC4) ||
         (source.cols <= maxEdge && source.rows <= maxEdge))
         return pyramid;
     try {
@@ -97,7 +153,10 @@ std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source, int maxEdge) {
         while ((std::max)(current.cols, current.rows) > 1024) {
             cv::Mat level;
             const cv::Size size((current.cols + 3) / 4, (current.rows + 3) / 4);
-            cv::resize(current, level, size, 0.0, 0.0, cv::INTER_AREA);
+            if (type == CV_8UC4)
+                level = resizeStraightAlphaArea(current, size);
+            else
+                cv::resize(current, level, size, 0.0, 0.0, cv::INTER_AREA);
             pyramid.push_back(level);
             current = std::move(level);
         }
@@ -274,7 +333,7 @@ static ResampledView resampleRegion(cv::Size sourceSize, const ReadRegion& readR
             const int cropY = static_cast<int>(std::clamp(std::floor(top), 0.0, static_cast<double>(srcRows - 1)));
             const int cropRight = static_cast<int>(std::clamp(std::ceil(right), static_cast<double>(cropX + 1), static_cast<double>(srcCols)));
             const int cropBottom = static_cast<int>(std::clamp(std::ceil(bottom), static_cast<double>(cropY + 1), static_cast<double>(srcRows)));
-            const cv::Mat crop = premultiplyForSampling(readRegion(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY)));
+            const cv::Mat crop = readRegion(cv::Rect(cropX, cropY, cropRight - cropX, cropBottom - cropY));
             if (crop.empty())
                 return result;
 
@@ -282,7 +341,10 @@ static ResampledView resampleRegion(cv::Size sourceSize, const ReadRegion& readR
             const bool swapAxes = (rotation == 1 || rotation == 3);
             const cv::Size scaledSize = swapAxes ? cv::Size(blockH, blockW) : cv::Size(blockW, blockH);
             cv::Mat scaled;
-            cv::resize(crop, scaled, scaledSize, 0.0, 0.0, cv::INTER_AREA);
+            if (crop.type() == CV_8UC4)
+                scaled = resizeStraightAlphaArea(crop, scaledSize);
+            else
+                cv::resize(crop, scaled, scaledSize, 0.0, 0.0, cv::INTER_AREA);
             block = rotateToNominal(scaled, rotation);
             if (block.empty() || block.cols != blockW || block.rows != blockH)
                 return result;

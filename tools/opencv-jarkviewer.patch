@@ -1,44 +1,15 @@
-JarkViewer 对 OpenCV 源码的两处改动（README「静态库」一节有说明）。
-适用 OpenCV 4.13.0 / 4.14.0 / 5.1.0（补丁行为保持不变），在源码根目录 `git apply -p1`。
+JarkViewer OpenCV 5.1.0 patch (pinned source in tools/dependencies/sources.json).
+Apply with git apply -p1 in the source root.
 
-1. modules/imgcodecs/src/loadsave.cpp #67-79：去掉图像分辨率限制。
-   OpenCV 默认把 imread 的宽/高限制在 1<<20、总像素限制在 1<<30（超过就抛
-   CV_Assert，表现为"这张大图打不开"）。这里把三个上限放到类型最大值并注释掉
-   三条断言，只保留 > 0 的检查。后面 imwrite 路径上那两处
-   `pixels > CV_IO_MAX_IMAGE_PIXELS` 的告警也随之失效（上限已是 LLONG_MAX）。
+Restore finite dimension checks (1 Mi per edge / 16 Gi pixels), permit configurable
+per-thread byte/pixel limits before output allocation, and retain the arrow cursor.
+The viewer supplies its memory budget; Shell thumbnails supply stricter limits.
 
-2. modules/highgui/src/window_w32.cpp #337：`IDC_CROSS` → `IDC_ARROW`。
-   cv::imshow() 的窗口不再用十字光标。
-
---- a/modules/imgcodecs/src/loadsave.cpp
-+++ b/modules/imgcodecs/src/loadsave.cpp
-@@ -67,15 +67,15 @@
--static const size_t CV_IO_MAX_IMAGE_PARAMS = cv::utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_PARAMS", 50);
--static const size_t CV_IO_MAX_IMAGE_WIDTH = utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_WIDTH", 1 << 20);
--static const size_t CV_IO_MAX_IMAGE_HEIGHT = utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_HEIGHT", 1 << 20);
--static const size_t CV_IO_MAX_IMAGE_PIXELS = utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_PIXELS", 1 << 30);
-+static const size_t CV_IO_MAX_IMAGE_PARAMS = 50; // cv::utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_PARAMS", 50);
-+static const size_t CV_IO_MAX_IMAGE_WIDTH = UINT_MAX; // utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_WIDTH", 1 << 20);
-+static const size_t CV_IO_MAX_IMAGE_HEIGHT = UINT_MAX; // utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_HEIGHT", 1 << 20);
-+static const size_t CV_IO_MAX_IMAGE_PIXELS = LLONG_MAX; // utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_PIXELS", 1 << 30);
-
- static Size validateInputImageSize(const Size& size)
- {
-     CV_Assert(size.width > 0);
--    CV_Assert(static_cast<size_t>(size.width) <= CV_IO_MAX_IMAGE_WIDTH);
-+    //CV_Assert(static_cast<size_t>(size.width) <= CV_IO_MAX_IMAGE_WIDTH);
-     CV_Assert(size.height > 0);
--    CV_Assert(static_cast<size_t>(size.height) <= CV_IO_MAX_IMAGE_HEIGHT);
--    uint64 pixels = (uint64)size.width * (uint64)size.height;
--    CV_Assert(pixels <= CV_IO_MAX_IMAGE_PIXELS);
-+    //CV_Assert(static_cast<size_t>(size.height) <= CV_IO_MAX_IMAGE_HEIGHT);
-+    //uint64 pixels = (uint64)size.width * (uint64)size.height;
-+    //CV_Assert(pixels <= CV_IO_MAX_IMAGE_PIXELS);
-     return size;
- }
+diff --git a/modules/highgui/src/window_w32.cpp b/modules/highgui/src/window_w32.cpp
+index 32ab0cd..1fa91f8 100644
 --- a/modules/highgui/src/window_w32.cpp
 +++ b/modules/highgui/src/window_w32.cpp
-@@ -334,7 +334,7 @@
+@@ -335,7 +335,7 @@ static int win32_InitSystem(int, char**)
          wndc.lpszClassName = highGUIclassName;
          wndc.lpszMenuName = highGUIclassName;
          wndc.hIcon = LoadIcon(0, IDI_APPLICATION);
@@ -47,3 +18,259 @@ JarkViewer 对 OpenCV 源码的两处改动（README「静态库」一节有说�
          wndc.hbrBackground = (HBRUSH)GetStockObject(DKGRAY_BRUSH);
 
          RegisterClass(&wndc);
+diff --git a/modules/imgcodecs/include/opencv2/imgcodecs.hpp b/modules/imgcodecs/include/opencv2/imgcodecs.hpp
+index 2811838..dd4df56 100644
+--- a/modules/imgcodecs/include/opencv2/imgcodecs.hpp
++++ b/modules/imgcodecs/include/opencv2/imgcodecs.hpp
+@@ -782,6 +782,17 @@ protected:
+
+ //! @} imgcodecs
+
++// JarkViewer: per-thread limits for one decode operation. Restore the previous
++// value after use; changing these limits never changes another decoder thread.
++struct JarkDecodeLimits {
++    uint64 maxPixels = uint64(16) << 30;
++    uint64 maxBytes = uint64(8) << 30;
++    uint64 usedBytes = 0;
++    bool (*reserve)(void*, uint64) = nullptr;
++    void* context = nullptr;
++};
++CV_EXPORTS JarkDecodeLimits setJarkDecodeLimits(const JarkDecodeLimits& limits) noexcept;
++
+ } // cv
+
+ #endif //OPENCV_IMGCODECS_HPP
+diff --git a/modules/imgcodecs/src/grfmt_png.cpp b/modules/imgcodecs/src/grfmt_png.cpp
+index 8c66e0e..57af583 100644
+--- a/modules/imgcodecs/src/grfmt_png.cpp
++++ b/modules/imgcodecs/src/grfmt_png.cpp
+@@ -124,6 +124,15 @@
+ namespace cv
+ {
+
++// MSVC exposes longjmp as an intrinsic address that is not always a CFG
++// indirect-call target. libpng calls the stored pointer on malformed input;
++// use a real function entry while retaining CFG for the decoder and library.
++static void PNGAPI jarkPngLongjmp(jmp_buf buffer, int value)
++{
++    longjmp(buffer, value);
++}
++#define JARK_PNG_JMPBUF(pointer) (*png_set_longjmp_fn((pointer), jarkPngLongjmp, sizeof(jmp_buf)))
++
+ const uint32_t id_IHDR = 0x49484452; // PNG header
+ const uint32_t id_acTL = 0x6163544C; // Animation control chunk
+ const uint32_t id_fcTL = 0x6663544C; // Frame control chunk
+@@ -261,7 +270,7 @@ bool  PngDecoder::readHeader()
+     if (!InitPngPtr())
+         return false;
+
+-    if (setjmp(png_jmpbuf(m_png_ptr)))
++    if (setjmp(JARK_PNG_JMPBUF(m_png_ptr)))
+         return false;
+
+     m_buf_pos = 0;
+@@ -435,7 +444,7 @@ bool  PngDecoder::readData( Mat& img )
+             return false;
+
+         // See https://github.com/opencv/opencv/issues/27744
+-        if( setjmp( png_jmpbuf ( m_png_ptr ) ) == 0 )
++        if( setjmp( JARK_PNG_JMPBUF ( m_png_ptr ) ) == 0 )
+         {
+             while (true)
+             {
+@@ -582,7 +591,7 @@ bool  PngDecoder::readData( Mat& img )
+
+     if( m_png_ptr && m_info_ptr && m_width && m_height )
+     {
+-        if( setjmp( png_jmpbuf ( m_png_ptr ) ) == 0 )
++        if( setjmp( JARK_PNG_JMPBUF ( m_png_ptr ) ) == 0 )
+         {
+             int y;
+
+@@ -869,7 +878,7 @@ bool PngDecoder::processing_start(void* frame_ptr, const Mat& img)
+     if (!InitPngPtr())
+         return false;
+
+-    if (setjmp(png_jmpbuf(m_png_ptr)))
++    if (setjmp(JARK_PNG_JMPBUF(m_png_ptr)))
+         return false;
+
+     static uint8_t header[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+@@ -909,7 +918,7 @@ bool PngDecoder::processing_finish()
+         return false;
+     }
+
+-    if (setjmp(png_jmpbuf(m_png_ptr)))
++    if (setjmp(JARK_PNG_JMPBUF(m_png_ptr)))
+     {
+         return false;
+     }
+@@ -1010,7 +1019,7 @@ bool  PngEncoder::write( const Mat& img, const std::vector<int>& params )
+
+         if( info_ptr )
+         {
+-            if( setjmp( png_jmpbuf ( png_ptr ) ) == 0 )
++            if( setjmp( JARK_PNG_JMPBUF ( png_ptr ) ) == 0 )
+             {
+                 bool set_compression_level = false;
+                 bool set_filter = false;
+diff --git a/modules/imgcodecs/src/loadsave.cpp b/modules/imgcodecs/src/loadsave.cpp
+index b8a64ef..2b8cade 100644
+--- a/modules/imgcodecs/src/loadsave.cpp
++++ b/modules/imgcodecs/src/loadsave.cpp
+@@ -66,9 +66,18 @@
+ namespace cv {
+
+ static const size_t CV_IO_MAX_IMAGE_PARAMS = cv::utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_PARAMS", 50);
+-static const size_t CV_IO_MAX_IMAGE_WIDTH = utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_WIDTH", 1 << 20);
+-static const size_t CV_IO_MAX_IMAGE_HEIGHT = utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_HEIGHT", 1 << 20);
+-static const size_t CV_IO_MAX_IMAGE_PIXELS = utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_PIXELS", 1 << 30);
++static const size_t CV_IO_MAX_IMAGE_WIDTH = std::min<size_t>(utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_WIDTH", 1 << 20), size_t(1) << 20);
++static const size_t CV_IO_MAX_IMAGE_HEIGHT = std::min<size_t>(utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_HEIGHT", 1 << 20), size_t(1) << 20);
++static const size_t CV_IO_MAX_IMAGE_PIXELS = std::min<size_t>(utils::getConfigurationParameterSizeT("OPENCV_IO_MAX_IMAGE_PIXELS", size_t(16) << 30), size_t(16) << 30);
++
++static thread_local JarkDecodeLimits jarkDecodeLimits;
++
++JarkDecodeLimits setJarkDecodeLimits(const JarkDecodeLimits& limits) noexcept
++{
++    const JarkDecodeLimits previous = jarkDecodeLimits;
++    jarkDecodeLimits = limits;
++    return previous;
++}
+
+ static Size validateInputImageSize(const Size& size)
+ {
+@@ -78,10 +87,29 @@ static Size validateInputImageSize(const Size& size)
+     CV_Assert(static_cast<size_t>(size.height) <= CV_IO_MAX_IMAGE_HEIGHT);
+     uint64 pixels = (uint64)size.width * (uint64)size.height;
+     CV_Assert(pixels <= CV_IO_MAX_IMAGE_PIXELS);
++    CV_Assert(pixels <= jarkDecodeLimits.maxPixels);
+     return size;
+ }
+
+
++// Run after readHeader/calcType and before allocating the output. This covers
++// single images, multi-page images, animations and ImageCollection alike.
++static void validateJarkDecodeAllocation(const Size& inputSize, int type)
++{
++    const Size size = validateInputImageSize(inputSize);
++    const uint64 pixels = uint64(size.width) * uint64(size.height);
++    const uint64 elemSize = CV_ELEM_SIZE(type);
++    CV_Assert(elemSize > 0 && pixels <= jarkDecodeLimits.maxBytes / elemSize);
++    const uint64 bytes = pixels * elemSize;
++    if (jarkDecodeLimits.reserve)
++    {
++        CV_Assert(jarkDecodeLimits.usedBytes <= jarkDecodeLimits.maxBytes - bytes);
++        const uint64 total = jarkDecodeLimits.usedBytes + bytes;
++        CV_Assert(jarkDecodeLimits.reserve(jarkDecodeLimits.context, total));
++        jarkDecodeLimits.usedBytes = total;
++    }
++}
++
+ static inline int calcType(int type, int flags)
+ {
+     if(flags != IMREAD_UNCHANGED)
+@@ -519,6 +547,7 @@ static bool
+ imread_( const String& filename, int flags, OutputArray mat,
+          std::vector<int>* metadata_types, OutputArrayOfArrays metadata)
+ {
++    jarkDecodeLimits.usedBytes = 0;
+     /// Search for the relevant decoder to handle the imagery
+     ImageDecoder decoder;
+
+@@ -589,6 +618,7 @@ imread_( const String& filename, int flags, OutputArray mat,
+
+     // grab the decoded type
+     const int type = calcType(decoder->type(), flags);
++    validateJarkDecodeAllocation(Size(decoder->width(), decoder->height()), type);
+
+     if (mat.empty())
+     {
+@@ -648,6 +678,7 @@ imread_( const String& filename, int flags, OutputArray mat,
+ static bool
+ imreadmulti_(const String& filename, int flags, std::vector<Mat>& mats, int start, int count)
+ {
++    jarkDecodeLimits.usedBytes = 0;
+     /// Search for the relevant decoder to handle the imagery
+     ImageDecoder decoder;
+
+@@ -712,6 +743,7 @@ imreadmulti_(const String& filename, int flags, std::vector<Mat>& mats, int star
+     {
+         // grab the decoded type
+         const int type = calcType(decoder->type(), flags);
++        validateJarkDecodeAllocation(Size(decoder->width(), decoder->height()), type);
+
+         // established the required input image size
+         Size size = validateInputImageSize(Size(decoder->width(), decoder->height()));
+@@ -827,6 +859,7 @@ bool imreadmulti(const String& filename, std::vector<Mat>& mats, int start, int
+ static bool
+ imreadanimation_(const String& filename, int flags, int start, int count, Animation& animation)
+ {
++    jarkDecodeLimits.usedBytes = 0;
+     bool success = false;
+     if (start < 0) {
+         start = 0;
+@@ -880,6 +913,7 @@ imreadanimation_(const String& filename, int flags, int start, int count, Animat
+     {
+         // grab the decoded type
+         const int type = calcType(decoder->type(), flags);
++        validateJarkDecodeAllocation(Size(decoder->width(), decoder->height()), type);
+
+         // established the required input image size
+         Size size = validateInputImageSize(Size(decoder->width(), decoder->height()));
+@@ -938,6 +972,7 @@ bool imreadanimation(const String& filename, CV_OUT Animation& animation, int st
+
+ static bool imdecodeanimation_(InputArray buf, int flags, int start, int count, Animation& animation)
+ {
++    jarkDecodeLimits.usedBytes = 0;
+     bool success = false;
+     if (start < 0) {
+         start = 0;
+@@ -991,6 +1026,7 @@ static bool imdecodeanimation_(InputArray buf, int flags, int start, int count,
+     {
+         // grab the decoded type
+         const int type = calcType(decoder->type(), flags);
++        validateJarkDecodeAllocation(Size(decoder->width(), decoder->height()), type);
+
+         // established the required input image size
+         Size size = validateInputImageSize(Size(decoder->width(), decoder->height()));
+@@ -1310,6 +1346,7 @@ imdecode_( const Mat& buf, int flags, Mat& mat,
+            std::vector<int>* metadata_types,
+            OutputArrayOfArrays metadata )
+ {
++    jarkDecodeLimits.usedBytes = 0;
+     CV_Assert(!buf.empty());
+     CV_Assert(buf.isContinuous());
+     CV_Assert(buf.checkVector(1, CV_8U) > 0);
+@@ -1397,6 +1434,7 @@ imdecode_( const Mat& buf, int flags, Mat& mat,
+     Size size = validateInputImageSize(Size(decoder->width(), decoder->height()));
+
+     const int type = calcType(decoder->type(), flags);
++    validateJarkDecodeAllocation(Size(decoder->width(), decoder->height()), type);
+
+     mat.create( size.height, size.width, type );
+
+@@ -1482,6 +1520,7 @@ Mat imdecodeWithMetadata( InputArray _buf, std::vector<int>& metadata_types,
+ static bool
+ imdecodemulti_(const Mat& buf, int flags, std::vector<Mat>& mats, int start, int count)
+ {
++    jarkDecodeLimits.usedBytes = 0;
+     CV_Assert(!buf.empty());
+     CV_Assert(buf.isContinuous());
+     CV_Assert(buf.checkVector(1, CV_8U) > 0);
+@@ -1567,6 +1606,7 @@ imdecodemulti_(const Mat& buf, int flags, std::vector<Mat>& mats, int start, int
+     {
+         // grab the decoded type
+         const int type = calcType(decoder->type(), flags);
++        validateJarkDecodeAllocation(Size(decoder->width(), decoder->height()), type);
+
+         // established the required input image size
+         Size size = validateInputImageSize(Size(decoder->width(), decoder->height()));
+@@ -1858,6 +1898,7 @@ bool ImageCollection::Impl::readHeader() {
+ // readHeader must be called before calling this method
+ Mat ImageCollection::Impl::readData() {
+     const int type = calcType(m_decoder->type(), m_flags);
++    validateJarkDecodeAllocation(Size(m_width, m_height), type);
+
+     // established the required input image size
+     Size size = validateInputImageSize(Size(m_width, m_height));

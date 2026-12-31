@@ -24,6 +24,7 @@
 #include "AdditionalImageFormats.h"
 #include "HdrImage.h"
 #include "ImageResampler.h"
+#include "ImageDecodeBudget.h"
 #include "PackedImage.h"
 #include "VectorImage.h"
 
@@ -265,8 +266,8 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
     JxlDecoderSetInput(decoder.get(), buf.data(), buf.size());
     JxlDecoderCloseInput(decoder.get());
 
-    constexpr uint32_t kMaxStillJxlEdge = 131072;
-    constexpr uint64_t kMaxStillJxlPixels = 2ULL << 30;      // 兼容超大扫描件（如 43890x38875 = 1.7G 像素）
+    constexpr uint32_t kMaxStillJxlEdge = 1U << 20;
+    constexpr uint64_t kMaxStillJxlPixels = 16ULL << 30; // 字节预算负责实际容量，不把 2^31 像素当统一上限。
     constexpr uint32_t kMaxAnimJxlEdge = 16384;
     constexpr size_t kMaxAnimJxlFrames = 4096;
     constexpr uint64_t kMaxAnimJxlBytes = 1024ULL << 20;     // 动图累计帧内存上限 1 GiB
@@ -315,6 +316,8 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
             // 不透明图不输出恒定为 255 的 alpha：17 亿像素的扫描件可少分配约 1.6 GiB。
             // 仍请求 RGB，让灰度源由 libjxl 扩展；带 alpha 的图保持四通道及直通 alpha 语义。
             format.num_channels = basic_info.alpha_bits ? 4 : 3;
+            if (!jark::ImageDecodeScope::check(basic_info.xsize, basic_info.ysize, format.num_channels))
+                break;
 
             JxlResizableParallelRunnerSetThreads(
                 runner.get(),
@@ -346,6 +349,9 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                 pqMatrix = jark::pqColorMatrix(primaries, hasEncoding ? color.transfer_function : 2, imageAsset.iccProfile);
                 if (pqMatrix)
                     format.data_type = JXL_TYPE_UINT16;
+                if (!jark::ImageDecodeScope::check(basic_info.xsize, basic_info.ysize,
+                        format.num_channels * (pqMatrix ? 2 : 1)))
+                    break;
             }
         }
         else if (status == JXL_DEC_FRAME) {
@@ -390,6 +396,11 @@ ImageAsset ImageDatabase::loadJXL(wstring_view path, std::span<const uint8_t> bu
                     buffer_size, byteSizeRequire,
                     jarkUtils::wstringToUtf8(path),
                     jxlStatusCode2String(status));
+                break;
+            }
+            if (!jark::ImageDecodeScope::reserve(totalAnimBytes + byteSizeRequire)) {
+                JARK_LOG("JXL decode memory budget exceeded: {} bytes [{}]", byteSizeRequire,
+                    jarkUtils::wstringToUtf8(path));
                 break;
             }
             if (basic_info.have_animation &&
@@ -2064,6 +2075,9 @@ cv::Mat ImageDatabase::loadSTB(wstring_view path, std::span<const uint8_t> buf) 
         return {};
     }
 
+    if (!jark::ImageDecodeScope::check(infoWidth, infoHeight, 4))
+        return {};
+
     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pxData{
         stbi_load_from_memory(buf.data(), (int)buf.size(), &width, &height, &originalChannels, STBI_rgb_alpha),
         stbi_image_free
@@ -2221,6 +2235,10 @@ cv::Mat ImageDatabase::loadImageWinCOM(wstring_view path, std::span<const uint8_
     }
 
     const size_t bufferBytes = pixelCount * bytesPerPixel;
+    if (!jark::ImageDecodeScope::check(width, height, bytesPerPixel)) {
+        JARK_LOG("WIC decode memory budget exceeded: {} bytes [{}]", bufferBytes, jarkUtils::wstringToUtf8(path));
+        return {};
+    }
     if (bufferBytes > std::numeric_limits<UINT>::max()) {
         JARK_LOG("WIC pixel buffer is too large: {} bytes {}", bufferBytes, jarkUtils::wstringToUtf8(path));
         return {};
@@ -2630,6 +2648,9 @@ cv::Mat ImageDatabase::loadImageOpenCV(wstring_view path, std::span<const uint8_
         return {};
     }
 
+    if (!jark::ImageDecodeScope::check(img.cols, img.rows,
+            img.elemSize1() * (img.channels() == 1 ? 3 : img.channels())))
+        return {};
     if (img.channels() == 1)
         cv::cvtColor(img, img, cv::COLOR_GRAY2BGR);
 
@@ -4287,6 +4308,7 @@ ImageAsset ImageDatabase::decodeFallback(const wstring& path, std::span<const ui
 }
 
 ImageAsset ImageDatabase::myLoader(const wstring& path) try {
+    jark::ImageDecodeScope decodeScope;
     FunctionTimeCount FunctionTimeCount(__func__);
     JARK_LOG("loading: {}", jarkUtils::wstringToUtf8(path));
 
@@ -4407,6 +4429,7 @@ std::vector<uint8_t> ImageDatabase::readIccProfile(const std::wstring& path) {
 }
 
 ImageAsset ImageDatabase::loader(const wstring& path) try {
+    jark::ImageDecodeScope decodeScope;
     auto imageAsset = myLoader(path);
 
     if (imageAsset.format == ImageFormat::Still && !imageAsset.primaryFrame.empty() &&

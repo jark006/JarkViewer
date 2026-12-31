@@ -280,6 +280,8 @@ Press the middle mouse button, `TAB` or `I` to open the EXIF panel and view prom
 
 Very large static images still need full-resolution decoding. Some images larger than 16384 pixels on their longest edge are stored losslessly in compressed memory. Zooming and panning restore the original pixels near the viewport from memory. Images with little compression benefit use the regular cache. The application automatically clears image cache entries that are no longer needed. Press `TAB` or the middle mouse button to see cache usage at the top of the EXIF panel.
 
+Large images are checked against a memory budget, which defaults to half of physical memory. To load larger images, set `JARKVIEWER_DECODE_BUDGET_MIB` before starting the application (in MiB; `32768` means 32 GiB). Actual support still depends on the image format and available system memory. File Explorer thumbnails use a separate, smaller budget; a missing thumbnail does not prevent opening the original image.
+
 ## 🛠️ Project resources
 
 Developers can refer to the [developer documentation](docs/README.md) (in Chinese).

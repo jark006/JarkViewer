@@ -193,6 +193,7 @@
     <ClCompile Include="src\ImageAdjust.cpp" />
     <ClCompile Include="src\ImageAnnotator.cpp" />
     <ClCompile Include="src\ImageDatabase.cpp" />
+    <ClCompile Include="src\ImageDecodeBudget.cpp" />
     <ClCompile Include="src\ImageResampler.cpp" />
     <ClCompile Include="src\PackedImage.cpp" />
     <ClCompile Include="src\PcxDecoder.cpp" />
@@ -252,6 +253,7 @@
     <ClInclude Include="include\ImageAnnotator.h" />
     <ClInclude Include="include\ImageBinaryReader.h" />
     <ClInclude Include="include\ImageDatabase.h" />
+    <ClInclude Include="include\ImageDecodeBudget.h" />
     <ClInclude Include="include\ImageResampler.h" />
     <ClInclude Include="include\LayerCompositor.h" />
     <ClInclude Include="include\PackedImage.h" />

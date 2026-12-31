@@ -93,6 +93,12 @@ LIVP 静态图解码使用 `python -I tools/test_livp_decode.py --real-file <只
 
 超大图实机对照使用 `python -I tools/test_large_image.py --exe <原版或新版.exe> --image <只读原图> --size 43890x38875 --out <TEMP报告目录>`。脚本把输入复制到隔离目录，避免邻图预读干扰；以标题末尾的实际尺寸确认原图接管（文件名含尺寸不能算就绪），记录逐次缩放、平移像素变化、工作集和原图 SHA-256。新版可追加 `--expect-single-decode` 验证缩略图没有重复完整解码。计时含稳定等待和截图，不代表单帧 GPU 时间。`python -I tools/test_jxl_decode.py --exe <新版.exe> --out <TEMP报告目录>` 用 FFmpeg/libjxl 生成无损 RGB、灰度和透明样本，并在 100% 下比对实际窗口像素。GUI 串行执行。
 
+H-03 / H-27 回归：`--probe --resample-test --out <TEMP报告>` 覆盖奇数尺寸/非连续 ROI 的透明面积平均、低 alpha 金字塔、OpenCV 字节边界、并行线程独立预算、多页 TIFF 累计预算及嵌套重任务回收。对真实大图追加硬件与 `--warp --enlarge`，分别确认原图接管和放大后平移。用启动环境 `JARKVIEWER_DECODE_BUDGET_MIB=512` 验证同一巨幅文件在小预算下提前失败，再清除覆盖复测；每次使用独立 exe/设置目录，原文件哈希和修改时间前后保持一致。预算是估算，报告不能把它表述为第三方内部或整个进程的绝对内存上限。
+
+`python -I tools/test_large_decode_budget.py --corpus F:/Documents/超大图 --gigapixel --out <TEMP新目录>` 串行执行上述预算专项，保留退出码、报告与峰值工作集，直接调用本轮 Shell DLL 检查超限拒绝；`--gigapixel` 流式压缩生成 65536×32769 的灰度 PNG，验证超过 `2^31` 像素仍可解码。主程序默认允许 WIC 对部分缺尾 PNG 的兼容读取，拒绝测试使用明确截断的 IHDR 或非法颜色类型。libpng 的错误跳转使用真实 CFG 函数入口，不能重新直接保存 MSVC `longjmp` intrinsic 地址。
+
+同一脚本追加 `--alpha-gui --baseline <修改前.exe>`，在 TEMP 生成 17001×2049 的透明 PNG，串行比较旧/新硬件与 WARP 的缩放、400% 平移、原图完整性和峰值工作集。只测试当前行为可省略 `--baseline`；前后对照必须使用同一语料和独立程序设置，计时及内存仅代表当次本机测量。所有大图界面报告保存实际 exe SHA-256。
+
 入口是 `JarkViewer.exe --probe`。显式传 `--out`，否则报告默认落在工作目录的 `decode-probe.txt`。GUI 子系统输出不适合依赖终端；在交互式 PowerShell 中管道可确保等待进程退出，报告写完后再读取：
 
 ```powershell

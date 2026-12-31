@@ -3,7 +3,7 @@
     用源码构建 JarkViewer 需要的 OpenCV 静态库（vcpkg 里没有它）。
 
 .DESCRIPTION
-    docs/build.md 说明了依赖来源；OpenCV 使用源码定制构建，并带 2 处源码修改。
+    docs/build.md 说明了依赖来源；OpenCV 定制尺寸/预算检查及 Win32 光标行为。
     这个脚本把整件事串起来：
     拉源码 → 打补丁（tools/opencv-jarkviewer.patch）→ CMake 配置 → 编译 → 安装。
 
@@ -140,10 +140,16 @@ foreach ($item in @(@{ Dir = $srcDir; Repo = "https://github.com/opencv/opencv.g
 
 # 2. 补丁（幂等：已经打过就跳过）
 $loadsave = Join-Path $srcDir "modules\imgcodecs\src\loadsave.cpp"
-if ((Get-Content -LiteralPath $loadsave -Raw) -match "CV_IO_MAX_IMAGE_PIXELS = LLONG_MAX") {
+$loadsaveText = Get-Content -LiteralPath $loadsave -Raw
+if ($loadsaveText -match 'validateJarkDecodeAllocation') {
+    & git -C $srcDir apply --reverse --check $patch 2>$null
+    if ($LASTEXITCODE -ne 0) { throw '该 WorkDir 的 OpenCV 补丁与当前版本不一致；请使用新的 TEMP WorkDir。' }
     Write-Host "补丁已应用，跳过"
 }
 else {
+    if ($loadsaveText -match 'CV_IO_MAX_IMAGE_PIXELS = LLONG_MAX') {
+        throw '该 WorkDir 含旧版取消尺寸限制的补丁；请使用新的 TEMP WorkDir，避免覆盖已有源码。'
+    }
     Write-Host "应用 $patch ..." -ForegroundColor Cyan
     Push-Location $srcDir
     try {
@@ -173,6 +179,8 @@ $options = @(
     "-DOPENCV_DOWNLOAD_PATH=$srcDir/.cache",
 
     "-DWITH_IPP=OFF", "-DBUILD_IPP_IW=OFF",
+    "-DWITH_ADE=OFF", "-DBUILD_opencv_gapi=OFF",
+    "-DWITH_HARFBUZZ=ON", "-DBUILD_HARFBUZZ=ON",
     "-DWITH_ITT=OFF", "-DBUILD_ITT=OFF",
     "-DWITH_DIRECTX=ON", "-DWITH_DIRECTML=OFF",
     "-DWITH_MSMF=ON", "-DWITH_DSHOW=ON", "-DWITH_OBSENSOR=OFF",
@@ -207,6 +215,13 @@ $options = @(
 if ($BuildList) { $options += "-DBUILD_LIST=$BuildList" }
 if ($DependencyPrefix) {
     $options += "-DCMAKE_PREFIX_PATH=$DependencyPrefix"
+    $zlibLibrary = @('libzs.lib', 'zlib.lib', 'zlibstatic.lib') |
+        ForEach-Object { Join-Path $DependencyPrefix "lib/$_" } |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $zlibLibrary) { throw 'DependencyPrefix 缺少匹配的静态 zlib 库。' }
+    $zlibLibrary = $zlibLibrary.Replace('\', '/')
+    $options += "-DZLIB_LIBRARY=$zlibLibrary", "-DZLIB_LIBRARY_RELEASE=$zlibLibrary", "-DZLIB_LIBRARY_DEBUG=$zlibLibrary",
+        "-DZLIB_INCLUDE_DIR=$DependencyPrefix/include"
     foreach ($codec in @('OPENEXR', 'OPENJPEG', 'JPEG', 'PNG', 'TIFF', 'WEBP', 'ZLIB')) {
         $options = @($options | ForEach-Object { if ($_ -eq "-DBUILD_$codec=ON") { "-DBUILD_$codec=OFF" } else { $_ } })
     }
@@ -239,8 +254,8 @@ if (-not $Install) {
 #    只搬工程真正链接的那些（与 ImageDatabase.h 的 #pragma 清单对应）：
 #    world 本体 + 它自带的 3rdparty。ade / libprotobuf / opencv_img_hash 用不到，不搬；
 #    ipphal / ippicvmt / ippiw / ittnotify 随 WITH_IPP / WITH_ITT 关闭而不再产生。
-$libNames = if ($DependencyPrefix) { @($worldLib.BaseName) } else {
-    @("IlmImf", "libjpeg-turbo", "libopenjp2", "libpng", "libtiff", "libwebp", "zlib", $worldLib.BaseName)
+$libNames = if ($DependencyPrefix) { @($worldLib.BaseName, "libharfbuzz") } else {
+    @("IlmImf", "libjpeg-turbo", "libopenjp2", "libpng", "libtiff", "libwebp", "zlib", "libharfbuzz", $worldLib.BaseName)
 }
 $stageDir = Join-Path $buildDir "stage-install"
 $stageLibDir = Join-Path $stageDir "lib"

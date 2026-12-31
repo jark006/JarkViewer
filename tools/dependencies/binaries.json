@@ -650,6 +650,11 @@
     "sha256": "37c80e0892d7f17c84b60a1ad552193237c292f12f96a30489fc16ad0be8373f"
   },
   {
+    "name": "libharfbuzz.lib",
+    "bytes": 15704816,
+    "sha256": "5008e962228e060f67cdc4b550e5aaae710dedfb16938cc318551718eee609bd"
+  },
+  {
     "name": "liblepton.lib",
     "bytes": 17088886,
     "sha256": "3c63fd0eb51e8d145bc3ef3d09c6fbecefff567d8a7ae17776e8b29d4c8af7b4"
@@ -726,8 +731,8 @@
   },
   {
     "name": "opencv_world510.lib",
-    "bytes": 170245732,
-    "sha256": "0a3b43e118dae7ff43e90a437f9ddfd873d39e8f07dbef294a3a6be26cf605cd"
+    "bytes": 170256808,
+    "sha256": "7ff9da51109c31f25cff6224c20978e1d6ef7dee2e929f20eceaf6c9a27cc50a"
   },
   {
     "name": "openh264.lib",

@@ -18,6 +18,7 @@
 #include "BackgroundService.h"
 #include "CanvasRenderer.h"
 #include "ImageResampler.h"
+#include "ImageDecodeBudget.h"
 #include "PackedImage.h"
 #include "InfoScreen.h"
 #include "NavigationOverlay.h"
@@ -2706,6 +2707,106 @@ namespace {
             ok ? ++passed : ++failed;
             report += std::format("[{}] {}\n", ok ? "ok" : "FAIL", name);
         };
+
+        // 对照整块浮点预乘的独立参考，覆盖奇数尺寸、非连续 ROI、低 alpha 和隐藏 RGB。
+        {
+            cv::Mat parent(19, 23, CV_8UC4);
+            cv::RNG random(711);
+            random.fill(parent, cv::RNG::UNIFORM, 0, 256);
+            cv::Mat source = parent(cv::Rect(2, 3, 17, 13));
+            for (int y = 0; y < source.rows; ++y)
+                for (int x = 0; x < source.cols; ++x)
+                    source.at<cv::Vec4b>(y, x)[3] = ((x + y) % 4 == 0) ? 0 : ((x + y) % 4 == 1 ? 1 : 255);
+            for (const cv::Size size : { cv::Size(7, 5), cv::Size(1, 1), cv::Size(17, 2) }) {
+                cv::Mat premultiplied;
+                source.convertTo(premultiplied, CV_32FC4);
+                for (int y = 0; y < source.rows; ++y)
+                    for (int x = 0; x < source.cols; ++x) {
+                        auto& pixel = premultiplied.at<cv::Vec4f>(y, x);
+                        for (int channel = 0; channel < 3; ++channel)
+                            pixel[channel] *= pixel[3] / 255.0f;
+                    }
+                cv::Mat expected;
+                cv::resize(premultiplied, expected, size, 0, 0, cv::INTER_AREA);
+                for (int y = 0; y < expected.rows; ++y)
+                    for (int x = 0; x < expected.cols; ++x) {
+                        auto& pixel = expected.at<cv::Vec4f>(y, x);
+                        for (int channel = 0; channel < 3; ++channel)
+                            pixel[channel] = pixel[3] > 0 ? pixel[channel] * 255.0f / pixel[3] : 0;
+                    }
+                expected.convertTo(expected, CV_8UC4);
+                const auto actual = jark::resizeStraightAlphaArea(source, size);
+                check(!actual.empty() && cv::norm(actual, expected, cv::NORM_INF) <= 1,
+                    std::format("透明 AREA 奇数/ROI {}x{} 与浮点参考一致", size.width, size.height));
+            }
+            cv::Mat edge(1, 2, CV_8UC4);
+            edge.at<cv::Vec4b>(0, 0) = { 255, 0, 0, 0 };
+            edge.at<cv::Vec4b>(0, 1) = { 0, 0, 255, 255 };
+            const auto blended = jark::resizeStraightAlphaArea(edge, { 1, 1 });
+            check(blended.at<cv::Vec4b>(0, 0) == cv::Vec4b(0, 0, 255, 128), "透明 AREA 不混入隐藏 RGB");
+            cv::Mat wide(5, 33001, CV_8UC4, cv::Scalar(11, 22, 33, 1));
+            const auto levels = jark::buildDisplayPyramid(wide);
+            bool stable = !levels.empty();
+            for (const auto& level : levels)
+                stable = stable && level.type() == CV_8UC4 &&
+                    cv::norm(level, cv::Mat(level.size(), CV_8UC4, cv::Scalar(11, 22, 33, 1)), cv::NORM_INF) == 0;
+            check(stable, "超宽透明图显示层级保留低 alpha 颜色");
+        }
+
+        // 小预算测试真实解码入口；越界必须在输出分配前失败，不生成巨幅像素。
+        {
+            cv::Mat image(4, 4, CV_8UC4, cv::Scalar(11, 22, 33, 255));
+            std::vector<uint8_t> png;
+            cv::imencode(".png", image, png);
+            const auto decodeWithLimit = [&](uint64_t bytes) {
+                cv::JarkDecodeLimits limits;
+                limits.maxBytes = bytes;
+                struct RestoreLimits {
+                    cv::JarkDecodeLimits previous;
+                    ~RestoreLimits() { cv::setJarkDecodeLimits(previous); }
+                } restore{ cv::setJarkDecodeLimits(limits) };
+                try {
+                    return !cv::imdecode(png, cv::IMREAD_UNCHANGED).empty();
+                }
+                catch (const cv::Exception&) { return false; }
+            };
+            check(decodeWithLimit(64), "OpenCV 输出字节预算恰好等于边界时允许解码");
+            check(!decodeWithLimit(63), "OpenCV 输出超过字节预算时提前拒绝");
+            auto strict = std::async(std::launch::async, [&] { return decodeWithLimit(63); });
+            auto roomy = std::async(std::launch::async, [&] { return decodeWithLimit(64); });
+            check(!strict.get() && roomy.get(), "并行解码的 OpenCV 预算彼此独立");
+            check(!jark::ImageDecodeScope::check(UINT64_MAX, 2, 4), "解码尺寸乘法溢出被拒绝");
+            std::vector<uint8_t> tiff;
+            cv::imencodemulti(".tiff", std::vector<cv::Mat>{ image, image }, tiff);
+            cv::JarkDecodeLimits limits;
+            limits.maxBytes = 64;
+            limits.reserve = [](void*, uint64_t) { return true; };
+            const auto previous = cv::setJarkDecodeLimits(limits);
+            bool rejected = false;
+            try {
+                std::vector<cv::Mat> pages;
+                rejected = !cv::imdecodemulti(tiff, cv::IMREAD_UNCHANGED, pages);
+            }
+            catch (const cv::Exception&) { rejected = true; }
+            cv::setJarkDecodeLimits(previous);
+            check(rejected, "OpenCV 多页 TIFF 按累计输出字节拒绝第二页");
+            std::atomic<int> active{ 0 }, maximum{ 0 };
+            const auto heavyDecode = [&] {
+                jark::ImageDecodeScope scope;
+                jark::ImageDecodeScope nested;
+                if (!jark::ImageDecodeScope::reserve(uint64_t(128) << 20))
+                    return false;
+                const int count = active.fetch_add(1) + 1;
+                int seen = maximum.load();
+                while (seen < count && !maximum.compare_exchange_weak(seen, count)) {}
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                active.fetch_sub(1);
+                return true;
+            };
+            auto first = std::async(std::launch::async, heavyDecode);
+            auto second = std::async(std::launch::async, heavyDecode);
+            check(first.get() && second.get() && maximum == 1, "嵌套解码预算回收且重任务串行进入");
+        }
 
         // 有方向性的合成底图：R 随 x、G 随 y（镜像/转错方向立刻对不上），
         // B 铺 16 像素棋盘（错位超过半格也会对不上）

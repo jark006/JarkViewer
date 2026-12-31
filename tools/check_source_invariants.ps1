@@ -508,6 +508,24 @@ Report ($thumbServiceCpp -match 'ImageDatabase\s+database\(false\)') `
 Report ($mainCpp -notmatch '\.detach\(\)') `
     "main.cpp 不创建未受管的 detached 后台线程"
 
+# 21. H-03 / H-27：尺寸与预算在解码前检查，透明缩小不建立整幅浮点副本。
+$opencvPatch = Read-Source "tools/opencv-jarkviewer.patch"
+$decodeBudgetCpp = Read-Source "JarkViewer/src/ImageDecodeBudget.cpp"
+$resamplerCpp = Read-Source "JarkViewer/src/ImageResampler.cpp"
+Report (($opencvPatch -match '(?m)^\+\s*CV_Assert\(pixels <= jarkDecodeLimits.maxPixels\);') -and
+    ([regex]::Matches($opencvPatch, '(?m)^\+\s*validateJarkDecodeAllocation\(Size\(').Count -eq 7) -and
+    ($opencvPatch -match 'static thread_local JarkDecodeLimits') -and
+    ([regex]::Matches((Read-Source "JarkViewer/src/ImageDatabase.cpp"), 'ImageDecodeScope decodeScope;').Count -eq 2) -and
+    ($decodeBudgetCpp -match 'state->heavy.lock\(\)') -and
+    ($thumbnailProject -match 'ClCompile Include="\.\.\\JarkViewer\\src\\ImageDecodeBudget.cpp"')) `
+    "OpenCV 全部输出入口保留尺寸/线程预算检查，主程序与 Shell 共用解码预算实现"
+Report (($resamplerCpp -match 'level = resizeStraightAlphaArea\(current, size\);') -and
+    ($resamplerCpp -match 'scaled = resizeStraightAlphaArea\(crop, scaledSize\);')) `
+    "透明图显示层级与 CPU 缩小共用不复制源图的预乘面积采样"
+Report (($opencvPatch -match '(?m)^\+static void PNGAPI jarkPngLongjmp\(') -and
+    ([regex]::Matches($opencvPatch, '(?m)^\+.*setjmp\(\s*JARK_PNG_JMPBUF').Count -eq 6)) `
+    "OpenCV PNG 错误跳转使用 CFG 可调用的函数入口"
+
 Write-Host ""
 if ($script:failed) {
     Write-Host "源码不变量检查存在失败项" -ForegroundColor Red

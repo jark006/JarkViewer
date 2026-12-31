@@ -42,7 +42,10 @@ struct ResampledView {
 // 该视图状态下重采样是否有意义：缩放不是 1:1（1:1 时最近邻就是精确值）。
 bool shouldResample(const ViewState& view);
 
-// 在解码线程为巨幅不透明 SDR 或线性 HDR 创建 1/4、1/16…层级。
+// 8 位透明图按预乘 alpha 面积平均，输出仍为直通 alpha；工作区不随源图面积增长。
+cv::Mat resizeStraightAlphaArea(const cv::Mat& source, cv::Size size);
+
+// 在解码线程为巨幅 SDR（含直通 alpha）或线性 HDR 创建 1/4、1/16…层级。
 // 浮点四通道源需预乘 alpha，避免透明像素的颜色污染周边。
 std::vector<cv::Mat> buildDisplayPyramid(const cv::Mat& source, int maxEdge = 16384);
 

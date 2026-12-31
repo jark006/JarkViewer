@@ -295,6 +295,22 @@ Test-Break "main.cpp 重新引入 detached 线程" @{
     "JarkViewer/src/main.cpp" = @('frameExportThread_.join();', 'frameExportThread_.detach();')
 }
 
+Test-Break "OpenCV 移除解码尺寸检查" @{
+    "tools/opencv-jarkviewer.patch" = @('+    CV_Assert(pixels <= jarkDecodeLimits.maxPixels);', '+    // removed pixel limit')
+}
+Test-Break "主程序丢失覆盖后处理的解码预算" @{
+    "JarkViewer/src/ImageDatabase.cpp" = @('jark::ImageDecodeScope decodeScope;', '// removed decode scope')
+}
+Test-Break "透明显示层级退回普通 resize" @{
+    "JarkViewer/src/ImageResampler.cpp" = @('level = resizeStraightAlphaArea(current, size);', 'cv::resize(current, level, size);')
+}
+Test-Break "透明 CPU 缩小退回整块浮点采样" @{
+    "JarkViewer/src/ImageResampler.cpp" = @('scaled = resizeStraightAlphaArea(crop, scaledSize);', 'cv::resize(crop, scaled, scaledSize);')
+}
+Test-Break "PNG 错误跳转重新保存 MSVC intrinsic 地址" @{
+    "tools/opencv-jarkviewer.patch" = @('+    if (setjmp(JARK_PNG_JMPBUF(m_png_ptr)))', '+    if (setjmp(png_jmpbuf(m_png_ptr)))')
+}
+
 & pwsh -NoProfile -File $checkScript *> $null
 $restored = ($LASTEXITCODE -eq 0)
 
