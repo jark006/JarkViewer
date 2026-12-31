@@ -16,9 +16,12 @@ JarkViewer 是 Windows 10/11 x64 原生看图软件，使用 C++23、Win32、Dir
 在仓库根目录使用 PowerShell 7（`pwsh`），Python 脚本使用 `python -I`。
 
 ```powershell
+python -I tools/validate.py
 pwsh ./buildRelease.ps1
 pwsh tools/check_source_invariants.ps1
 ```
+
+日常入口的 `--profile release` 包含静态检查与 Release 构建，`--profile smoke` 再运行隔离的常用无界面自检；层级与 CI 覆盖见 [开发流程](docs/development.md)，专项仍按验证指南选择。修改开发工具或测试脚本也运行静态入口，并验证受影响的工具行为。
 
 - 修改 C++、资源、工程、依赖或构建逻辑：Release 构建与源码不变量检查必须通过，再按 [验证指南](docs/testing.md) 运行受影响模块的自检/回归。
 - 仅修改文档或注释：检查差异、链接和命令是否有效，并运行源码不变量检查；无需重编译或运行整套 GUI/媒体回归。
@@ -39,6 +42,7 @@ pwsh tools/check_source_invariants.ps1
 
 | 任务 | 文档 |
 | --- | --- |
+| 开发环境、目录职责、分层验证与 CI | [开发流程](docs/development.md) · [工具导航](tools/README.md) |
 | 首次构建、静态库、工程配置 | [构建与依赖](docs/build.md) |
 | 回归选择、探针、真实语料、GUI 验证 | [验证指南](docs/testing.md) |
 | 崩溃、启动慢、日志、硬解排查 | [调试与排障](docs/debugging.md) |

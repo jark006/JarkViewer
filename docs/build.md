@@ -2,6 +2,8 @@
 
 [文档导航](README.md) · [验证指南](testing.md)
 
+开发环境准备与分层验证入口见 [开发流程](development.md)。`python -I tools/validate.py --profile release` 先执行静态检查，再调用本页的 Release 构建入口。
+
 ## Release 构建
 
 需要 Windows x64、支持 MSVC v145 的 Visual Studio / Build Tools、Windows SDK 和 PowerShell 7。项目使用 C++23 与静态 CRT（`/MT`），解决方案为 `JarkViewer.slnx`，包含查看器与 `JarkThumbnailProvider` 两个工程。

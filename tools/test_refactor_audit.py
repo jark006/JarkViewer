@@ -1,7 +1,8 @@
 """重构回归入口：生成语料、隔离程序/设置、检查报告并保存 JSON 汇总。
 
 python -I tools/test_refactor_audit.py --gui --stress-rounds 4
-所有写入均在独立临时目录；--real-corpus 指定的实机语料只读。
+测试产物均在独立临时目录；--real-corpus 指定的实机语料只读。
+--verify-invariants 会临时改写仓库源码，必须在构建与编辑停止后单独运行。
 依赖 Python + Pillow/numpy、ffmpeg、PowerShell 7，以及已完成的 Release 构建。
 """
 
@@ -27,6 +28,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, default=REPO / "x64/Release/JarkViewer.exe")
     parser.add_argument("--gui", action="store_true", help="串行运行会操作鼠标/键盘的界面回归")
+    parser.add_argument("--verify-invariants", action="store_true", help="显式启用会原地修改源码的反向验证；不能与构建/编辑并行")
     parser.add_argument("--stress-rounds", type=int, default=4)
     parser.add_argument("--real-corpus", type=Path, help="每个子目录取至多三份 <=64MiB 的真实样本，只读")
     parser.add_argument("--cases", default="*", help="逗号分隔的用例名称/通配符；依赖语料始终生成")
@@ -77,7 +79,10 @@ def main():
         return command(name, [exe, "--probe", *flags, *files, "--out", report], timeout,
                        validator or (lambda code, text: code == 0 and bool(text) and "FAIL" not in text), report)
 
-    for script in ("check_source_invariants.ps1", "verify_source_invariant_checks.ps1"):
+    scripts = ["check_source_invariants.ps1"]
+    if args.verify_invariants:
+        scripts.append("verify_source_invariant_checks.ps1")
+    for script in scripts:
         record(command(script[:-4], ["pwsh", "-NoProfile", "-File", REPO / "tools" / script]))
     corpus = root / "corpus"
     record(command("generate", [sys.executable, "-I", REPO / "tools/gen_testdata.py", corpus]))
@@ -205,6 +210,10 @@ def main():
             record(command(script[:-4], ["pwsh", "-NoProfile", "-File", REPO / "tools" / script,
                                         "-Exe", gui_exe, *flags], 240))
 
+    # 用例过滤拼错时不能仅凭语料生成成功宣布回归通过。
+    selected = [row for row in results if not row["name"].startswith("generate")]
+    if not selected:
+        record({"name": "case-selection", "ok": False, "error": "没有选中任何验证用例，请检查 --cases"})
     failures = [row["name"] for row in results if not row["ok"]]
     print(f"{len(results) - len(failures)} passed, {len(failures)} failed; reports: {root}", flush=True)
     return int(bool(failures))

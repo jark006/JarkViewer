@@ -2,6 +2,8 @@
 
 [文档导航](README.md) · [构建与依赖](build.md) · [调试与排障](debugging.md)
 
+日常验证统一使用 `python -I tools/validate.py`，编译加 `--profile release`，隔离的常用无界面自检加 `--profile smoke`。层级覆盖、Python 环境、报告及 CI 边界见 [开发流程](development.md)，工具分类见 [工具导航](../tools/README.md)。本页维护按改动范围选择的专项回归。
+
 ## 按改动范围选择
 
 代码、资源、工程和构建变更的底线是 Release 构建与源码不变量检查通过，再运行下表对应项。纯文档/注释变更检查链接、命令与差异，并跑源码不变量检查即可。不要把旧报告中的断言总数当成本轮结果。
@@ -277,7 +279,7 @@ python -I tools/test_software_rendering.py --exe x64/Release/JarkViewer.exe --ou
 
 ## 综合回归
 
-[`test_refactor_audit.py`](../tools/test_refactor_audit.py) 先复制 exe，将程序、设置、语料和报告放在独立 TEMP 目录，保存退出码、耗时、断言、失败与跳过原因。`--gui` 追加界面测试，`--real-corpus` 只抽样，不等同于全目录实测。
+[`test_refactor_audit.py`](../tools/test_refactor_audit.py) 先复制 exe，将程序、设置、语料和报告放在独立 TEMP 目录，保存退出码、耗时、断言、失败与跳过原因。`--gui` 追加界面测试，`--real-corpus` 只抽样，不等同于全目录实测。默认只运行只读的源码检查；显式 `--verify-invariants` 才执行会原地改写源码的反向验证，必须在构建与编辑停止后运行。`--cases` 未选中任何验证用例时返回失败，不能只凭语料生成成功判断通过。
 
 ```powershell
 python -I tools/test_refactor_audit.py --gui --stress-rounds 8

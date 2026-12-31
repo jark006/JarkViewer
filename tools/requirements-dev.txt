@@ -1,0 +1,4 @@
+# GUI/像素回归所需；static / smoke 验证入口本身只使用 Python 标准库。
+# 开发环境按主版本约束安装；报告应保留 python -I -m pip freeze 的实际版本。
+Pillow>=10.1,<13
+numpy>=1.26,<3

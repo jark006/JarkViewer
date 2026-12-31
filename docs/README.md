@@ -4,6 +4,7 @@ JarkViewer 按 AI 协作方式开发。日常规则放在 [AGENTS.md](../AGENTS.
 
 | 要做的事 | 先读 |
 | --- | --- |
+| 准备开发环境、选择验证层级、维护工具与 CI | [开发流程](development.md) · [工具导航](../tools/README.md) |
 | 首次构建、升级静态库、调整工程 | [构建与依赖](build.md) |
 | 选择回归、生成语料、运行自检 | [验证指南](testing.md) |
 | 查启动慢、崩溃、颜色或播放问题 | [调试与排障](debugging.md) |
@@ -12,6 +13,7 @@ JarkViewer 按 AI 协作方式开发。日常规则放在 [AGENTS.md](../AGENTS.
 | 改音视频、seek、硬件解码、频谱 | [媒体播放](media-playback.md) |
 | 改 ImGui、输入法、设置、多语言、打印、编辑或缩略图 | [界面与交互](ui.md) |
 | 了解旧审计覆盖范围与性能误判 | [2026-11 审计记录](history/2026-11-audit.md) |
+| 追溯组织结构、开发工具和验证门禁调整 | [2026-12 开发流程审计](history/2026-12-development-audit.md) |
 
 ## 文档维护
 
